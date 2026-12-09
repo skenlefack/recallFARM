@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SUB-READ-ONLY, SIGNUP-TRIAL-USED ; les regles SIGNUP-* et AUTH-* de l'inscription sont dans auth-mot-de-passe.openapi.json), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (Q-SEC01-01, confirme le 2026-12-08), preuve d'adresse prioritaire (hypothese Q-SEC01-02). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja). 0.4.0 (2026-12-08, D-13 lignes I-1 a I-15) : l'inscription se fait par mot de passe + lien e-mail. Les routes /v1/auth/signup, /verify-email, /verify et /resend sont ABANDONNEES (jamais livrees, aucun client) et sortent du fragment ; l'inscription est decrite une seule fois, dans auth-mot-de-passe.openapi.json (POST /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend) : voir x-signup-routes. Ce fragment garde les limites d'inscription SIG-L01 a L12 (x-register-rate-limits, appliquees a register), le demarrage de l'essai (x-trial-start), pays, textes legaux, essai, lecture seule, held[] et purge. INCOMPATIBLE avec 0.3.0 pour les seules routes retirees."
   },
   "servers": [
@@ -770,6 +770,11 @@
           },
           "entitlements": {
             "$ref": "#/components/schemas/EntitlementsView"
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$",
+            "description": "Pays du compte payeur (ISO 3166 alpha-2 : users.country, ou organisations.country) : le client l'utilise pour GET /v1/plans?country= (jamais un pays ecrit dans le code, revue globale vague 2 : admin Subscriptions.tsx). Ajoute en 0.5.0, non obligatoire tant que BB-08 n'est pas livre ; deviendra obligatoire a la version suivante du fragment."
           }
         }
       },
@@ -1152,6 +1157,29 @@
             "description": "Passe de purge du message affiche (rendue avec le message de preavis)."
           }
         }
+      },
+      "PurgeNoticeView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "delete_not_before"
+        ],
+        "description": "Preavis de suppression du compte gratuit en cours (D-11 point 10, purge-decouverte 1.3.0 notice.app_message). Rendu par GET /v1/me (champ purge_notice) ; null hors preavis. Aucune donnee du compte, aucun motif.",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "Passe de purge (account_purge_runs.id) : a renvoyer tel quel dans POST /v1/me/purge-notice/seen."
+          },
+          "delete_not_before": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Date metier (YYYY-MM-DD, fuseau du pays du compte) avant laquelle le compte ne sera pas supprime : (notice_sent_at, ou maintenant s'il est nul) + notice.days_before jours. Texte : « pas avant le {date} » ; jamais une date certaine (la suppression exige l'accord du PO)."
+          }
+        }
       }
     }
   },
@@ -1302,7 +1330,8 @@
       }
     ],
     "future_allowed": [
-      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"
+      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)",
+      "PATCH /v1/me champ analytics_opt_out (desinscription de la mesure d'usage, EF-ANA-01 ; docs/contracts/analytique-usage.openapi.json) : rejoint fields de l'exception PATCH /v1/me dans le commit de BB-07, avec read-only.constants.ts"
     ],
     "allowed_actions": [
       {
@@ -1557,7 +1586,7 @@
     },
     {
       "path": "POST /v1/me/consents",
-      "change": "channel accepte web (inscription sur le site) en plus de app, ussd, agent."
+      "change": "channel accepte app, ussd, agent. La valeur web n'est ecrite QUE par le serveur, a la creation d'un compte par le site (POST /v1/auth/email/verify) ; POST /v1/me/consents avec channel = web rend 422 VALIDATION_ERROR (details.fields.channel) : un client ne peut pas se declarer « site ». Revue globale vague 2 (canal declarable par tout client) ; amende en 0.5.0, tache BE-04bis. L'espace eleveur web (P1.5, ADR-019) rouvrira web avec une preuve d'origine de la session."
     },
     {
       "path": "POST /v1/admin/payments/{id}/refund",
@@ -1582,6 +1611,13 @@
     {
       "path": "POST /v1/auth/register, POST /v1/auth/email/verify, POST /v1/auth/email/resend",
       "change": "Decrites dans auth-mot-de-passe.openapi.json (0.2.0) ; limites : x-register-rate-limits ; demarrage de l'essai : x-trial-start ; reponse de email/verify : trial (essai_demarre | essai_deja_utilise | essai_indisponible) et trial_last_day."
+    },
+    {
+      "path": "GET /v1/me",
+      "schemas": [
+        "PurgeNoticeView"
+      ],
+      "change": "Recoit purge_notice (PurgeNoticeView | null), toujours present (null hors preavis). Voir x-purge-notice-source. Ajout compatible (champ nouveau) ; clients anterieurs : ignore."
     }
   ],
   "x-changelog": [
@@ -1609,6 +1645,11 @@
       "version": "0.4.0",
       "date": "2026-12-08",
       "change": "D-13 I-1 a I-15 : routes /v1/auth/signup* abandonnees et retirees (register, email/verify, email/resend decrites dans auth-mot-de-passe.openapi.json 0.2.0 : x-signup-routes) ; limites SIG-L01 a L12 gardees sur register (x-register-rate-limits), SIG-L13 a L19 et L21 a L27 sans objet ; x-trial-start (essai a la confirmation par startTrial) ; exceptions de lecture seule alignees (register, email/*, login, password/*, me/password, me/email) ; page /compte/confirmer ; questions SEC-01 renumerotees Q-SEC01-01 a 05 (collision avec Q-ESSAI-22 et 23 de main). Revue de l'orchestrateur du 2026-12-08 (avant toute integration, version inchangee) : empreintes des seuls identifiants prouves (x-trial-start.fingerprints, S-16, C21) ; issue de chaque limite (202 silencieux par identifiant, 429 par source et budget) ; 422 avant tout compteur ; duree du lien bornee par la demande ; envoi par MessagingService et budget SIG-L12 partage ; adresse verifiee ou non a register, forgot sur adresse verifiee ; connexion d'un compte du site ; un seul mecanisme d'exemption (garde globale + allowed-writes.ts) ; PATCH /v1/me limite a language et name ; ack et resolve d'alertes permis ; write_inventory classe chaque ecriture de apps/api/openapi.json ; startTrial(user, source, manager) ; deux confirmations simultanees -> 409. Revue mobile M3 (2026-12-08, version inchangee, pas encore en production) : revendication signee obligatoire enforcement (off | on, valeur de TRIAL_ENFORCEMENT) dans x-entitlement-token et EntitlementsView ; off ou absente -> jamais de lecture seule cote client ; vecteurs inchanges. Q-MDP-18 (PO, 2026-12-08) : x-signup-routes.existing_email et cutover (SIGNUP_CUTOVER_AT ferme register tant qu elle n est pas posee). Revue de feat/P1.4-v2-elevage : sources d'essai alignees sur le code (email_verify, otp_verify, me_trial) ; une demande vivante par adresse, apercu et confirmation explicite sur /compte/confirmer, erreurs de connexion du site (B2, M2, m5). Revue de 5ccc57b : un lien par demande, confirmation par mot de passe, alerte de saturation du compteur par adresse (A-1, A-2). Q-SEC01-01 CONFIRME par le PO (2026-12-08, version inchangee) : POST /v1/me/trial passe d'hypothese a contrat (source me_trial, 200 idempotent, 409 CONFLICT SIGNUP-TRIAL-USED au lieu de BUSINESS_RULE, 422 TRIAL-UNAVAILABLE, sortie du perimetre de purge, en ligne seulement). Revue de 3cae891 (me/trial, version inchangee) : causes du 422 TRIAL-UNAVAILABLE (details.reason, TrialUnavailableErrorView), poivre absent = 500 journalise, limite 10 / h par compte (429). Contre-revue (lot P1.4) : startTrial rend essai_indisponible avec reason ; poivre absent = erreur levee, rattrapee par email/verify et otp/verify qui creent le compte sans essai. Contre-revue (preavis) : POST /v1/me/purge-notice/seen (accuse d'affichage, 204 toujours, compte du jeton, sans oracle), permis en lecture seule. Q-WEB-MDP-12 : CountriesView.signup_open (indicateur lu par /inscription) et x-public-page.signup_closed (« L'inscription ouvre bientot » + formulaire de rappel) ; register ferme = 422 SIGNUP-CLOSED (auth-mot-de-passe)."
+    },
+    {
+      "version": "0.5.0",
+      "date": "2026-12-09",
+      "change": "Vague 3 (architecte) : GET /v1/me rend purge_notice (PurgeNoticeView : run_id, delete_not_before) et x-purge-notice-source (Q-MOBFIN-E01) ; x-account-notices (BB-04 : trial_notice aux jours notices_days_before_end et read_only_notice, e-mail vers adresse verifiee, canal application = bandeaux de EntitlementsView, aucun envoi tant que TRIAL_ENFORCEMENT=off) ; x-trial-start.eligibility alignee sur le code (ligne trial_grants du compte, essai de la ligne subscriptions) ; POST /v1/me/consents refuse channel = web (ecrit par le serveur seulement) ; future_allowed : PATCH /v1/me analytics_opt_out (EF-ANA-01). CurrentSubscriptionV2View recoit country (pays du payeur, non obligatoire avant BB-08) : WEB-03 lit les formules du pays du compte au lieu de 'CM' en dur."
     }
   ],
   "x-pack-policy-example": {
@@ -1769,7 +1810,7 @@
         "when": "compte existant eligible, en un geste (Q-SEC01-01 confirme par le PO le 2026-12-08, BE-09)"
       }
     ],
-    "eligibility": "objet trial resolu pour le pays du compte (ParamsService.trial(), MP-04) ET aucune ligne trial_grants pour l'empreinte d'un identifiant PROUVE du compte (numero si phone_verified_at, adresse si email_verified_at ; toutes les cles actives de hash_key_id) ET aucun abonnement paye en cours",
+    "eligibility": "objet trial resolu pour le pays du compte (ParamsService.trial(), MP-04) ET aucune ligne trial_grants de CE compte (user_id), quels que soient ses identifiants actuels (un numero ou une adresse changes ne donnent pas un nouvel essai) ET aucune ligne trial_grants pour l'empreinte d'un identifiant PROUVE du compte (numero si phone_verified_at, adresse si email_verified_at ; toutes les cles actives de hash_key_id) ET pas d'essai sur la ligne subscriptions du compte (status essai : en cours pour ce compte = issue idempotente essai_demarre already ; termine, ou sans sa ligne trial_grants = essai_deja_utilise) ET aucun abonnement paye en cours (un abonnement termine, periode et grace passees, n'interdit pas l'essai).",
     "effect": "une ligne subscriptions status essai, trial_code, expires_at = trialWindow (annexe B) ; une ligne trial_grants (empreintes des identifiants prouves seulement, source) ; cache des droits invalide ; un compte au preavis de purge sort du perimetre (actif_pendant_preavis, Q-ESSAI-21)",
     "atomicity": "insertion trial_grants ON CONFLICT DO NOTHING sur les uniques d'empreinte, dans la meme transaction que subscriptions et que la creation du compte : deux confirmations concurrentes ne donnent jamais deux essais. Deux liens de la meme adresse (deux demandes) cliques ensemble : la seconde creation de compte echoue sur users_email_lower_uq -> 409 SIGNUP-EMAIL-TAKEN, sa transaction (startTrial compris) est annulee  (chaque demande a son lien, mais un seul compte par adresse : users_email_lower_uq).",
     "outcomes": {
@@ -1788,5 +1829,33 @@
     },
     "sources": "source = valeur ecrite dans trial_grants.source, alignee sur le code (BB-01 trial.service.ts, BE-MDP-07, BE-02) : email_verify, otp_verify, me_trial (le declencheur, pas le canal)",
     "errors": "poivre d'empreinte (TRIAL_HASH_PEPPER) absent ou invalide : startTrial LEVE une erreur d'exploitation (jamais une issue). Les appelants qui creent un compte (POST /v1/auth/email/verify, POST /v1/auth/otp/verify) la rattrapent, la journalisent (sans donnee personnelle) et creent le compte SANS essai : startTrial ne bloque jamais la creation d'un compte (la transaction de creation continue sans les ecritures d'essai). POST /v1/me/trial la laisse remonter : 500 SERVER_ERROR."
+  },
+  "x-purge-notice-source": {
+    "why": "Q-MOBFIN-E01 : PurgeNoticeSeenDto.run_id devait etre « rendu avec le message de preavis », aucune route ne le rendait.",
+    "field": "GET /v1/me -> purge_notice (PurgeNoticeView | null)",
+    "non_null_when": "il existe un item account_purge_items i de ce compte (compte du jeton) dont la passe r a r.status IN ('preavis', 'attente', 'execution') ET i.status IN ('a_traiter', 'reporte') ET le compte n'est pas devenu actif pendant le preavis (critere X-ACTIVE-DURING-NOTICE de purge-decouverte.criteria.json : essai demarre, paiement, export ; MEME fonction que celle de DI-02, jamais une copie). Plusieurs items : celui de la passe la plus recente.",
+    "null_when": "aucun item ouvert, passe dry_run, termine ou interrompu, item exclu ou efface, ou compte actif pendant le preavis (des POST /v1/me/trial reussi, le champ redevient null a la lecture suivante).",
+    "query": "une lecture par cle (account_purge_items_user_idx (user_id), deja creee par la migration 027) jointe a account_purge_runs par cle primaire : aucun index nouveau ; GET /v1/me est lu a chaque ouverture de l'application (p95 < 300 ms, volumetrie 15 : 50 000 comptes, au plus 3 000 comptes en preavis par jour).",
+    "enforcement": "independant de TRIAL_ENFORCEMENT : le preavis concerne la purge, pas la lecture seule.",
+    "mobile": "mobile-socle garde la derniere valeur lue en kv (affichage hors ligne a chaque ouverture pendant le preavis, notice.app_message) et l'efface quand GET /v1/me rend null ; mobile-ecrans affiche le message et envoie l'accuse (ME-04) une fois par run_id.",
+    "read_only": "GET : jamais concerne par la lecture seule"
+  },
+  "x-account-notices": {
+    "task": "BB-04 (backend-economie-reseau)",
+    "trial_notice": {
+      "when": "pour chaque d de trial.notices_days_before_end (pack du pays du compte) : le jour local trial.last_day - d (fuseau du pays), a la premiere passe de l'ordonnanceur a partir de 08:00 locales ; un essai demarre apres ce jour ne recoit pas l'avis manque (jamais de rattrapage d'un jour passe).",
+      "who": "comptes dont la ligne subscriptions est status = 'essai', trial_code non nul, expires_at > maintenant ; jamais un compte supprime, suspendu ou ferme.",
+      "channels": "e-mail (gabarit trial_notice, canal email du pack, langue du compte) vers une adresse VERIFIEE (users.email_verified_at non nul), conforme a isEmailAddress et sans rebond recent (contact.recent_bounce de rappels-email.spec.json). Canal application = le bandeau d'essai deja rendu par EntitlementsView.trial (ME-01) : aucun message serveur de plus. Aucun SMS (Q-ESSAI-06 : cout). Avis d'information sur le compte (T-01) : aucun filtre du consentement aux rappels.",
+      "idempotence": "une ligne outbound_messages au plus par (recipient_user_id, template_code = 'trial_notice', plan_offset = d) depuis subscriptions.started_at : verifie sous le verrou consultatif de la passe (ADR-013) par une lecture sur l'index outbound_messages (recipient_user_id, channel, queued_at) de la migration 029, bornee a queued_at >= started_at ; aucun index nouveau.",
+      "variables": "{{last_day}} = trial.last_day au format du pays (JJ/MM/AAAA pour CM)"
+    },
+    "read_only_notice": {
+      "when": "une fois, a la premiere passe ou le compte est en lecture seule (EntitlementsView.read_only vrai, read_only_reason essai_termine ou abonnement_termine) ; jamais deux fois pour le meme read_only_since.",
+      "channels": "e-mail (gabarit read_only_notice) selon la meme regle d'adresse ; canal application = bandeau de lecture seule (ME-01).",
+      "idempotence": "une ligne outbound_messages au plus par (recipient_user_id, template_code = 'read_only_notice') avec queued_at >= read_only_since."
+    },
+    "enforcement": "TRIAL_ENFORCEMENT=off : AUCUN avis n'est envoye (les textes disent « payez pour continuer a saisir », faux tant que la lecture seule n'est pas appliquee) ; la passe compte seulement ce qu'elle aurait envoye (metrique rf_account_notices_total{template, outcome='would_send'}). TRIAL_ENFORCEMENT=on : envoi. Q-V3-01 (PO, non bloquante).",
+    "budget": "e-mails transactionnels du flux Postmark des rappels (IN-EM-01) ; volume borne par les essais (au plus 2 avis + 1 avis de lecture seule par essai)",
+    "tests": "spec : jour local J-2 et J0 (fuseau du pays), un seul envoi par offset meme sur deux passes concurrentes, adresse non verifiee ou rebond recent -> rien, enforcement off -> rien envoye et compteur would_send ; e2e : essai de 5 jours -> 2 lignes trial_notice puis 1 read_only_notice."
   }
 }
