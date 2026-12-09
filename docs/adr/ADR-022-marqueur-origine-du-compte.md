@@ -50,3 +50,22 @@ Option 3.
   invite ou importe est prouve par son premier code, BE-02).
 - Volumetrie : 50 000 utilisateurs, une colonne courte ; le predicat reste sur la ligne `users` deja lue (p95 inchange).
 - Purge Decouverte : le critere « numero prouve » du preavis SMS (purge-decouverte 1.3.0) est inchange ; l'origine n'y entre pas.
+
+## Amendement du 2026-12-09 (SEC-05 : C22, C24, C26, C27 ; contrat auth-mot-de-passe 0.4.0)
+- **C24, tranche (Q-SEC05-02)** : la parade proposee (SMS « mot de passe change » + audit) est retenue, **et** la preuve est
+  restreinte. Raison : avec la seule parade, le detenteur d'une adresse saisie par une cooperative sur un compte importe **sans
+  aucune preuve** pourrait poser un mot de passe ; la connexion serait refusee (403) jusqu'au premier code SMS du vrai titulaire,
+  apres quoi ce mot de passe ouvrirait le compte (prise de controle differee). Regle : `forgot` n'envoie de lien a l'adresse non
+  verifiee d'un compte d'avant la bascule que si son **numero est prouve** ; `reset` relit cette regle a la consommation du jeton
+  (422 AUTH-LINK-INVALID sinon, liens deja emis compris). Un compte invite ou importe sans aucune preuve se connecte par code (son
+  premier code prouve le numero, BE-02) puis choisit un mot de passe. Pour un compte `hors_site` qui reinitialise : SMS
+  `auth_password_changed` vers son numero (gabarit de pack, global.core 1.4.0, MP-06 ; jamais pour un compte du site) et audit
+  `email_proven_by_reset`. Exposition restante = celle acceptee par Q-MDP-18 (compte a numero prouve dont l'adresse est a un tiers),
+  desormais signalee au titulaire du numero ; recuperation par le support (`accounts:set-email`).
+- **C22 (Q-SEC05-01)** : commande `accounts:release-phone` (contrat `x-operations`) : dry-run, `--operator` et `--ticket`, compte du
+  site a numero non prouve seulement, numero remplace par `libere:<id>`, audit sans numero. La procedure de verification de la
+  possession du numero par le support est une decision du PO ; prealable a l'ouverture publique de l'inscription, pas a la vague 3.
+- **C26** : les specs des ecrivains (`email_verified_at`, `account_origin`) doivent reconnaitre une colonne nommee dans la liste
+  d'un `INSERT INTO users (...)` (le seul ecrivain de `'site'` est un INSERT) ; corrige avec BE-MDP-04bis.
+- **C27** : la description de `forgot` ne dit plus qu'une colonne d'origine est ecartee ; `SIGNUP_CUTOVER_AT` y reste le marqueur
+  d'anteriorite, l'origine n'y entre pas.

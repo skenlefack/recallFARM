@@ -60,9 +60,10 @@ test('migration 032 : reversible (copie, refus si copie presente), remplissage =
   assert.match(lot, /1761500000032-UsersAccountOrigin/, 'tache DI-06 inscrite au lot');
 });
 
-test('changelog 0.3.0 present et version alignee', () => {
-  assert.equal(A.info.version, '0.3.0');
-  const last = A['x-changelog'].at(-1);
-  assert.equal(last.version, '0.3.0');
-  assert.match(last.change, /ADR-022/);
+test('changelog : entree 0.3.0 (ADR-022) presente, version courante >= 0.3.0', () => {
+  const e = A['x-changelog'].find((c) => c.version === '0.3.0');
+  assert.ok(e, 'entree 0.3.0');
+  assert.match(e.change, /ADR-022/);
+  const [maj, min] = A.info.version.split('.').map(Number);
+  assert.ok(maj > 0 || min >= 3, A.info.version);
 });
