@@ -11,6 +11,8 @@ import { decodeKeyset, encodeKeyset } from '../common/pagination';
 import { config } from '../config';
 import { ParamsService } from '../params/params.service';
 import { toCsv } from '../common/text';
+import { addDays, dateIn } from '../common/dates';
+import { activeDuringNoticeSql, PURGE_CRITERIA } from '../database/purge';
 import { AccountRequest, Consent, User } from '../database/entities';
 
 /** Tables of the farms owned by the user, exported as they are stored (dossier 03). */
@@ -29,6 +31,41 @@ export const CLIENT_CONSENT_CHANNELS = ['app', 'ussd', 'agent'] as const;
 export const CONSENT_SCOPES = [
   'cgu_confidentialite', 'surveillance_agregats', 'partage_organisation', 'partage_veterinaire', 'partage_prestataire', 'messages_whatsapp', 'messages_sms',
 ];
+
+/** PurgeNoticeView (inscription-essai 0.5.0) : passe de purge et date metier « pas avant le ». */
+export interface PurgeNotice {
+  run_id: string;
+  delete_not_before: string;
+}
+
+/** Item ouvert le plus recent du compte, lu par `UsersService.purgeNotice` (une lecture). */
+export interface OpenPurgeItem {
+  run_id: string;
+  notice_sent_at: Date | null;
+  /** X-ACTIVE-DURING-NOTICE depuis notice_sent_at (activeDuringNoticeSql de DI-02). */
+  active: boolean;
+}
+
+/**
+ * BE-14 (x-purge-notice-source) : vue du preavis, ou null (aucun item ouvert, ou compte actif pendant le preavis). `delete_not_before` = jour local
+ * (fuseau du pays du compte) de (notice_sent_at, ou maintenant s'il est nul) + notice.days_before jours (purge-decouverte, PURGE_CRITERIA). Pure.
+ */
+export function purgeNoticeView(item: OpenPurgeItem | undefined, tz: string, now: Date, daysBefore = PURGE_CRITERIA.noticeDaysBefore): PurgeNotice | null {
+  if (!item || item.active) return null;
+  return { run_id: item.run_id, delete_not_before: addDays(dateIn(item.notice_sent_at ?? now, tz), daysBefore) };
+}
+
+/**
+ * Une lecture par cle (account_purge_items_user_idx), jointe a la passe par cle primaire : item ouvert (a_traiter, reporte) d'une passe en cours
+ * (preavis, attente, execution), le plus recent ; l'activite pendant le preavis est evaluee par la MEME fonction que DI-02 (jamais une copie).
+ */
+export const OPEN_PURGE_ITEM_SQL = `SELECT i.run_id, i.notice_sent_at, ${activeDuringNoticeSql('u', 'i.notice_sent_at')} AS active
+   FROM account_purge_items i
+   JOIN account_purge_runs r ON r.id = i.run_id
+   JOIN users u ON u.id = i.user_id
+  WHERE i.user_id = $1 AND r.status IN ('preavis', 'attente', 'execution') AND i.status IN ('a_traiter', 'reporte')
+  ORDER BY r.created_at DESC, r.id DESC
+  LIMIT 1`;
 
 @Injectable()
 export class UsersService {
@@ -70,7 +107,15 @@ export class UsersService {
       memberships,
       farms,
       entitlements: await this.entitlements.forUser(u.id),
+      purge_notice: await this.purgeNotice(u.id, u.country),
     };
+  }
+
+  /** BE-14 : preavis de purge en cours du compte (PurgeNoticeView) ou null ; independant de TRIAL_ENFORCEMENT. */
+  async purgeNotice(userId: string, country: string): Promise<PurgeNotice | null> {
+    const rows: OpenPurgeItem[] = await this.ds.query(OPEN_PURGE_ITEM_SQL, [userId]);
+    if (!rows[0] || rows[0].active) return null;
+    return purgeNoticeView(rows[0], await this.params.countryTimezone(country), new Date());
   }
 
   async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string; analytics_opt_out?: boolean }) {

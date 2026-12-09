@@ -199,11 +199,14 @@ describe('POST /v1/auth/login', () => {
 
   it('numero non prouve (phone_verified_at nul) : 403 AUTH-EMAIL-UNVERIFIED seulement apres un mot de passe juste', async () => {
     await givePassword(MAILED, 'compte-non-prouve-1');
-    await sql('UPDATE users SET phone_verified_at = NULL WHERE phone = $1', [MAILED]);
+    // Aucune preuve : ni numero ni adresse. Depuis C24 (auth-mot-de-passe 0.4.0, BE-MDP-04bis), un reset par lien e-mail plus haut dans cette suite a
+    // prouve l'adresse de MAILED (email_verified_at pose) : elle est retiree aussi pour retrouver l'etat « aucune preuve ».
+    const [{ email_verified_at: provenAt }] = await sql('SELECT email_verified_at FROM users WHERE phone = $1', [MAILED]);
+    await sql('UPDATE users SET phone_verified_at = NULL, email_verified_at = NULL WHERE phone = $1', [MAILED]);
     await login(MAILED, 'mauvais-mauvais-1').expect(401);
     const r = await login(MAILED, 'compte-non-prouve-1').expect(403);
     expect(r.body.error.details.rule).toBe('AUTH-EMAIL-UNVERIFIED');
-    await sql('UPDATE users SET phone_verified_at = now() WHERE phone = $1', [MAILED]);
+    await sql('UPDATE users SET phone_verified_at = now(), email_verified_at = $2 WHERE phone = $1', [MAILED, provenAt]);
     await login(MAILED, 'compte-non-prouve-1').expect(200);
   });
 

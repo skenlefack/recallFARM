@@ -7225,6 +7225,28 @@
         ],
         "type": "object"
       },
+      "PurgeNoticeView": {
+        "properties": {
+          "delete_not_before": {
+            "description": "Date metier (YYYY-MM-DD, fuseau du pays du compte) avant laquelle le compte ne sera pas supprime : (notice_sent_at, ou maintenant) + notice.days_before jours.",
+            "example": "2027-01-15",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "Passe de purge (account_purge_runs.id) : a renvoyer tel quel dans POST /v1/me/purge-notice/seen.",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "delete_not_before"
+        ],
+        "type": "object"
+      },
       "PushDto": {
         "properties": {
           "changes": {
@@ -15774,7 +15796,31 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "purge_notice": {
+                      "description": "Preavis de suppression du compte gratuit en cours (x-purge-notice-source) ; null hors preavis ou si le compte est devenu actif pendant le preavis.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/PurgeNoticeView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "purge_notice"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Profil du compte (id, phone, name, language, country, default_currency, platform_roles, has_password, phone_verified, email_verified, memberships, farms, entitlements) et purge_notice (BE-14)."
           }
         },
         "security": [

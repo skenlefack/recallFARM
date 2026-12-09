@@ -58,8 +58,40 @@
   ligne `audit_log` (`entity users`, `action update`, `diff {field: 'analytics_opt_out'}`) dans la meme transaction. En lecture seule, la route
   reste refusee tant que BB-07 n'a pas ajoute le champ a l'exception.
 
+- **BE-MDP-04bis (ADR-022 + amendement SEC-05, auth-mot-de-passe 0.4.x, C24, C26)** :
+  - compte du site = `account_origin = 'site' AND phone_verified_at IS NULL` (`common/site-account.ts`, une seule definition TS et SQL ; l'etat de
+    l'adresse n'entre plus dans le predicat) ; `email/verify` ecrit `account_origin = 'site'` dans l'INSERT du compte (seul ecrivain) ;
+  - `password/forgot` : lien a une adresse verifiee, ou a un compte d'avant `SIGNUP_CUTOVER_AT` **dont le numero est prouve** ; sinon rien, 202 identique ;
+  - `password/reset` : la requete du jeton relit cette regle pour un lien `delivery = email` (sinon 422 `AUTH-LINK-INVALID`, rien ecrit) ; dans la
+    transaction, `email_verified_at` pose si l'adresse du jeton est celle du compte et que la preuve manquait (jamais par un lien d'exploitation),
+    `recordProof(email)` sous `guardedTrial`, audit `{ field: email_verified_at, action: email_proven_by_reset }` pour un compte `hors_site` ;
+  - apres le COMMIT (reset ou changement connecte) : SMS `auth_password_changed` (gabarit de pack, MP-06) au numero de tout compte `hors_site`, jamais a
+    un compte du site ; gabarit absent : aucun SMS, erreur journalisee sans numero, compteur `rf_auth_notice_failures_total{template}` ;
+  - gardes de revue : `email-proof-writers.spec.ts` reconnait une colonne dans la liste d'un `INSERT INTO users (...)` et admet
+    `users/auth-password.service.ts` ; nouvelle `users/account-origin-writers.spec.ts` (seul `users/signup.service.ts`).
+
+- **BE-12 (conservation P1.4 ; Q-ESSAI-22 transpose par Q-V3-02, Q-ESSAI-10)** dans la passe nocturne de `RetentionService` :
+  - `anonymizeEmailLogs` : `outbound_messages` canal `email` rattaches a un compte, a 90 jours de `queued_at` : `recipient_phone` `'***'` si non nul,
+    `body` NULL, `recipient_user_id` NULL ; avis de preavis `purge_notice_email` a 12 mois. Filtre exact de l'index partiel `outbound_email_retention_idx`
+    (033, revue A-02) ; les autres canaux gardent 24 mois (`anonymizeOldLogs`) ;
+  - `purgeTrialGrants` : `trial_grants` des comptes supprimes depuis plus de 24 mois (index `users_deleted_at_idx` de 033) ;
+  - `deleteExpiredSignupRequests(em, id?)` : une seule fonction pour la purge horaire des demandes d'inscription et le rejeu d'une demande echue
+    (`signup.service.ts` `replay`) ; borne `expires_at <= now()` dans les deux cas ;
+  - spec : aucun code n'ecrit `outbound_emails` (D-14). Durees en constantes nommees (`EMAIL_LOG_RETENTION_DAYS`, `PURGE_NOTICE_EMAIL_RETENTION_MONTHS`,
+    `TRIAL_GRANT_RETENTION_MONTHS`).
+- **BE-06 (EF-CON-04)** : `executeDeletion(em, req, audit)` devient une fonction exportee de `users/retention.service.ts` (l'appelant tient la
+  transaction) et `RetentionService.executeDeletions(requests)` execute un lot (une transaction par compte, fichiers d'export retires apres chaque
+  COMMIT, un echec arrete le lot et remonte). `purgeExpiredDeletions` passe par le lot. Comportement inchange (corps identique, `audit-retention.e2e` vert) ;
+  prealable a l'execution de la purge des comptes gratuits (vague 4).
+- **BE-14 (inscription-essai 0.5.0, x-purge-notice-source)** : `GET /v1/me` rend `purge_notice` (`PurgeNoticeView` : `run_id`, `delete_not_before`) ou
+  `null`. Une lecture (`OPEN_PURGE_ITEM_SQL` : `account_purge_items_user_idx` jointe a la passe par cle primaire) : item `a_traiter` / `reporte` d'une
+  passe `preavis` / `attente` / `execution`, la plus recente ; null si le compte est actif pendant le preavis (`activeDuringNoticeSql` de DI-02, jamais
+  recopiee). `delete_not_before` = jour local (fuseau du pays) de `notice_sent_at` (ou maintenant) + `notice.days_before` (`PURGE_CRITERIA`).
+  Independant de `TRIAL_ENFORCEMENT`. OpenAPI : `PurgeNoticeView` et schema de reponse de `GET /v1/me` (`purge_notice` obligatoire, autres champs libres).
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
+- BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).
+- `test/messaging-unproven.e2e-spec.ts` (integrations) fabrique un compte du site par l'ancien predicat : demande dans `docs/plan/requests.md` (2026-12-09).
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
