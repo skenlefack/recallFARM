@@ -57,8 +57,8 @@ describe('ReadOnlyPolicy.decide', () => {
 
 describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a channel writes without the policy (M-E3)', () => {
   it('on with an unwired channel: start-up refused, naming the channels; all wired, or off: accepted', () => {
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: false, inbound: true, connectors: false, ingest: true })).toThrow(/sync_push, connectors ecrivent sans passer par ReadOnlyPolicy/);
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true })).not.toThrow();
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: false, inbound: true, connectors: false, imports: true })).toThrow(/sync_push, connectors ecrivent sans passer par ReadOnlyPolicy/);
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, imports: true })).not.toThrow();
     expect(() => ReadOnlyPolicy.assertCovered(false, { sync_push: false })).not.toThrow();
   });
 
@@ -69,7 +69,7 @@ describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a 
   });
 
   it('f-a: the multipart import is a channel of its own, not covered by the guard: its flag is false and named in the refusal', () => {
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
     expect(uncoveredChannels()).toContain('imports');
   });
 

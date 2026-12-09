@@ -1,5 +1,18 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
+
+### Corrige
+- BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
+  `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
+  (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
+
+### Modifie
+- BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
+- BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
+  `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a
+  `x-read-only-policy.out_of_policy` (chaque prefixe : un canal OU sans saisie, jamais les deux).
+
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour

@@ -69,8 +69,12 @@ export class TrialService {
    * checked, the current one writes). The number and the address are those of the locked account row, and a fingerprint is written and checked only
    * for a PROVEN one (`phone_verified_at`, `email_verified_at`); the other column stays NULL (migration 028) and `recordProof` fills it when it is
    * proven later. The trial is the account's `subscriptions` row (an ended paid one is converted): `status = 'essai'`, plan and quotas from the country
-   * pack, end at midnight of the country at the end of the day "start date + duration_days" (annexe B). Only a paid subscription STILL RUNNING, or a trial
-   * already over, refuses it. Idempotent for the account whose trial still runs.
+   * pack, end at midnight of the country at the end of the day "start date + duration_days" (annexe B). Idempotent for the account whose trial still runs.
+   * Eligibility, in the words of the contract (x-trial-start.eligibility 0.5.0), ALL of: (1) a `trial` object resolved for the account's country;
+   * (2) no `trial_grants` row of THIS account (user_id), whatever its identifiers became; (3) no `trial_grants` row for the fingerprint of a PROVEN
+   * identifier of the account (number if phone_verified_at, address if email_verified_at; every active key of hash_key_id); (4) no trial on the
+   * account's `subscriptions` row (status essai: still running for this account = idempotent essai_demarre `already`; over, or without its
+   * trial_grants row = essai_deja_utilise); (5) no paid subscription running (an ended one, period and grace over, does not forbid the trial).
    */
   async startTrial(user: TrialUser, source: TrialSource, m: EntityManager, now = new Date()): Promise<StartTrialResult> {
     if (!SOURCES.includes(source)) throw new Error(`startTrial : source inconnue "${String(source)}" (${SOURCES.join(', ')})`);
@@ -108,19 +112,21 @@ export class TrialService {
       const expires = asDate(own.expires_at);
       if (own.status === 'essai') {
         const grant: Array<{ id: string }> = await m.query(`SELECT id FROM trial_grants WHERE user_id = $1 LIMIT 1`, [user.id]);
-        // This very trial, still running: idempotent. Over (or without its grant row): a trial already used.
+        // Eligibility (4): this very trial, still running (with its grant row): idempotent essai_demarre. Over, or without its grant row: essai_deja_utilise.
         if (grant[0] && own.trial_code && expires && now < expires) {
           const state = trialStateOf({ ...own, started_at: asDate(own.started_at), expires_at: expires } as unknown as Subscription, tz, now);
           return { outcome: 'essai_demarre', already: true, subscription_id: own.id as string, last_day: state.last_day, trial: state };
         }
         return { outcome: 'essai_deja_utilise' };
       }
-      // A paid subscription still running keeps its rights; an ended one (period and grace over, suspended, closed) does not forbid the trial.
+      // Eligibility (5) of x-trial-start.eligibility 0.5.0: no paid subscription running. An ended one (period and grace over) does not forbid the
+      // trial; a suspended or closed row is not running either (paidRunning, annexe A, A2). Conditions (2) and (3) are checked below, for every row.
       if (paidRunning({ status: own.status as string, expires_at: expires, grace_until: asDate(own.grace_until) }, now)) return { outcome: 'essai_deja_utilise' };
     }
-    // The account already had a trial (its own grant row), whatever its identifiers became since (a number or address changed is no new trial).
+    // Eligibility (2): the account already had a trial (its own grant row), whatever its identifiers became since (a number or address changed is no new trial).
     const mine: unknown[] = await m.query(`SELECT 1 FROM trial_grants WHERE user_id = $1 LIMIT 1`, [user.id]);
     if (mine.length) return { outcome: 'essai_deja_utilise' };
+    // Eligibility (3): no grant row for the fingerprint of a PROVEN identifier, under every active key.
     for (const p of peppers) {
       const f = fingerprints(p.pepper);
       const hit: Array<{ id: string }> = await m.query(`SELECT id FROM trial_grants WHERE hash_key_id = $1 AND (phone_hmac = $2 OR email_hmac = $3) LIMIT 1`, [p.id, f.phone, f.email]);
