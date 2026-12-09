@@ -47,6 +47,10 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
+  seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
+  puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
+  compte (429) ; permise en lecture seule. Ajoutee a `TRIAL_OPERATIONS` de l'export ; `openapi.json` regenere.
 - BB-04 (b) : `PurgeNoticeSender.sendRun` (`billing/purge-notice/`) envoie le preavis de purge d'une passe en phase `preavis` (purge-decouverte 1.3.0) : SMS
   (numero prouve seulement) ET e-mail (regle d'adresse du PO : prouvee, ou non prouvee d'un compte cree avant `SIGNUP_CUTOVER_AT` ; sans rebond recent),
   sans repli, sans filtre du consentement ; `{{date}}` = jour local + `days_before` (JJ/MM/AAAA), `{{link}}` = `PUBLIC_APP_URL/connexion` sans jeton.
