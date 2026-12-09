@@ -15,6 +15,10 @@ import 'account_profile.dart';
 /// sign-in, « Ajouter mon adresse » (e-mail optional, E02), « Mot de passe oublie » (web page), and the texts of every
 /// result of the socle's [PasswordAuthClient]. No credential is ever kept by a screen after the call.
 
+/// « Ajouter mon adresse » is offered only when the server route `POST /v1/me/email` exists (BE-MDP-08, phase 3:
+/// not delivered yet, answers 404). Turn on (or override in a test) when BE-MDP-08 ships.
+final emailAddAvailableProvider = Provider<bool>((_) => false);
+
 /// `x-password-policy.min_length` of the contract (repeated to help; the server decides).
 const int kPasswordMinLength = 8;
 
@@ -108,6 +112,17 @@ class AccountSecurityPanel extends ConsumerWidget {
     final online = ref.watch(connectivityProvider.select((c) => c.online));
     final profile = ref.watch(accountProfileProvider);
     final p = profile.valueOrNull;
+    final emailAdd = ref.watch(emailAddAvailableProvider);
+    // `GET /me` gives `email_verified` (not the address itself): « confirmed » is told from that flag alone.
+    final String? emailLine = p == null
+        ? null
+        : (p.email != null
+            ? (p.emailVerified == true
+                ? context.trM('email_current', {'email': p.email})
+                : context.trM('email_unverified', {'email': p.email}))
+            : (p.emailVerified == true
+                ? context.trM('email_confirmed')
+                : (emailAdd ? context.trM('email_add_hint') : null)));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -140,21 +155,17 @@ class AccountSecurityPanel extends ConsumerWidget {
               ),
             ),
           const SizedBox(height: 12),
-          Text(
-            p.email == null
-                ? context.trM('email_add_hint')
-                : (p.emailVerified == true
-                    ? context.trM('email_current', {'email': p.email})
-                    : context.trM('email_unverified', {'email': p.email})),
-            style: RfType.body(size: 13, color: RfColors.textSoft),
-          ),
-          const SizedBox(height: 8),
-          PillButton(
-            label: context.trM(p.email == null ? 'email_add_cta' : 'email_change_cta'),
-            kind: PillKind.outline,
-            expand: true,
-            onPressed: () => _emailDialog(context, ref, hasPassword: p.hasPassword == true, change: p.email != null),
-          ),
+          if (emailLine != null) ...[
+            Text(emailLine, style: RfType.body(size: 13, color: RfColors.textSoft)),
+            const SizedBox(height: 8),
+          ],
+          if (emailAdd)
+            PillButton(
+              label: context.trM(p.email == null ? 'email_add_cta' : 'email_change_cta'),
+              kind: PillKind.outline,
+              expand: true,
+              onPressed: () => _emailDialog(context, ref, hasPassword: p.hasPassword == true, change: p.email != null),
+            ),
         ],
       ],
     );
@@ -319,9 +330,13 @@ class _EmailDialogState extends ConsumerState<_EmailDialog> {
       Navigator.pop(context, true);
       return;
     }
+    // 404/405: the route is not delivered yet (BE-MDP-08): a final answer, never « retry ».
+    final notThere = r is AuthFailed && (r.error.status == 404 || r.error.status == 405);
     setState(() {
       _busy = false;
-      _error = r is AuthInvalidInput ? context.trM('email_invalid') : authResultText(context, r);
+      _error = notThere
+          ? context.trM('email_not_available')
+          : r is AuthInvalidInput ? context.trM('email_invalid') : authResultText(context, r);
     });
   }
 

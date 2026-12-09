@@ -216,6 +216,18 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     });
     // The socle signs the session in on success: the router then leaves this screen (nothing else to do here).
     final r = await ref.read(passwordAuthClientProvider).login(identifier: _identifierValue, password: _password.text);
+    if (r is AuthOk) {
+      // Consents given on the web (site account): read them before E03 shows its toggles (EF-CON-01).
+      final api = ref.read(apiClientProvider);
+      final db = ref.read(localDbProvider);
+      unawaited(() async {
+        try {
+          await ConsentStore(db).refreshFromServer(api);
+        } catch (e, st) {
+          debugPrint('AccountScreen consents refresh (password): $e\n$st'); // non-blocking, E65 retries
+        }
+      }());
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
