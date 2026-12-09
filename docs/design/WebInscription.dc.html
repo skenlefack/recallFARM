@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Web — Inscription (E02)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#062B4F}
+a{color:#C8F169}a:hover{color:#E2FF9E}
+</style>
+</helmet>
+<div style="font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #F2F8FD; background: #062B4F; min-width: 0;">
+<header style="border-bottom: 1px solid #1B5486;">
+<nav aria-label="Navigation principale" style="max-width: 1200px; margin: 0 auto; padding: 18px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 24px;">
+<a href="#top" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: #F2F8FD;">
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5" fill="none" stroke="#C8F169" stroke-width="1.5"/><circle cx="15" cy="15" r="7.5" fill="none" stroke="#C8F169" stroke-width="1.5" stroke-dasharray="3 3"/><circle cx="15" cy="15" r="2.6" fill="#C8F169"/><circle cx="26.2" cy="9" r="2" fill="#8FE3FF"/></svg>
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 21px; letter-spacing: -0.02em;">RecallFarm</span>
+</a>
+<div style="display: flex; flex-wrap: wrap; gap: 22px; flex-grow: 1; justify-content: center; font-size: 15px;">
+<a href="#produit" style="color: #D3E4F3; text-decoration: none;">Produit</a>
+<a href="#suivi" style="color: #D3E4F3; text-decoration: none;">Suivi à distance</a>
+<a href="#pourqui" style="color: #D3E4F3; text-decoration: none;">Pour qui</a>
+<a href="#tarifs" style="color: #D3E4F3; text-decoration: none;">Tarifs</a>
+<a href="#confiance" style="color: #D3E4F3; text-decoration: none;">Normes et données</a>
+</div>
+<div style="display: flex; gap: 10px; align-items: center;">
+<a href="#connexion" style="color: #F2F8FD; text-decoration: none; font-size: 15px; padding: 11px 14px;">Se connecter</a>
+<a href="#inscription" style="background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 15px; padding: 11px 18px; border-radius: 999px;">Essayer gratuitement</a>
+</div>
+</nav>
+</header>
+<main style="background: #F3F1EA; color: #062B4F; padding: 56px 0 88px;">
+<div style="max-width: 1200px; margin: 0 auto; padding: 0 24px; display: flex; flex-direction: column; align-items: center; gap: 24px;">
+<div style="width: 100%; max-width: 560px;"><a href="#top" style="color: #0567B5; font-size: 14px; min-height: 44px; display: flex; align-items: center;">← Retour au site</a></div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;">
+<h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Créez votre compte</h1>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Un formulaire, puis un lien par e-mail pour confirmer votre adresse. Aucun SMS.</p>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631; background: #F3F1EA; border-radius: 12px; padding: 10px 14px;">Votre essai gratuit commence quand vous confirmez votre adresse.</p>
+<form style="display: flex; flex-direction: column; gap: 16px;" onsubmit="return false">
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="pays" style="font-size: 14px; font-weight: 600; color: #062B4F;">Pays</label>
+<div id="pays" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; display: flex; justify-content: space-between; align-items: center;"><span>Cameroun</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="#062B4F" stroke-width="1.6"/></svg></div></div>
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="tel" style="font-size: 14px; font-weight: 600; color: #062B4F;">Numéro de téléphone</label>
+<div style="display: flex; align-items: stretch; gap: 8px;"><span style="display: inline-flex; align-items: center; padding: 0 14px; border: 1px solid #4F5D57; border-radius: 12px; background: #F3F1EA; color: #062B4F; font-weight: 600;">+237</span><div id="tel" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; flex: 1;">6 77 12 34 56</div></div>
+<span style="font-size: 13px; color: #4F5D57;">Par exemple 6 77 12 34 56, sans l'indicatif. Ce numéro ne sera pas vérifié par SMS.</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="nom" style="font-size: 14px; font-weight: 600; color: #062B4F;">Votre nom (facultatif)</label><div id="nom" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit;">Marthe Abena</div></div>
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="mail" style="font-size: 14px; font-weight: 600; color: #062B4F;">Adresse e-mail</label><div id="mail" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit;">marthe@exemple.cm</div><span style="font-size: 13px; color: #4F5D57;">Nous y envoyons le lien de confirmation.</span></div>
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="mdp" style="font-size: 14px; font-weight: 600; color: #062B4F;">Mot de passe</label>
+<div id="mdp" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; letter-spacing: 0.2em;">••••••••••••</div>
+<div style="display: grid; grid-template-columns: 24px 1fr; gap: 4px 10px; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.45;"><span style="width: 22px; height: 22px; border: 1.5px solid #4F5D57; border-radius: 4px; background: #FFFFFF; box-sizing: border-box;"></span><span>Afficher le mot de passe</span></div>
+<span style="font-size: 13px; color: #4F5D57;">Au moins 8 caractères. Aucune autre règle : une phrase facile à retenir convient. Évitez les mots de passe trop courants et votre numéro ou e-mail.</span></div>
+<fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px;"><legend style="font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 4px;">Vos accords</legend>
+<span style="font-size: 13px; color: #4F5D57;">Seul le premier accord est obligatoire. Vous pouvez changer d'avis à tout moment.</span>
+<div style="display: grid; grid-template-columns: 24px 1fr; gap: 4px 10px; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.45;"><span style="width: 22px; height: 22px; border-radius: 4px; background: #062B4F; box-sizing: border-box; display: flex; align-items: center; justify-content: center;"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8.5l4 4 8-9" fill="none" stroke="#C8F169" stroke-width="2"/></svg></span><span>J'accepte les conditions d'utilisation et la politique de confidentialité (obligatoire).</span></div>
+<a href="#cgu" style="color: #0567B5; font-size: 14px; min-height: 44px; display: flex; align-items: center;">Lire le texte complet : Conditions d'utilisation</a>
+<div style="display: grid; grid-template-columns: 24px 1fr; gap: 4px 10px; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.45;"><span style="width: 22px; height: 22px; border: 1.5px solid #4F5D57; border-radius: 4px; background: #FFFFFF; box-sizing: border-box;"></span><span>J'accepte de recevoir des rappels par SMS.</span></div>
+<div style="display: grid; grid-template-columns: 24px 1fr; gap: 4px 10px; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.45;"><span style="width: 22px; height: 22px; border: 1.5px solid #4F5D57; border-radius: 4px; background: #FFFFFF; box-sizing: border-box;"></span><span>J'accepte de recevoir des rappels par WhatsApp.</span></div>
+<div style="display: grid; grid-template-columns: 24px 1fr; gap: 4px 10px; align-items: center; min-height: 44px; font-size: 15px; line-height: 1.45;"><span style="width: 22px; height: 22px; border: 1.5px solid #4F5D57; border-radius: 4px; background: #FFFFFF; box-sizing: border-box;"></span><span>J'accepte que des chiffres agrégés et anonymes aident la surveillance sanitaire.</span></div>
+</fieldset>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;"><button type="submit" style="border: 0; border-radius: 999px; background: #C8F169; color: #062B4F; font: inherit; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px;">Créer mon compte</button></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 15px; color: #2B3631;"><span>Vous avez déjà un compte ?</span><a href="#connexion" style="color: #0567B5; font-size: 14px; min-height: 44px; display: flex; align-items: center; font-size: 15px;">Se connecter</a></div>
+</form>
+</div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">États du formulaire (à reproduire)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFF0EB; border: 1px solid #B93A20; color: #8A2412; border-radius: 12px; padding: 12px 14px; font-size: 15px; font-weight: 500;" role="alert">Corrigez les champs signalés pour continuer.</div>
+<div style="width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 6px;">
+<div style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; border-color: #B93A20; box-shadow: 0 0 0 1px #B93A20;">marthe@exemple</div>
+<span style="font-size: 14px; font-weight: 500; color: #B93A20;">Saisissez une adresse e-mail valide, sans espace.</span>
+<div style="font-size: 13px; color: #4F5D57; margin-top: 6px;">Focus clavier : contour 2 px #062B4F, décalage 2 px.</div>
+<div style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; outline: 2px solid #062B4F; outline-offset: 2px;">Marthe Abena</div>
+</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 24px 32px; display: flex; flex-direction: column; gap: 10px;">
+<h2 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 24px; letter-spacing: -0.02em;">L'inscription ouvre bientôt</h2>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">L'inscription ouvre bientôt. Laissez vos coordonnées : nous vous préviendrons.</p>
+<div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">Pays sans inscription ouverte : ce bloc remplace le formulaire (formulaire « Être rappelé »)</div>
+</div>
+</div>
+</main>
+<footer style="background: #062B4F; border-top: 1px solid #1B5486;">
+<div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px; display: flex; flex-wrap: wrap; gap: 40px; justify-content: space-between; font-size: 14px; color: #A9C8E4;">
+<div style="display: flex; flex-direction: column; gap: 10px; max-width: 320px;">
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 20px; color: #F2F8FD;">RecallFarm</span>
+<span>Gestion d'élevage paramétrable pour l'Afrique. Yaoundé · Dakar · Abidjan.</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Produit</span><a href="#produit" style="color: #A9C8E4; text-decoration: none;">Fonctionnalités</a><a href="#suivi" style="color: #A9C8E4; text-decoration: none;">Ferme connectée</a><a href="#tarifs" style="color: #A9C8E4; text-decoration: none;">Tarifs</a></div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Ressources</span><a href="#confiance" style="color: #A9C8E4; text-decoration: none;">Charte des données</a><a href="#confiance" style="color: #A9C8E4; text-decoration: none;">Fiches et audios</a><a href="#demo" style="color: #A9C8E4; text-decoration: none;">Devenir partenaire</a></div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Langue</span><span>Français · English</span></div>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
