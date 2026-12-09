@@ -13,7 +13,8 @@ const reset = A.paths['/v1/auth/password/reset'].post.description;
 const GSM7 = /^[A-Za-z0-9 .,:;!?'()\-@\/]*$/;
 
 test('version 0.4.x ou plus et entree de changelog 0.4.0 SEC-05', () => {
-  assert.ok(['0.4.0', '0.4.1'].includes(A.info.version) || Number(A.info.version.split('.')[1]) > 4, A.info.version);
+  const [maj, min] = A.info.version.split('.').map(Number);
+  assert.ok(maj > 0 || min >= 4, A.info.version);
   const e = A['x-changelog'].find((c) => c.version === '0.4.0');
   assert.match(e.change, /C24/);
   assert.match(e.change, /accounts:release-phone/);

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SUB-READ-ONLY, SIGNUP-TRIAL-USED ; les regles SIGNUP-* et AUTH-* de l'inscription sont dans auth-mot-de-passe.openapi.json), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (Q-SEC01-01, confirme le 2026-12-08), preuve d'adresse prioritaire (hypothese Q-SEC01-02). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja). 0.4.0 (2026-12-08, D-13 lignes I-1 a I-15) : l'inscription se fait par mot de passe + lien e-mail. Les routes /v1/auth/signup, /verify-email, /verify et /resend sont ABANDONNEES (jamais livrees, aucun client) et sortent du fragment ; l'inscription est decrite une seule fois, dans auth-mot-de-passe.openapi.json (POST /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend) : voir x-signup-routes. Ce fragment garde les limites d'inscription SIG-L01 a L12 (x-register-rate-limits, appliquees a register), le demarrage de l'essai (x-trial-start), pays, textes legaux, essai, lecture seule, held[] et purge. INCOMPATIBLE avec 0.3.0 pour les seules routes retirees."
   },
   "servers": [
@@ -1331,7 +1331,8 @@
       }
     ],
     "future_allowed": [
-      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)"
+      "PUT /v1/me/notification-preferences (desabonnement des messages toujours possible, route a creer)",
+      "POST /v1/imports/{id}/cancel (annulation, dans les 24 h, d'un import deja valide : ne supprime que ce que cet import a cree, aucune donnee nouvelle ; decision de l'architecte, revue globale vague 3) : rejoint allowed_writes, et quitte write_inventory.refused, dans le commit de DI-05-bis (assertOrgWritable retire de cancel) et BB-07-bis (read-only.constants.ts)"
     ],
     "allowed_actions": [
       {
@@ -1650,6 +1651,11 @@
       "version": "0.5.0",
       "date": "2026-12-09",
       "change": "Vague 3 (architecte) : GET /v1/me rend purge_notice (PurgeNoticeView : run_id, delete_not_before) et x-purge-notice-source (Q-MOBFIN-E01) ; x-account-notices (BB-04 : trial_notice aux jours notices_days_before_end et read_only_notice, e-mail vers adresse verifiee, canal application = bandeaux de EntitlementsView, aucun envoi tant que TRIAL_ENFORCEMENT=off) ; x-trial-start.eligibility alignee sur le code (ligne trial_grants du compte, essai de la ligne subscriptions) ; POST /v1/me/consents refuse channel = web (ecrit par le serveur seulement) ; future_allowed : PATCH /v1/me analytics_opt_out (EF-ANA-01). CurrentSubscriptionV2View recoit country (pays du payeur, non obligatoire avant BB-08) : WEB-03 lit les formules du pays du compte au lieu de 'CM' en dur."
+    },
+    {
+      "version": "0.5.1",
+      "date": "2026-12-09",
+      "change": "future_allowed : POST /v1/imports/{id}/cancel permis en lecture seule (annulation d'un import errone dans les 24 h). Aucun changement de route."
     }
   ],
   "x-pack-policy-example": {
