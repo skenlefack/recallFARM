@@ -15,6 +15,9 @@ import {
   releasePhone,
   ReleasePhoneError,
   TICKET,
+  otpCounterKeys,
+  OTP_PHONE_COUNTER_PREFIXES,
+  resetOtpCounters,
 } from './release-phone';
 import { SqlClient } from './set-email';
 
@@ -35,6 +38,7 @@ const CREATED = new Date('2026-12-01T08:00:00Z');
 const SITE: Row = { id: 'a0000000-0000-4000-8000-000000000001', phone: '+237690000001', email: 'Tiers@Exemple.cm', locale: 'fr', origin: 'site', phone_verified: false, email_verified: true, account_status: 'actif', deleted: false, created_at: CREATED };
 const SITE_EN: Row = { ...SITE, id: 'a0000000-0000-4000-8000-000000000005', phone: '+237690000005', locale: 'en' };
 const SITE_NO_MAIL: Row = { ...SITE, id: 'a0000000-0000-4000-8000-000000000006', phone: '+237690000006', email: null, email_verified: false };
+const SITE_UNPROVEN_MAIL: Row = { ...SITE, id: 'a0000000-0000-4000-8000-000000000008', phone: '+237690000008', email_verified: false };
 const SITE_DELETED: Row = { ...SITE, id: 'a0000000-0000-4000-8000-000000000007', phone: '+237690000007', deleted: true };
 const IMPORTED: Row = { ...SITE, id: 'b0000000-0000-4000-8000-000000000002', phone: '+237690000002', origin: 'hors_site', email: null, email_verified: false };
 const SITE_PROVEN: Row = { ...SITE, id: 'c0000000-0000-4000-8000-000000000003', phone: '+237690000003', phone_verified: true };
@@ -65,6 +69,8 @@ describe('essai a blanc (par defaut)', () => {
     const { db, calls, verbs } = fakeDb([SITE], { codes: 2 });
     const r = await releasePhone(db, { phone: SITE.phone, execute: false });
     expect(r.notice).toBeNull();
+    expect(r.skipped).toBeNull();
+    expect(r.released_phone).toBeNull();
     expect(r.outcome).toEqual({
       status: 'dry_run',
       user_id: SITE.id,
@@ -155,6 +161,8 @@ describe('--execute', () => {
     expect(JSON.stringify(audit.params)).not.toMatch(/690000001|69••••01/);
     expect(r.outcome).toMatchObject({ status: 'released', otp_codes: 3, released_as: `libere:${SITE.id}` });
     expect(r.notice).toEqual({ user_id: SITE.id, email: 'Tiers@Exemple.cm', lang: 'fr', ticket: 'SUP-2026-0042' });
+    expect(r.skipped).toBeNull();
+    expect(r.released_phone).toBe(SITE.phone);
     const text = describeReleasePhone(r.outcome, 'envoye');
     expect(text).toMatch(/numero LIBERE/);
     expect(text).toMatch(/sans le numero/);
@@ -166,7 +174,17 @@ describe('--execute', () => {
     const none = await releasePhone(fakeDb([SITE_NO_MAIL]).db, { phone: SITE_NO_MAIL.phone, ...exec });
     expect(none.outcome.status).toBe('released');
     expect(none.notice).toBeNull();
+    expect(none.skipped).toBe('sans_adresse');
+    expect(none.released_phone).toBe(SITE_NO_MAIL.phone);
     expect(describeReleasePhone(none.outcome, 'sans_adresse')).toMatch(/aucun e-mail : le compte n a pas d adresse valide/);
+  });
+
+  it('MINEUR-1 : adresse jamais prouvee : numero libere, AUCUN e-mail (adresse_non_prouvee), dit a l exploitant', async () => {
+    const r = await releasePhone(fakeDb([SITE_UNPROVEN_MAIL]).db, { phone: SITE_UNPROVEN_MAIL.phone, ...exec });
+    expect(r.outcome.status).toBe('released');
+    expect(r.notice).toBeNull();
+    expect(r.skipped).toBe('adresse_non_prouvee');
+    expect(describeReleasePhone(r.outcome, 'adresse_non_prouvee', 'remis_a_zero')).toMatch(/aucun e-mail : l adresse du compte n a jamais ete prouvee/);
   });
 
   it('ligne perdue entre le verrou et l UPDATE : erreur, ROLLBACK, aucun audit', async () => {
@@ -290,7 +308,38 @@ describe('e-mail auth_phone_released apres le COMMIT', () => {
   });
 
   it('tous les textes de l operateur : jamais le numero en clair', () => {
-    for (const n of ['envoye', 'echoue', 'ignore', 'sans_adresse', 'canal_non_branche'] as const)
+    for (const n of ['envoye', 'echoue', 'ignore', 'sans_adresse', 'adresse_non_prouvee', 'canal_non_branche'] as const)
       expect(describeReleasePhone({ status: 'released', user_id: SITE.id, phone_masked: '+23769••••01', email_masked: null, origin: 'site', phone_verified: false, email_verified: false, account_status: 'actif', deleted: false, created_at: CREATED, otp_codes: 0, released_as: `libere:${SITE.id}` }, n)).not.toContain('+237690000001');
+  });
+});
+
+describe('MAJEUR-1 : compteurs de code du numero libere remis a zero apres le COMMIT', () => {
+  const PHONE = '+237690000001';
+  it('Redis : les six cles du numero supprimees', async () => {
+    const del = jest.fn().mockResolvedValue(undefined);
+    expect(await resetOtpCounters({ backend: 'redis', del }, PHONE)).toBe('remis_a_zero');
+    expect(del.mock.calls.map((c) => c[0])).toEqual([`otp:req:${PHONE}`, `otp:reqday:${PHONE}`, `otp:verday:${PHONE}`, `otp:fail:${PHONE}`, `otp:lvl:${PHONE}`, `otp:lock:${PHONE}`]);
+  });
+  it('sans Redis : hors de portee (memoire de l API), rien tente ; Redis en erreur : echec, journal sans numero, jamais leve', async () => {
+    const del = jest.fn();
+    expect(await resetOtpCounters({ backend: 'memory', del }, PHONE)).toBe('memoire_locale');
+    expect(del).not.toHaveBeenCalled();
+    const logger = { error: jest.fn() };
+    expect(await resetOtpCounters({ backend: 'redis', del: jest.fn().mockRejectedValue(new Error(`ECONNREFUSED ${PHONE}`)) }, PHONE, logger)).toBe('echec');
+    expect(logger.error).toHaveBeenCalledWith(expect.not.stringContaining('690000001'));
+  });
+  it('liste fermee : toutes les cles par numero des routes de code de auth.service.ts, et seulement elles', () => {
+    const src = readFileSync(join(__dirname, 'auth.service.ts'), 'utf8');
+    const used = new Set([...src.matchAll(/`(otp:[a-z]+:)\$\{phone\}`/g)].map((m) => m[1]));
+    expect(used.size).toBeGreaterThanOrEqual(6);
+    expect([...used].sort()).toEqual([...OTP_PHONE_COUNTER_PREFIXES].sort());
+    expect(otpCounterKeys('+2376')).toHaveLength(6);
+  });
+  it('sortie : remis a zero, ou ce qui reste a faire ; jamais le numero', () => {
+    const o = { status: 'released' as const, user_id: SITE.id, phone_masked: '+23769••••01', email_masked: null, origin: 'site', phone_verified: false, email_verified: false, account_status: 'actif', deleted: false, created_at: CREATED, otp_codes: 0, released_as: `libere:${SITE.id}` };
+    expect(describeReleasePhone(o, 'envoye', 'remis_a_zero')).toMatch(/compteurs de code remis a zero/);
+    expect(describeReleasePhone(o, 'envoye', 'echec')).toMatch(/NON remis a zero \(Redis injoignable\) ; a faire : supprimer les cles/);
+    expect(describeReleasePhone(o, 'envoye', 'memoire_locale')).toMatch(/NON remis a zero : pas de Redis.*redemarrer l API/);
+    for (const c of ['remis_a_zero', 'echec', 'memoire_locale'] as const) expect(describeReleasePhone(o, 'sans_adresse', c)).not.toContain('690000001');
   });
 });

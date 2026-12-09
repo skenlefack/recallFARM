@@ -148,6 +148,22 @@ describe('--attest-phone (compte de plateforme dont le numero n a jamais ete pro
     expect(e.code).toBe('not_platform_account');
     expect(calls.some((c) => /^(INSERT|UPDATE)/.test(c.sql))).toBe(false);
   });
+
+  it('MINEUR-5 (revue BE-16) : refuse --attest-phone pour un compte dont users.phone n est pas E.164 (libere:, supprime:), rien ecrit ; sans l option le lien reste possible', async () => {
+    for (const phone of [`libere:${UNPROVEN.id}`, `supprime:${UNPROVEN.id}`]) {
+      const row = { ...UNPROVEN, phone, email: 'ops.libere@exemple.cm' };
+      const { db, calls } = fakeDb([row]);
+      const e = await refusal(issuePasswordLink(db, input({ phone: undefined, email: 'ops.libere@exemple.cm', execute: true, operator: 'Ops Un', attestPhone: true }), BASE));
+      expect(e).toBeInstanceOf(PasswordLinkError);
+      expect(e.code).toBe('invalid_phone');
+      expect(e.message).toMatch(/hors format E\.164.*--attest-phone impossible/);
+      expect(calls.some((c) => /^(INSERT|UPDATE)/.test(c.sql))).toBe(false);
+      expect(calls[calls.length - 1].sql).toBe('ROLLBACK');
+      const plain = fakeDb([row]);
+      const o = await issuePasswordLink(plain.db, input({ phone: undefined, email: 'ops.libere@exemple.cm', execute: true, operator: 'Ops Un' }), BASE);
+      expect(o.status).toBe('issued');
+    }
+  });
 });
 
 describe('refus (code 2)', () => {

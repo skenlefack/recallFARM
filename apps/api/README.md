@@ -431,8 +431,10 @@ address masked, origin, proofs, creation date, codes that would be deleted). Onl
 whose deletion is pending; otherwise refused with its reason (`hors_site`, `phone_proven`, `no_account`), nothing written. `--execute` (operator and ticket
 required, neither may contain the number): one transaction (`FOR UPDATE`, `users.phone = 'libere:' || id` under the site-account predicate, `otp_codes` of
 the number deleted, one `audit_log` line `{field: phone, action: phone_released, source, operator, ticket}` without the number); no session, link, data or
-trial fingerprint touched. After the COMMIT: e-mail `auth_phone_released` (`x-emails`) through `MessagingService` (journal `recipient_phone = '-'`;
-production without the e-mail connector: nothing leaves). A second run finds no account (`no_account`, exit 2). Exit codes: 0, 64 usage, 2 refused,
+trial fingerprint touched. After the COMMIT: the Redis code counters of the number are ALWAYS reset (`otp:req|reqday|verday|fail|lvl|lock:<number>`,
+`KvService` alone; output « compteurs de code remis a zero » or what is left to do), then, for a PROVEN address only, e-mail `auth_phone_released`
+(`x-emails`) through `MessagingService` (application context started only then; journal `recipient_phone = '-'`; production without the e-mail
+connector: nothing leaves). `accounts:password-link --attest-phone` refuses an account whose `users.phone` is not E.164. A second run finds no account (`no_account`, exit 2). Exit codes: 0, 64 usage, 2 refused,
 1 error. The proof of possession of the number is checked by the support before (runbook OPS-06, DEPLOIEMENT.md).
 
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.

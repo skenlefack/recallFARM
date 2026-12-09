@@ -7,6 +7,12 @@
   `src/users/release-phone.ts`, `src/scripts/release-phone.ts`, scripts npm `accounts:release-phone` et `accounts:release-phone:prod`. Essai a blanc par
   defaut ; `--execute` exige `--operator` et `--ticket` ; seul un compte du site a numero non prouve est libere (`libere:<id>`), codes du numero supprimes,
   audit sans numero, e-mail `auth_phone_released` apres le COMMIT. Tests : `release-phone.spec.ts` (35), `test/release-phone.e2e-spec.ts` (3, commande lancee pour de vrai).
+### Corrige (revue relecteur de BE-16)
+- **MAJEUR-1** : apres le COMMIT, compteurs Redis de code du numero libere remis a zero (`resetOtpCounters`, liste fermee verifiee contre
+  `auth.service.ts`), meme sans e-mail ; e2e : 10 `otp/request` (429) et verrou, liberation, puis `otp/request` 200 et `otp/verify` 200.
+- **MINEUR-1** : e-mail seulement a une adresse prouvee (`adresse_non_prouvee` sinon). **MINEUR-6** : contexte applicatif demarre seulement
+  pour l'e-mail ; messages d'echec distincts (compteurs / messagerie) avec ce qui reste a faire. **MINEUR-5** : `accounts:password-link
+  --attest-phone` refuse un `users.phone` hors E.164 (`libere:`, `supprime:`).
 - Gabarit e-mail `auth_phone_released` (fr, en) dans `users/auth-emails.ts` et dans `x-emails` du contrat (« a ajouter avec le code »), egalite verifiee par la spec.
 
 ## Non publie — P1.4 vague 3, corrections de la revue globale, couloir B (branche feat/P1.4-v3-elevage-users)

@@ -9,7 +9,8 @@
  * site account re-checked, `users.phone = 'libere:' || id` (out of E.164, unique, like `supprime:` of the deletion), the `otp_codes` of the number
  * deleted, one `audit_log` line `{ field: phone, action: phone_released, source, operator, ticket }` WITHOUT the number. No session nor link is
  * revoked (the account keeps its login by address), no data of the account is erased, its trial fingerprint is not touched. After the COMMIT the
- * caller sends the e-mail `auth_phone_released` to the account (notifyPhoneReleased).
+ * caller ALWAYS resets the code counters of the number (resetOtpCounters: the holder does not inherit a 429 or a lock) and, for a PROVEN address
+ * only, sends the e-mail `auth_phone_released` to the account (notifyPhoneReleased).
  *
  * Any other account is refused with its reason (hors_site, numero prouve, compte inconnu) and nothing is written. A second run on the same number
  * finds no account (the number is no longer held): refusal `no_account`, nothing written (idempotent).
@@ -84,9 +85,20 @@ export interface PhoneReleasedNotice {
 
 export interface ReleasePhoneResult {
   outcome: ReleasePhoneOutcome;
-  /** Released account with a valid address: the e-mail to send after the COMMIT; null otherwise (dry run, no address). */
+  /** Released account with a valid AND proven address: the e-mail to send after the COMMIT; null otherwise (dry run, see `skipped`). */
   notice: PhoneReleasedNotice | null;
+  /** Released only, when no e-mail is due: why (no valid address, or an address never proven: it may belong to anybody). */
+  skipped: 'sans_adresse' | 'adresse_non_prouvee' | null;
+  /** Released only: the number freed, for the reset of its code counters after the COMMIT. Never printed. */
+  released_phone: string | null;
 }
+
+/**
+ * Redis counters of the code routes keyed by the number (auth.service.ts: requestOtp, assertNotBlocked, registerFailure). The real holder must not
+ * inherit the refusals (429) or the lock earned on the number while the site account held it. Checked against auth.service.ts by the spec.
+ */
+export const OTP_PHONE_COUNTER_PREFIXES = ['otp:req:', 'otp:reqday:', 'otp:verday:', 'otp:fail:', 'otp:lvl:', 'otp:lock:'] as const;
+export const otpCounterKeys = (phone: string): string[] => OTP_PHONE_COUNTER_PREFIXES.map((p) => `${p}${phone}`);
 
 /** The national digits of the number (the last 8), which must never be copied into the operator label or the ticket (audit without the number). */
 const carriesNumber = (text: string, phone: string): boolean => text.replace(/\D/g, '').includes(phone.replace(/\D/g, '').slice(-8));
@@ -150,7 +162,7 @@ export async function releasePhone(db: SqlClient, input: ReleasePhoneInput): Pro
     };
     if (!input.execute) {
       await db.query('ROLLBACK');
-      return { outcome, notice: null };
+      return { outcome, notice: null, skipped: null, released_phone: null };
     }
     // The predicate of a site account is re-checked by the UPDATE itself (one definition, SITE_ACCOUNT_SQL): the row is locked, so 0 rows here
     // would mean the lock did not hold; never write the audit line without the change.
@@ -167,8 +179,15 @@ export async function releasePhone(db: SqlClient, input: ReleasePhoneInput): Pro
     );
     await db.query('COMMIT');
     const lang: MailLang = user.locale === 'en' ? 'en' : 'fr';
-    const notice = isEmailAddress(user.email) ? { user_id: user.id, email: user.email, lang, ticket: target.ticket as string } : null;
-    return { outcome: { ...outcome, status: 'released', otp_codes: deleted.rowCount ?? 0, released_as: updated.rows[0].phone }, notice };
+    // Only to a PROVEN address (MINEUR-1 of the review): an address never proven may be anybody's.
+    const valid = isEmailAddress(user.email);
+    const notice = valid && user.email_verified ? { user_id: user.id, email: user.email as string, lang, ticket: target.ticket as string } : null;
+    return {
+      outcome: { ...outcome, status: 'released', otp_codes: deleted.rowCount ?? 0, released_as: updated.rows[0].phone },
+      notice,
+      skipped: notice ? null : valid ? 'adresse_non_prouvee' : 'sans_adresse',
+      released_phone: target.phone,
+    };
   } catch (e) {
     // A failed ROLLBACK is reported, never in place of the original error (the connection is closed by the caller anyway).
     await db.query('ROLLBACK').catch((r: Error) => process.stderr.write(`accounts:release-phone : ROLLBACK en echec (${r.name}), erreur d'origine ci-dessous\n`));
@@ -177,7 +196,26 @@ export async function releasePhone(db: SqlClient, input: ReleasePhoneInput): Pro
 }
 
 /** Outcome of the e-mail after the COMMIT, for the operator: sent (or journaled as failed by MessagingService), or why nothing left. */
-export type NoticeOutcome = 'envoye' | 'echoue' | 'ignore' | 'sans_adresse' | 'canal_non_branche';
+export type NoticeOutcome = 'envoye' | 'echoue' | 'ignore' | 'sans_adresse' | 'adresse_non_prouvee' | 'canal_non_branche';
+
+/** Outcome of the reset of the code counters after the COMMIT. */
+export type CountersOutcome = 'remis_a_zero' | 'memoire_locale' | 'echec';
+
+/**
+ * After the COMMIT, ALWAYS (with or without e-mail): the code counters of the freed number are deleted (OTP_PHONE_COUNTER_PREFIXES). Without Redis
+ * the counters live in the memory of the API process, out of reach of this command: `memoire_locale`. Never throws: the release is done.
+ */
+export async function resetOtpCounters(kv: { backend: 'redis' | 'memory'; del(key: string): Promise<void> }, phone: string, logger: Pick<Logger, 'error'> = new Logger('ReleasePhone')): Promise<CountersOutcome> {
+  if (kv.backend !== 'redis') return 'memoire_locale';
+  try {
+    for (const key of otpCounterKeys(phone)) await kv.del(key);
+    return 'remis_a_zero';
+  } catch (e) {
+    // Never the number (it is in the keys): the error name only.
+    logger.error(`compteurs de code non remis a zero : ${(e as Error).name}`);
+    return 'echec';
+  }
+}
 
 /**
  * After the COMMIT: e-mail `auth_phone_released` (x-emails) to the address of the released account, through MessagingService (journal
@@ -240,13 +278,22 @@ const NOTICE_TEXT: Record<NoticeOutcome, string> = {
   echoue: 'e-mail « numero retire » en echec (voir outbound_messages, modele auth_phone_released) : prevenir le compte par le ticket',
   ignore: 'e-mail « numero retire » non envoye (ignore par la messagerie)',
   sans_adresse: 'aucun e-mail : le compte n a pas d adresse valide',
+  adresse_non_prouvee: 'aucun e-mail : l adresse du compte n a jamais ete prouvee (prevenir le compte par le ticket si besoin)',
   canal_non_branche: 'aucun e-mail : connecteur e-mail non branche en production (aucun envoi reel avant le feu vert du PO)',
 };
 
+const COUNTERS_TEXT: Record<CountersOutcome, string> = {
+  remis_a_zero: 'compteurs de code remis a zero',
+  memoire_locale:
+    'compteurs de code NON remis a zero : pas de Redis (REDIS_URL absente), ils sont dans la memoire de l API ; a faire : redemarrer l API ou attendre 24 h',
+  echec:
+    'compteurs de code NON remis a zero (Redis injoignable) ; a faire : supprimer les cles otp:req:, otp:reqday:, otp:verday:, otp:fail:, otp:lvl:, otp:lock: suivies du numero (redis-cli DEL), ou attendre 24 h',
+};
+
 /** The text the operator reads: never the number in clear, never the address in clear. */
-export function describeReleasePhone(o: ReleasePhoneOutcome, notice?: NoticeOutcome): string {
+export function describeReleasePhone(o: ReleasePhoneOutcome, notice?: NoticeOutcome, counters?: CountersOutcome): string {
   const who = `compte ${o.user_id} (${o.phone_masked}${o.email_masked ? `, ${o.email_masked}` : ', sans adresse'}), origine ${o.origin}, numero ${o.phone_verified ? 'prouve' : 'non prouve'}, adresse ${o.email_verified ? 'prouvee' : 'non prouvee'}, statut ${o.account_status}${o.deleted ? ' (suppression demandee)' : ''}, cree le ${o.created_at.toISOString()}`;
   if (o.status === 'dry_run')
     return `accounts:release-phone : SIMULATION, rien ecrit. ${who}. Le numero serait remplace par ${RELEASED_PHONE_PREFIX}${o.user_id}${o.otp_codes ? ` et ${o.otp_codes} code(s) de connexion supprime(s)` : ''} ; aucune session ni donnee du compte touchee. Relancer avec --execute --operator <vous> --ticket <reference> apres la preuve de possession du numero (DEPLOIEMENT.md).`;
-  return `accounts:release-phone : numero LIBERE. ${who}. Numero remplace par ${o.released_as}, ${o.otp_codes} code(s) de connexion supprime(s), ligne d'audit ecrite (sans le numero). ${notice ? NOTICE_TEXT[notice] : ''}. Le titulaire peut maintenant s'inscrire ou se connecter par code.`;
+  return `accounts:release-phone : numero LIBERE. ${who}. Numero remplace par ${o.released_as}, ${o.otp_codes} code(s) de connexion supprime(s), ligne d'audit ecrite (sans le numero). ${counters ? `${COUNTERS_TEXT[counters]}. ` : ''}${notice ? `${NOTICE_TEXT[notice]}. ` : ''}Le titulaire peut maintenant s'inscrire ou se connecter par code.`;
 }

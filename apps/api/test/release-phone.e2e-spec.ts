@@ -13,6 +13,7 @@ import { join } from 'path';
 import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import Redis from 'ioredis';
 import { RESET_SQL, appUrl } from './db-harness';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
@@ -24,16 +25,14 @@ Object.assign(process.env, {
   OTP_DEV_ECHO: 'true',
   SCHEDULER_ENABLED: 'false',
   THROTTLE_LIMIT: '100000',
-  OTP_MAX_PER_WINDOW: '100',
-  OTP_MAX_REQUESTS_PER_DAY: '100',
-  OTP_NEW_NUMBER_SMS_DAILY_CAP: '100',
   EMAIL_PROVIDER: 'simulator',
   PAYMENT_WEBHOOK_SECRET: 'e2e-webhook-secret',
   KEYS_DIR: mkdtempSync(join(tmpdir(), 'rf-keys-')),
   EXPORTS_DIR: mkdtempSync(join(tmpdir(), 'rf-exports-')),
 });
-if (TEST_REDIS) process.env.REDIS_URL = TEST_REDIS;
-else delete process.env.REDIS_URL;
+// The command runs in ANOTHER process: the code counters it resets must be shared with the API under test, hence a real Redis (the CI has one).
+if (!TEST_REDIS) throw new Error('TEST_REDIS_URL requis : la commande remet a zero les compteurs de code dans le Redis partage avec l API');
+process.env.REDIS_URL = TEST_REDIS;
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const { reloadConfig } = require('../src/config');
@@ -71,17 +70,20 @@ const snapshot = async (phone: string) => ({
   audit: (await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE diff->>'source' = 'accounts:release-phone'`)).rows[0].n,
 });
 
-async function siteAccount(phone: string, opts: { proven?: boolean } = {}): Promise<string> {
+async function siteAccount(phone: string, opts: { proven?: boolean; emailProven?: boolean } = {}): Promise<string> {
   const id = randomUUID();
   await db.query(
     `INSERT INTO users (id, phone, email, email_verified_at, password_hash, account_origin, country, account_status, phone_verified_at)
-     VALUES ($1, $2, $3, now(), $5, 'site', 'CM', 'actif', $4)`,
-    [id, phone, `tiers.${phone.slice(-4)}@exemple.cm`, opts.proven ? new Date() : null, HASH],
+     VALUES ($1, $2, $3, $6, $5, 'site', 'CM', 'actif', $4)`,
+    [id, phone, `tiers.${phone.slice(-4)}@exemple.cm`, opts.proven ? new Date() : null, HASH, opts.emailProven === false ? null : new Date()],
   );
   return id;
 }
 
 beforeAll(async () => {
+  const r = new Redis(TEST_REDIS);
+  await r.flushdb(); // Redis jetable : jamais celui d'un autre projet
+  await r.quit();
   reloadConfig();
   db = new Client({ connectionString: TEST_DB });
   await db.connect();
@@ -125,6 +127,7 @@ describe('accounts:release-phone (x-operations.test)', () => {
     expect(done.stdout).toMatch(/numero LIBERE/);
     expect(done.stdout).toContain(`libere:${thirdParty}`);
     expect(done.stdout).toMatch(/e-mail « numero retire » transmis/);
+    expect(done.stdout).toMatch(/compteurs de code remis a zero/);
     expect(done.stdout).not.toContain(NATIONAL(SITE));
 
     const after = await userById(thirdParty);
@@ -198,5 +201,31 @@ describe('accounts:release-phone (x-operations.test)', () => {
       expect(r.stdout).toBe('');
     }
     expect(await snapshot(phone)).toEqual(start);
+  });
+
+  it('MAJEUR-1 : le titulaire bloque par les plafonds par defaut (429 et verrou) se connecte des la liberation ; MINEUR-1 : adresse non prouvee, aucun e-mail', async () => {
+    const phone = '+237690016005';
+    const thirdParty = await siteAccount(phone, { emailProven: false });
+    // Plafonds par defaut (OTP_MAX_PER_WINDOW 3 par 15 min) : 10 demandes, les 3 premieres repondent (code leurre), les autres 429.
+    const statuses: number[] = [];
+    for (let i = 0; i < 10; i++) statuses.push((await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone })).status);
+    expect(statuses).toEqual([200, 200, 200, 429, 429, 429, 429, 429, 429, 429]);
+    // 5 codes faux (aucun code ne vaut pour un compte du site) : verrou du numero, puis 429 meme a la verification.
+    for (let i = 0; i < 5; i++) await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: '000000' }).expect(401);
+    await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: '000000' }).expect(429);
+
+    const done = run(['--phone', phone, '--execute', '--operator', 'SK', '--ticket', 'SUP-2026-12-09-B']);
+    expect(done.status).toBe(0);
+    expect(done.stderr).toBe('');
+    expect(done.stdout).toMatch(/compteurs de code remis a zero/);
+    expect(done.stdout).toMatch(/aucun e-mail : l adresse du compte n a jamais ete prouvee/);
+    expect(done.stdout).not.toContain(NATIONAL(phone));
+    expect((await userById(thirdParty)).phone).toBe(`libere:${thirdParty}`);
+    expect((await db.query(`SELECT count(*)::int AS n FROM outbound_messages WHERE recipient_user_id = $1`, [thirdParty])).rows[0].n).toBe(0);
+
+    const otp = await http.post('/v1/auth/otp/request').set('X-Forwarded-For', nextIp()).send({ phone }).expect(200);
+    expect(otp.body.dev_code).toMatch(/^\d{6}$/);
+    await http.post('/v1/auth/otp/verify').set('X-Forwarded-For', nextIp()).send({ phone, code: otp.body.dev_code }).expect(200);
+    expect((await userByPhone(phone)).account_origin).toBe('hors_site');
   });
 });
