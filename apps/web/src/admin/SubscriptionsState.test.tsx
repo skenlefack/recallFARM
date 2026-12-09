@@ -63,7 +63,7 @@ describe('Abonnement admin : essai, lecture seule, pays des formules (WEB-03)', 
     renderApp(<Subscriptions />);
     expect(await screen.findByText('Lecture seule')).toBeInTheDocument();
     expect(screen.getByText(re)).toBeInTheDocument();
-    expect(screen.queryByText(/jusqu’au/)).toBeNull();
+    expect(screen.queryByText(/jusqu['’]au/)).toBeNull();
   });
 
   it('essai en anglais : date formatee en anglais', async () => {
