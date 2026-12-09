@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import '../analytics/analytics_catalogue.dart';
+import '../analytics/usage_recorder.dart';
 import '../api/api_client.dart';
 import '../config/app_config.dart';
 import '../db/local_db.dart';
@@ -12,6 +14,7 @@ import '../entitlements/entitlements.dart';
 import '../entitlements/write_gate.dart' show WriteGate, decideWrite;
 import '../i18n/strings.dart';
 import '../params/params_repository.dart';
+import '../session/purge_notice_source.dart';
 import '../session/session.dart';
 import '../version/version_gate.dart';
 import 'connectivity_service.dart';
@@ -112,6 +115,22 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   static const _kLastMe = 'sync.last_me_at';
   static const _kLastManifest = 'sync.last_manifest_at';
 
+  /// `/me` applied by this engine (this opening of the app). The first successful cycle of an opening always reads it,
+  /// whatever the 6 h window: `purge_notice` (MS-09) and the rights must be current at each opening
+  /// (`x-purge-notice-source.query` of inscription-essai 0.5.0 counts one `GET /v1/me` per opening).
+  bool _meReadThisOpening = false;
+
+  /// Usage events of the socle (MS-08, EF-ANA-01): `app_opened`, `app_backgrounded`, `sync_completed`, sent after each
+  /// successful cycle. Recorded only when the farmer turned the measurement on (off by default).
+  UsageRecorder get usage => UsageRecorder.of(db);
+
+  /// The app went to the background since it was opened: the next `resumed` is an opening (not a notification shade).
+  bool _backgrounded = false;
+
+  /// Changes accepted by the server (applied or merged) and pulled, in the current cycle (`sync_completed`).
+  int _cyclePushed = 0;
+  int _cyclePulled = 0;
+
   Future<void> start() async {
     await versionGate.load(db); // before the first sync and the first frame
     final last = await db.getKv(_kLastSync);
@@ -123,6 +142,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     connectivity.addListener(_onConnectivity);
     WidgetsBinding.instance.addObserver(this);
     _dbSub = db.changes.where((t) => t == 'outbox').listen((_) => _refreshPending());
+    usage.trackLater(AnalyticsEvent.appOpened, {'cold': true});
     _startTimer();
     unawaited(sync());
   }
@@ -146,10 +166,18 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (_backgrounded) {
+        _backgrounded = false;
+        usage.trackLater(AnalyticsEvent.appOpened, {'cold': false});
+      }
       _startTimer();
       unawaited(sync());
     } else if (state == AppLifecycleState.paused) {
       _timer?.cancel();
+      if (!_backgrounded) {
+        _backgrounded = true;
+        usage.trackLater(AnalyticsEvent.appBackgrounded);
+      }
     }
   }
 
@@ -330,6 +358,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _running = true;
     phase = SyncPhase.syncing;
     _notify();
+    final watch = Stopwatch()..start();
+    _cyclePushed = 0;
+    _cyclePulled = 0;
     // MS-05: the gate was already closed when this cycle began (cleared below once
     // the probe is accepted). Only a gate closed DURING the cycle hides another error.
     var gateClosedBefore = versionGate.required;
@@ -364,6 +395,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       _retry?.cancel();
       connectivity.reportSuccess();
       onSynced?.call();
+      _reportCycle(watch, manual: manual);
       for (final task in [...afterSyncTasks]) {
         unawaited(task().catchError((Object e, StackTrace st) => debugPrint('SyncEngine: after-sync task failed: $e $st')));
       }
@@ -537,6 +569,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
             serverData: serverFieldsOf(a, entry.payload)));
       }
       await db.markPushedAll(acks); // one transaction per batch of 200
+      _cyclePushed += acks.length;
       if (acks.isNotEmpty) _endBusyStreak(); // the server answers again: progress
       for (final c in ApiClient.asList(res['conflicts'])) {
         final id = c['id']?.toString();
@@ -544,6 +577,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         if (id == null || entry == null) continue;
         handled.add(id);
         conflictsMerged++;
+        _cyclePushed++;
         final merged = c['merged_data'] is Map
             ? Map<String, dynamic>.from(c['merged_data'] as Map)
             : (c['server_data'] is Map ? Map<String, dynamic>.from(c['server_data'] as Map) : null);
@@ -734,6 +768,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         if (entity == 'alerts' && !deleted) alerts.add(data);
       }
       await db.applyRemoteAll(rows); // one transaction per page
+      _cyclePulled += rows.length;
       alerts.forEach(onAlertPulled ?? (_) {});
       final sv = res['server_version'];
       if (sv is num) since = sv.toInt();
@@ -875,19 +910,38 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('params manifest pull failed: $e');
       }
     }
-    if (due(await db.getKv(_kLastMe), const Duration(hours: 6))) {
+    if (!_meReadThisOpening || due(await db.getKv(_kLastMe), const Duration(hours: 6))) {
       await _applyMe(await api.get('/me'), now);
     }
   }
 
-  /// Applies a `GET /me` answer (profile, entitlements) and records when it was read.
+  /// MS-08: `sync_completed` of a successful cycle (bounded counters of the catalogue), then the buffer is sent. Only a
+  /// cycle that moved data or was asked by the farmer is reported: the periodic empty cycles (every 15 min in the
+  /// foreground) would cost one request each in 2G for no information. Never awaited, never fails the cycle; nothing
+  /// at all while the measurement is off.
+  void _reportCycle(Stopwatch watch, {required bool manual}) {
+    int bounded(int v, int max) => v < 0 ? 0 : (v > max ? max : v);
+    if (manual || _cyclePushed > 0 || _cyclePulled > 0) {
+      usage.trackLater(AnalyticsEvent.syncCompleted, {
+        'pushed': bounded(_cyclePushed, 100000),
+        'pulled': bounded(_cyclePulled, 100000),
+        'held': bounded(held, 100000),
+        'duration_ms': bounded(watch.elapsedMilliseconds, 3600000),
+      });
+    }
+    usage.flushLater(api);
+  }
+
+  /// Applies a `GET /me` answer (profile, entitlements, purge notice) and records when it was read.
   Future<void> _applyMe(Map<String, dynamic> me, DateTime at) async {
     await session.applyMe(me);
+    await PurgeNoticeSource(db).applyMe(me); // MS-09: last notice kept for offline openings, erased by a null
     if (me['entitlements'] is Map) {
       await entitlements.update(Map<String, dynamic>.from(me['entitlements'] as Map));
       await _refreshKeyIfNeeded();
     }
     await db.setKv(_kLastMe, at.toUtc().toIso8601String());
+    _meReadThisOpening = true;
   }
 
   /// B1: the token of `/me` could not be verified with the cached key (key missing, or another kid: rotation): fetch the

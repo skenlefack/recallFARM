@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../analytics/analytics_catalogue.dart';
+import '../analytics/usage_recorder.dart';
 import '../config/app_config.dart';
 import '../entitlements/entitlements.dart';
 import '../params/params_repository.dart';
@@ -105,6 +107,7 @@ class PasswordAuthClient {
     ParamsRepository? params,
     String? webBaseUrl,
     Future<void> Function()? onSignedIn,
+    UsageRecorder? usage,
   })  : _api = api,
         _tokens = tokens,
         _session = session,
@@ -112,7 +115,8 @@ class PasswordAuthClient {
         _connectivity = connectivity,
         _params = params,
         _webBaseUrl = webBaseUrl ?? AppConfig.publicWebUrl,
-        _onSignedIn = onSignedIn;
+        _onSignedIn = onSignedIn,
+        _usage = usage;
 
   final ApiClient _api;
   final TokenStore _tokens;
@@ -124,6 +128,9 @@ class PasswordAuthClient {
 
   /// Called (not awaited) after a successful sign-in: the app starts a sync.
   final Future<void> Function()? _onSignedIn;
+
+  /// Usage events (MS-08): `login {method: password}` after a successful sign-in, only when the measurement is on.
+  final UsageRecorder? _usage;
 
   /// `IdentifierString` of the contract: E.164 number or e-mail address.
   static final RegExp identifierPattern = RegExp(r'^(\+[1-9][0-9]{7,14}|[^\s@]+@[^\s@]+\.[^\s@]+)$');
@@ -186,6 +193,7 @@ class PasswordAuthClient {
       await _tokens.clear();
       return AuthFailed(ApiException(code: 'CLIENT_ERROR', message: 'sign-in could not be applied on this phone'));
     }
+    _usage?.trackLater(AnalyticsEvent.login, {'method': 'password'});
     final after = _onSignedIn;
     if (after != null) {
       unawaited(after().catchError((Object e, StackTrace st) => debugPrint('PasswordAuthClient: after sign-in: $e $st')));
