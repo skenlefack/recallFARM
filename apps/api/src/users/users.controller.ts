@@ -3,7 +3,7 @@ import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, 
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
@@ -48,6 +48,12 @@ export class PatchMeDto {
   @ApiPropertyOptional({ enum: ['fr', 'en'] }) @IsOptional() @IsIn(['fr', 'en', 'wo', 'bm', 'dyu', 'ff', 'mos', 'ln', 'sw', 'sg', 'ewo', 'mg']) language?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^[A-Z]{3}$/) default_currency?: string;
   @ApiPropertyOptional({ example: 'SN', description: 'Pays du compte (ISO 3166 alpha-2) : un pack pays publie' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
+  @ApiPropertyOptional({
+    description: 'EF-ANA-01 (analytique-usage 0.1.0) : true, plus aucun evenement de mesure d usage enregistre pour ce compte (403 ANALYTICS-OPT-OUT) ; false, reprise. Modele de refus (defaut false).',
+  })
+  @ValidateIf((_, v) => v !== undefined) // null is refused (422), never written to a NOT NULL column
+  @IsBoolean()
+  analytics_opt_out?: boolean;
 }
 
 export class ExportQuery {

@@ -73,7 +73,7 @@ export class UsersService {
     };
   }
 
-  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string }) {
+  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string; analytics_opt_out?: boolean }) {
     const repo = this.ds.getRepository(User);
     const u = (await repo.findOne({ where: { id: user.id } }))!;
     if (body.country !== undefined && body.country !== u.country) {
@@ -99,7 +99,15 @@ export class UsersService {
     if (body.name !== undefined) u.full_name = body.name;
     if (body.language !== undefined) u.locale = body.language;
     if (body.default_currency !== undefined) u.default_currency = body.default_currency;
-    await repo.save(u);
+    // EF-ANA-01 (BE-13): opting out of (or back into) usage measurement is traced, the field only (never its value nor other data).
+    const optOutChanged = body.analytics_opt_out !== undefined && body.analytics_opt_out !== u.analytics_opt_out;
+    if (body.analytics_opt_out !== undefined) u.analytics_opt_out = body.analytics_opt_out;
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(User).save(u);
+      if (optOutChanged) {
+        await this.audit.record({ entity: 'users', entity_id: u.id, action: 'update', actor: user, actor_role: 'utilisateur', diff: { field: 'analytics_opt_out' } }, m);
+      }
+    });
     return this.me(user.id);
   }
 

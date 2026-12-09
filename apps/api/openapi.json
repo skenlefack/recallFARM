@@ -2305,15 +2305,32 @@
         "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
         "type": "object"
       },
+      "AnalyticsAcceptedView": {
+        "properties": {
+          "accepted": {
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "type": "object"
+      },
       "AnalyticsDto": {
         "properties": {
           "device_id_hash": {
+            "deprecated": true,
+            "description": "Transition 0.1.0 : accepte et IGNORE (jamais enregistre) ; refuse a partir de la version minimale suivante de l application.",
             "type": "string"
           },
           "events": {
             "items": {
               "$ref": "#/components/schemas/AnalyticsEventDto"
             },
+            "maxItems": 200,
+            "minItems": 1,
             "type": "array"
           }
         },
@@ -2325,14 +2342,32 @@
       "AnalyticsEventDto": {
         "properties": {
           "name": {
+            "enum": [
+              "screen_view",
+              "reminder_confirmed",
+              "reminder_snoozed",
+              "login",
+              "signup",
+              "animal_added",
+              "batch_created",
+              "health_event_created",
+              "sale_recorded",
+              "sync_completed",
+              "subscription_started",
+              "app_opened",
+              "app_backgrounded"
+            ],
             "example": "reminder_confirmed",
             "type": "string"
           },
           "props": {
             "additionalProperties": true,
+            "description": "Props de l evenement, liste fermee par evenement (EVENT_PROPS ; fragment analytique-usage) : cle inconnue ou valeur hors regle -> 422.",
             "type": "object"
           },
           "ts": {
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601).",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -6120,6 +6155,10 @@
       },
       "PatchMeDto": {
         "properties": {
+          "analytics_opt_out": {
+            "description": "EF-ANA-01 (analytique-usage 0.1.0) : true, plus aucun evenement de mesure d usage enregistre pour ce compte (403 ANALYTICS-OPT-OUT) ; false, reprise. Modele de refus (defaut false).",
+            "type": "boolean"
+          },
           "country": {
             "description": "Pays du compte (ISO 3166 alpha-2) : un pack pays publie",
             "example": "SN",
@@ -12670,7 +12709,20 @@
         },
         "responses": {
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsAcceptedView"
+                }
+              }
+            },
             "description": ""
+          },
+          "403": {
+            "description": "FORBIDDEN, rule ANALYTICS-OPT-OUT : compte desinscrit, rien n est enregistre."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR : lot refuse en entier (fields : events[i].name, events[i].props.cle...)."
           }
         },
         "security": [
@@ -12678,6 +12730,7 @@
             "bearer": []
           }
         ],
+        "summary": "Envoyer un lot d'evenements de mesure d'usage",
         "tags": [
           "misc"
         ]
