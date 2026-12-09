@@ -118,6 +118,9 @@ export async function issuePasswordLink(db: SqlClient, input: PasswordLinkInput,
     if (!user) throw new PasswordLinkError('no_account', `aucun compte actif pour ${label}`);
     if (['cloture', 'suspendu'].includes(user.account_status)) throw new PasswordLinkError('account_inactive', `compte ${user.account_status} : aucun lien`);
     if (!user.platform_roles?.length) throw new PasswordLinkError('not_platform_account', 'reservee aux comptes ayant un role de plateforme (Q-MDP-03)');
+    // MINEUR-5 (revue BE-16) : a pseudonym (`libere:<id>`, `supprime:<id>`) is no number; attesting it would mark as proven a number nobody holds.
+    if (input.attestPhone && !E164.test(user.phone))
+      throw new PasswordLinkError('invalid_phone', 'numero du compte hors format E.164 (libere ou supprime) : --attest-phone impossible ; rien ecrit');
     const open = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM auth_link_tokens WHERE user_id = $1 AND purpose = 'password_reset' AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > now()`,
       [user.id],

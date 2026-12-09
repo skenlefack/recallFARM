@@ -4,7 +4,7 @@
  * autre que le lien, et jamais de code.
  */
 export type MailLang = 'fr' | 'en';
-export type AuthEmailCode = 'auth_password_reset' | 'auth_password_changed' | 'auth_email_verify' | 'auth_account_exists';
+export type AuthEmailCode = 'auth_password_reset' | 'auth_password_changed' | 'auth_email_verify' | 'auth_account_exists' | 'auth_phone_released';
 
 export const AUTH_EMAILS: Record<AuthEmailCode, Record<MailLang, { subject: string; text: string }>> = {
   auth_email_verify: {
@@ -45,6 +45,17 @@ export const AUTH_EMAILS: Record<AuthEmailCode, Record<MailLang, { subject: stri
     en: {
       subject: 'Your RecallFarm password has changed',
       text: 'Hello, the password of your RecallFarm account has just changed. If it was not you, use "Forgot password" right away: {{forgot_url}}',
+    },
+  },
+  // BE-16 (accounts:release-phone, D-15 Q-SEC05-01) : le numero n'apparait jamais (il n'est plus celui du compte) ; seule la reference du support.
+  auth_phone_released: {
+    fr: {
+      subject: 'Le numéro de votre compte RecallFarm a été retiré',
+      text: "Bonjour, une personne a prouvé au support RecallFarm que le numéro de téléphone saisi sur votre compte est le sien. Ce numéro a été retiré de votre compte. Vos données ne changent pas : vous vous connectez toujours avec votre adresse e-mail et votre mot de passe.\nSi ce numéro est vraiment le vôtre, contactez le support en citant la référence {{ticket}}.",
+    },
+    en: {
+      subject: 'The phone number of your RecallFarm account was removed',
+      text: 'Hello, someone proved to RecallFarm support that the phone number typed on your account is theirs. This number was removed from your account. Your data does not change: you still log in with your e-mail address and your password.\nIf this number really is yours, contact support and quote the reference {{ticket}}.',
     },
   },
 };
