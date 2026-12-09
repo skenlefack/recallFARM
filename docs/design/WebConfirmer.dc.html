@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Web — Confirmation /compte/confirmer (E04)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#062B4F}
+a{color:#C8F169}a:hover{color:#E2FF9E}
+</style>
+</helmet>
+<div style="font-family: 'IBM Plex Sans', system-ui, sans-serif; color: #F2F8FD; background: #062B4F; min-width: 0;">
+<header style="border-bottom: 1px solid #1B5486;">
+<nav aria-label="Navigation principale" style="max-width: 1200px; margin: 0 auto; padding: 18px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 24px;">
+<a href="#top" style="display: flex; align-items: center; gap: 10px; text-decoration: none; color: #F2F8FD;">
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="13.5" fill="none" stroke="#C8F169" stroke-width="1.5"/><circle cx="15" cy="15" r="7.5" fill="none" stroke="#C8F169" stroke-width="1.5" stroke-dasharray="3 3"/><circle cx="15" cy="15" r="2.6" fill="#C8F169"/><circle cx="26.2" cy="9" r="2" fill="#8FE3FF"/></svg>
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 21px; letter-spacing: -0.02em;">RecallFarm</span>
+</a>
+<div style="display: flex; flex-wrap: wrap; gap: 22px; flex-grow: 1; justify-content: center; font-size: 15px;">
+<a href="#produit" style="color: #D3E4F3; text-decoration: none;">Produit</a>
+<a href="#suivi" style="color: #D3E4F3; text-decoration: none;">Suivi à distance</a>
+<a href="#pourqui" style="color: #D3E4F3; text-decoration: none;">Pour qui</a>
+<a href="#tarifs" style="color: #D3E4F3; text-decoration: none;">Tarifs</a>
+<a href="#confiance" style="color: #D3E4F3; text-decoration: none;">Normes et données</a>
+</div>
+<div style="display: flex; gap: 10px; align-items: center;">
+<a href="#connexion" style="color: #F2F8FD; text-decoration: none; font-size: 15px; padding: 11px 14px;">Se connecter</a>
+<a href="#inscription" style="background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 15px; padding: 11px 18px; border-radius: 999px;">Essayer gratuitement</a>
+</div>
+</nav>
+</header>
+<main style="background: #F3F1EA; color: #062B4F; padding: 56px 0 88px;">
+<div style="max-width: 1200px; margin: 0 auto; padding: 0 24px; display: flex; flex-direction: column; align-items: center; gap: 24px;">
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">1. Aperçu : le lien est reconnu, rien n'est encore créé (POST /v1/auth/email/verify, action aperçu)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Confirmer votre inscription</h1>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Créer le compte du numéro +237 6•• ••• •56 (demande du 9 décembre 2026 à 14:32) ?</p>
+<span style="font-size: 13px; color: #4F5D57;">Si vous n'avez pas fait cette demande à cette heure, choisissez « Ce n'est pas moi ».</span>
+<form style="display: flex; flex-direction: column; gap: 16px;" onsubmit="return false">
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="cf-pw" style="font-size: 14px; font-weight: 600; color: #062B4F;">Mot de passe choisi à l'inscription</label>
+<div id="cf-pw" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; letter-spacing: 0.2em;">••••••••••</div>
+<button type="button" style="align-self: flex-start; border: 0; background: transparent; color: #0567B5; text-decoration: underline; font: inherit; font-size: 14px; min-height: 44px; padding: 0;">Afficher le mot de passe</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;"><button type="submit" style="border: 0; border-radius: 999px; background: #C8F169; color: #062B4F; font: inherit; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px;">Oui, créer mon compte</button><button type="button" style="border: 1px solid #062B4F; border-radius: 999px; background: transparent; color: #062B4F; font: inherit; font-weight: 600; font-size: 16px; padding: 13px 23px; min-height: 48px;">Ce n'est pas moi</button></div>
+</form></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">1b. Mot de passe incorrect (403 AUTH-SIGNUP-PASSWORD)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><div style="display: flex; flex-direction: column; gap: 6px;"><label for="cf-pw" style="font-size: 14px; font-weight: 600; color: #062B4F;">Mot de passe choisi à l'inscription</label>
+<div id="cf-pw" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit; letter-spacing: 0.2em; border-color: #B93A20; box-shadow: 0 0 0 1px #B93A20;">••••••••••</div>
+<button type="button" style="align-self: flex-start; border: 0; background: transparent; color: #0567B5; text-decoration: underline; font: inherit; font-size: 14px; min-height: 44px; padding: 0;">Afficher le mot de passe</button>
+<span role="alert" style="font-size: 14px; font-weight: 500; color: #B93A20;">Ce n'est pas le mot de passe choisi à l'inscription. Il reste 2 essai(s) avant l'annulation du lien.</span></div></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">2. Compte créé, essai démarré (compte_cree + essai_demarre)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Votre compte est créé</h1><p role="status" style="background: #DCF79A; border: 1px solid #062B4F; border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; font-size: 16px; margin: 0;">Votre compte est créé. Votre essai gratuit est valable jusqu'au 13 décembre 2026 inclus.</p><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Vous n'êtes pas encore connecté : utilisez votre mot de passe.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;"><a href="#connexion" style="display: inline-flex; align-items: center; justify-content: center; background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Me connecter</a></div>
+<a href="#android" style="color: #0567B5; font-size: 14px; min-height: 44px; display: flex; align-items: center;">Télécharger l'application Android</a></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">2b. Compte créé en lecture seule (essai_deja_utilise ou essai_indisponible)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Votre compte est créé</h1><p role="status" style="background: #DCF79A; border: 1px solid #062B4F; border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; font-size: 16px; margin: 0;">Votre compte est créé, en lecture seule. Un essai gratuit a déjà été utilisé avec ce numéro ou cette adresse : vos données restent visibles, et le paiement d'une formule permet de continuer à saisir.</p><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Vous n'êtes pas encore connecté : utilisez votre mot de passe.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;"><a href="#connexion" style="display: inline-flex; align-items: center; justify-content: center; background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Me connecter</a><a href="#top" style="display: inline-flex; align-items: center; justify-content: center; border: 1px solid #062B4F; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 13px 23px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Voir les formules</a></div>
+<p style="font-size: 13px; color: #4F5D57; margin: 0;">Le lien de téléchargement de l'application arrive bientôt.</p></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">3. Refus (Ce n'est pas moi)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">C'est noté</h1><p role="status" style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">C'est noté, rien n'a été créé.</p><div><a href="#top" style="display: inline-flex; align-items: center; justify-content: center; border: 1px solid #062B4F; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 13px 23px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Retour à l'accueil</a></div></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">4. Lien invalide ou expiré (AUTH-LINK-INVALID)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Ce lien n'est plus valable</h1><p role="alert" style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Ce lien n'est plus valable. Si vous avez déjà confirmé, connectez-vous. Sinon, demandez-en un nouveau.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px;"><a href="#connexion" style="display: inline-flex; align-items: center; justify-content: center; background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Me connecter</a></div>
+<div style="border-top: 1px solid #DED9CC; padding-top: 16px; display: flex; flex-direction: column; gap: 12px;">
+<h2 style="font-size: 16px; font-weight: 600; margin: 0;">Demander un nouveau lien</h2>
+<div style="display: flex; flex-direction: column; gap: 6px;"><label for="nl" style="font-size: 14px; font-weight: 600; color: #062B4F;">Adresse e-mail de l'inscription</label><div id="nl" style="border: 1px solid #4F5D57; border-radius: 12px; padding: 13px 16px; font-size: 16px; background: #FFFFFF; color: #062B4F; min-width: 0; font-family: inherit;">marthe@exemple.cm</div></div>
+<div><button type="button" style="border: 0; border-radius: 999px; background: #C8F169; color: #062B4F; font: inherit; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px;">Envoyer un nouveau lien</button></div>
+</div></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">5. Numéro déjà utilisé (409 SIGNUP-PHONE-TAKEN)</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Ce numéro a déjà un compte</h1><p role="alert" style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Ce numéro a déjà un compte. Connectez-vous.</p><div><a href="#connexion" style="display: inline-flex; align-items: center; justify-content: center; background: #C8F169; color: #062B4F; text-decoration: none; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px; box-sizing: border-box; border-radius: 999px;">Me connecter</a></div></div>
+<div style="width: 100%; max-width: 560px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #4F5D57;">6. Chargement, lien incomplet, erreur réseau</div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Confirmation de votre adresse</h1><p role="status" style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Confirmation en cours…</p></div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Ouvrez le lien reçu</h1><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Cette page a besoin du lien complet reçu par e-mail. Rouvrez-le depuis votre messagerie. S'il ne marche plus, demandez-en un nouveau.</p></div>
+<div style="width: 100%; max-width: 560px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #DED9CC; border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; color: #062B4F;"><h1 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em;">Confirmation impossible</h1><p role="alert" style="margin: 0; font-size: 15px; line-height: 1.55; color: #2B3631;">Nous n'avons pas pu confirmer votre adresse pour le moment. Votre lien reste valable : réessayez.</p><div><button type="button" style="border: 0; border-radius: 999px; background: #C8F169; color: #062B4F; font: inherit; font-weight: 600; font-size: 16px; padding: 14px 24px; min-height: 48px;">Réessayer</button></div></div>
+</div>
+</main>
+<footer style="background: #062B4F; border-top: 1px solid #1B5486;">
+<div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px; display: flex; flex-wrap: wrap; gap: 40px; justify-content: space-between; font-size: 14px; color: #A9C8E4;">
+<div style="display: flex; flex-direction: column; gap: 10px; max-width: 320px;">
+<span style="font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 20px; color: #F2F8FD;">RecallFarm</span>
+<span>Gestion d'élevage paramétrable pour l'Afrique. Yaoundé · Dakar · Abidjan.</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Produit</span><a href="#produit" style="color: #A9C8E4; text-decoration: none;">Fonctionnalités</a><a href="#suivi" style="color: #A9C8E4; text-decoration: none;">Ferme connectée</a><a href="#tarifs" style="color: #A9C8E4; text-decoration: none;">Tarifs</a></div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Ressources</span><a href="#confiance" style="color: #A9C8E4; text-decoration: none;">Charte des données</a><a href="#confiance" style="color: #A9C8E4; text-decoration: none;">Fiches et audios</a><a href="#demo" style="color: #A9C8E4; text-decoration: none;">Devenir partenaire</a></div>
+<div style="display: flex; flex-direction: column; gap: 8px;"><span style="color: #F2F8FD; font-weight: 600;">Langue</span><span>Français · English</span></div>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
