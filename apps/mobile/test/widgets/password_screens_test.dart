@@ -3,6 +3,7 @@
 // adresse » in Settings, account deletion with the password in E65 for an account that has one.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/api/password_auth_client.dart';
 import 'package:recallfarm/core/data/providers.dart';
 import 'package:recallfarm/core/theme/typography.dart';
@@ -85,6 +86,26 @@ void main() {
       expect(auth.calls.single.$2['identifier'], '+237690000001');
       await enterLogin(t, 'awa@exemple.cm', 'secret-123');
       expect(auth.calls.last.$2['identifier'], 'awa@exemple.cm');
+    });
+
+    testWidgets('after a successful password sign-in the consents of the server are read (EF-CON-01)', (t) async {
+      final auth = FakePasswordAuth();
+      final rig = withAuth(accountRig(), auth);
+      await pumpScreen(t, const AccountScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      await enterLogin(t, 'awa@exemple.cm', 'secret-123');
+      await t.pump(const Duration(milliseconds: 200));
+      expect(rig.api.count('GET', '/me/consents'), greaterThan(0));
+    });
+
+    testWidgets('a failed password sign-in reads no consent', (t) async {
+      final auth = FakePasswordAuth()..next = const AuthInvalidCredentials();
+      final rig = withAuth(accountRig(), auth);
+      await pumpScreen(t, const AccountScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      await enterLogin(t, 'awa@exemple.cm', 'mauvais');
+      await t.pump(const Duration(milliseconds: 200));
+      expect(rig.api.count('GET', '/me/consents'), 0);
     });
 
     testWidgets('any wrong credential: ONE text, password field cleared', (t) async {
@@ -208,6 +229,7 @@ void main() {
     testWidgets('« Ajouter mon adresse »: a link is sent, same message whatever the answer', (t) async {
       final auth = FakePasswordAuth();
       final rig = withAuth(Rig(api: FakeApi((m, p, b) => throw offlineError())), auth, me: {'has_password': false});
+      rig.extraOverrides.add(emailAddAvailableProvider.overrideWithValue(true));
       await pumpScreen(t, const SettingsScreen(), rig, size: kBig, textScale: 1.0);
       await t.pump(const Duration(milliseconds: 200));
       await t.tap(find.text('Ajouter mon adresse'));
@@ -222,6 +244,42 @@ void main() {
       expect(auth.calls.single.$1, 'addEmail');
       expect(auth.calls.single.$2, {'email': 'awa@exemple.cm', 'current': null});
       expect(find.text('Si cette adresse est valable, un lien de confirmation vient d\'y être envoyé.'), findsOneWidget);
+    });
+
+    testWidgets('route not delivered (BE-MDP-08): no add-address button nor hint', (t) async {
+      final auth = FakePasswordAuth();
+      final rig = withAuth(Rig(api: FakeApi((m, p, b) => throw offlineError())), auth, me: {'has_password': true});
+      await pumpScreen(t, const SettingsScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      expect(find.text('Changer mon mot de passe'), findsOneWidget);
+      expect(find.text('Ajouter mon adresse'), findsNothing);
+      expect(find.text('Changer mon adresse'), findsNothing);
+      expect(find.textContaining('Adresse e-mail facultative'), findsNothing);
+    });
+
+    testWidgets('email_verified alone tells the address is confirmed', (t) async {
+      final auth = FakePasswordAuth();
+      final rig = withAuth(Rig(api: FakeApi((m, p, b) => throw offlineError())), auth,
+          me: {'has_password': true, 'email_verified': true});
+      await pumpScreen(t, const SettingsScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      expect(find.text('Adresse e-mail confirmée.'), findsOneWidget);
+      expect(find.text('Ajouter mon adresse'), findsNothing);
+    });
+
+    testWidgets('a 404 on the add-address route: final message, never « reessayez »', (t) async {
+      final auth = FakePasswordAuth()..next = AuthFailed(ApiException(code: 'NOT_FOUND', message: 'x', status: 404));
+      final rig = withAuth(Rig(api: FakeApi((m, p, b) => throw offlineError())), auth, me: {'has_password': false});
+      rig.extraOverrides.add(emailAddAvailableProvider.overrideWithValue(true));
+      await pumpScreen(t, const SettingsScreen(), rig, size: kBig, textScale: 1.0);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.text('Ajouter mon adresse'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Adresse e-mail'), 'awa@exemple.cm');
+      await t.tap(find.text('Envoyer le lien'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Pas encore disponible'), findsOneWidget);
+      expect(find.textContaining('Réessayez'), findsNothing);
     });
 
     testWidgets('offline: a short line, no action', (t) async {
