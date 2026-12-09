@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
 import { api, listOf, subscriptionKey } from '../../api/endpoints';
 import type { PaymentMethodOption, Plan, PlanCode } from '../../api/types';
@@ -10,6 +10,7 @@ import { checkoutOutcome, isTerminal, isUnderReview, methodInitials, recentMinut
 import { priceOf } from '../../lib/plans';
 import { useAuth } from '../auth';
 import { usePageMeta } from '../hooks';
+import './subscriptionState.i18n';
 import { pollTiming, usePaymentTracker } from '../paymentTracker';
 import { normalizePhone } from './Login';
 
@@ -492,10 +493,16 @@ export default function Subscriptions() {
     enabled: !!accountId,
     refetchOnWindowFocus: false,
   });
-  /** Payer (et les boutons « Choisir ») seulement quand l'abonnement du payeur est charge et a jour. */
-  const gateReady = sub.isSuccess && !sub.isFetching;
+  // Formules du pays de l'abonnement (BB-08). Champ absent : repli sur GET /plans sans pays (pays du deploiement).
+  // Les formules s'affichent sans attendre l'abonnement ; elles sont rechargees quand le pays est connu (liste precedente gardee, paiement bloque).
+  const subCountry = sub.data?.country || undefined;
+  const plansQ = useQuery({ queryKey: ['plans', subCountry ?? 'default'], queryFn: () => api.plans(subCountry), placeholderData: keepPreviousData });
+  /** Payer (et les boutons « Choisir ») seulement quand l'abonnement du payeur est charge et a jour, et la liste de son pays chargee. */
+  const gateReady = sub.isSuccess && !sub.isFetching && !plansQ.isPlaceholderData;
   const gate: Gate = { ready: gateReady, failed: sub.isError && !sub.isFetching, retry: () => void sub.refetch() };
-  const plansQ = useQuery({ queryKey: ['plans', 'CM'], queryFn: () => api.plans('CM') });
+  const ent = sub.data?.entitlements;
+  const readOnly = ent?.read_only === true || ent?.status === 'lecture_seule';
+  const onTrial = !readOnly && ent?.status === 'essai';
   const plans = { ...plansQ, data: plansQ.data ? listOf(plansQ.data) : undefined };
   const methods = (!Array.isArray(plansQ.data) && plansQ.data?.payment_methods) || [];
   const plansCurrency = !Array.isArray(plansQ.data) ? plansQ.data?.currency : undefined;
@@ -534,8 +541,24 @@ export default function Subscriptions() {
                     {(sub.data.entitlements?.source?.account_type ?? sub.data.account_type) === 'organisation' ? dash.membership?.organisation_name : 'compte personnel'}
                   </span>
                 </div>
-                <Pill tone={sub.data.status === 'active' || sub.data.status === 'actif' ? 'ok' : 'warn'}>{sub.data.status === 'active' || sub.data.status === 'actif' ? 'Active' : sub.data.status}</Pill>
+                {readOnly ? (
+                  <Pill tone="warn">{t('sub.state.readonly')}</Pill>
+                ) : onTrial ? (
+                  <Pill tone="blue">{t('sub.state.trial')}</Pill>
+                ) : (
+                  <Pill tone={sub.data.status === 'active' || sub.data.status === 'actif' ? 'ok' : 'warn'}>{sub.data.status === 'active' || sub.data.status === 'actif' ? 'Active' : sub.data.status}</Pill>
+                )}
               </div>
+              {readOnly && (
+                <div className="notice notice-warn" role="status">
+                  {t(`sub.ro.${ent?.read_only_reason ?? 'default'}`)}
+                </div>
+              )}
+              {onTrial && ent?.trial?.last_day && (
+                <div className="notice" role="status">
+                  {t('sub.trial.until', { date: dateShort(ent.trial.last_day) })}
+                </div>
+              )}
               <dl className="dl">
                 <div>
                   <dt>Depuis le</dt>
