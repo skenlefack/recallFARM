@@ -1,6 +1,6 @@
 {
   "pack": "global.core",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "level": "global",
   "requires": {},
   "objects": [
@@ -102,7 +102,11 @@
     { "kind": "message_template", "code": "purge_notice_sms", "channel": "sms", "lang": "fr",
       "text": "RecallFarm: votre compte gratuit sera supprime le {{date}}. Pour garder vos donnees (essai gratuit) ou les exporter: {{link}}" },
     { "kind": "message_template", "code": "purge_notice_sms", "channel": "sms", "lang": "en",
-      "text": "RecallFarm: your free account will be deleted on {{date}}. To keep your data (free trial) or export it: {{link}}" }
+      "text": "RecallFarm: your free account will be deleted on {{date}}. To keep your data (free trial) or export it: {{link}}" },
+    { "kind": "message_template", "code": "auth_password_changed", "channel": "sms", "lang": "fr",
+      "text": "RecallFarm: le mot de passe de votre compte vient de changer. Si ce n'est pas vous, contactez le support RecallFarm." },
+    { "kind": "message_template", "code": "auth_password_changed", "channel": "sms", "lang": "en",
+      "text": "RecallFarm: your account password has just changed. If it was not you, contact RecallFarm support." }
   ],
   "i18n": {
     "fr": {

@@ -1,5 +1,13 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
+
+### A verifier avant la mise a jour
+- Pack `global.core` 1.4.0 importe au demarrage : 1.3.0 passe `retire`, 1.4.0 `publie` et signee. Seul le gabarit SMS `auth_password_changed`
+  (fr, en ; auth-mot-de-passe 0.4.0 `x-sms`, SEC-05 C24) s'ajoute : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-06 »).
+  En production (encore en 1.2.0), la mise a jour passe directement de 1.2.0 a 1.4.0. Le numero 1.4.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1).
+- Copie embarquee du mobile identique. Fixture `test/fixtures/packs-published/global.core@1.3.0.json` (1.3.0 publiee dans les bases construites depuis int/P1.4-v3, ADR-007).
+
 ## Non publie — P1.4 vague 3, DI-05 (branche feat/P1.4-v3-donnees-imports)
 
 - Imports en lecture seule (ADR-018) : `POST /imports` (multipart), `/imports/{id}/commit` et `/cancel` appellent `ReadOnlyPolicy` sur l'organisation cible
