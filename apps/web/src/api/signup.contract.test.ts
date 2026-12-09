@@ -1,5 +1,5 @@
 /**
- * Contrat web / fragments docs/contracts/auth-mot-de-passe.openapi.json 0.4.1 et inscription-essai.openapi.json 0.5.0 :
+ * Contrat web / fragments docs/contracts/auth-mot-de-passe.openapi.json 0.4.2 et inscription-essai.openapi.json 0.5.4 :
  * le corps envoye par le web et les reponses du mock respectent les schemas des fragments (le mock est la seule source de
  * reponses tant que BE-MDP-07 n'est pas integre), et chaque regle d'erreur du contrat a un message lisible.
  */
@@ -32,9 +32,9 @@ afterEach(() => {
 });
 
 describe('versions des fragments', () => {
-  it('auth-mot-de-passe 0.4.1 et inscription-essai 0.5.0', () => {
-    expect(auth.info.version).toBe('0.4.1');
-    expect(essai.info.version).toBe('0.5.0');
+  it('auth-mot-de-passe 0.4.2 et inscription-essai 0.5.4', () => {
+    expect(auth.info.version).toBe('0.4.2');
+    expect(essai.info.version).toBe('0.5.4');
   });
 });
 
