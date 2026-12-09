@@ -10,6 +10,7 @@ import { MessagingService, OutboundInput } from '../../notifications/messaging.s
 import { entitlementState } from '../../params/engine/entitlements';
 import { ParamsService, PlanInfo, TrialInfo } from '../../params/params.service';
 import { EntitlementsService, grantOf, localDate } from '../entitlements.service';
+import { EMAIL_ELIGIBLE_SQL } from '../purge-notice/purge-notice.rules';
 import { AccountNoticeTemplate, dueTrialOffsets, formatLastDay, READ_ONLY_NOTICE, readOnlyNoticeSince, TRIAL_NOTICE } from './account-notices.rules';
 
 /** Advisory lock space of billing (ADR-013 R2, space 1), key per account: the check and the journal row of a notice are written under it. */
@@ -18,6 +19,9 @@ export const ADVISORY_SPACE_BILLING = 1;
 export const RECENT_BOUNCE_DAYS = 30;
 /** Accounts examined per pass for the read-only notice (bounded work under the pass lock; the next pass goes on). */
 export const READ_ONLY_BATCH = 500;
+/** Keyset cursor of the read-only candidates between passes (MAJ-4), forgotten after a week without a pass. */
+export const READ_ONLY_CURSOR_KEY = 'account-notices:read-only:cursor';
+const READ_ONLY_CURSOR_TTL_MS = 7 * 86_400_000;
 /** How long a `would_send` is remembered (enforcement off), so that the counter counts a notice once, not once per pass. */
 const WOULD_SEND_TTL_MS = 40 * 86_400_000;
 
@@ -61,6 +65,8 @@ interface DueNotice {
 export class AccountNoticesService {
   private readonly logger = new Logger('AccountNotices');
   readonly counter: Counter<'template' | 'outcome'>;
+  /** Accounts examined per pass for the read-only notice (READ_ONLY_BATCH; smaller in the tests). */
+  readOnlyBatch = READ_ONLY_BATCH;
 
   private get db(): EntityManager {
     return dbOf(this.ds);
@@ -136,11 +142,15 @@ export class AccountNoticesService {
    * The state is computed as under TRIAL_ENFORCEMENT=on (retired plans give no right) so that `would_send` counts what `on` would send.
    */
   private async dueReadOnlyNotices(now: Date, catalog: (country: string) => Promise<CountryCatalog>): Promise<DueNotice[]> {
+    // Keyset cursor kept between passes (MAJ-4): an account examined without a notice (organisation rights, enforcement off) does not hold the batch
+    // at every pass; the batch walks the candidates in id order and starts again from the beginning after the last one.
+    const cursor = await this.kv.get(READ_ONLY_CURSOR_KEY);
     const rows: Array<{ user_id: string; country: string }> = await this.db.query(
       `SELECT u.id AS user_id, u.country
          FROM subscriptions s JOIN users u ON u.id = s.account_id
         WHERE s.account_type = 'user' AND u.deleted_at IS NULL AND u.account_status NOT IN ('suspendu', 'cloture')
-          AND u.email IS NOT NULL AND u.email_verified_at IS NOT NULL
+          AND u.email_verified_at IS NOT NULL AND ${EMAIL_ELIGIBLE_SQL('u', 'NULL', '$1', '$5')}
+          AND ($4::uuid IS NULL OR u.id > $4::uuid)
           AND (s.status IN ('suspendu', 'cloture')
                OR (s.status = 'essai' AND s.expires_at <= $1)
                OR (s.status <> 'essai' AND COALESCE(s.grace_until, s.expires_at) <= $1))
@@ -148,9 +158,12 @@ export class AccountNoticesService {
                            WHERE o.recipient_user_id = u.id AND o.channel = 'email' AND o.template_code = $2
                              AND o.queued_at >= COALESCE(CASE WHEN s.status = 'essai' THEN s.expires_at ELSE COALESCE(s.grace_until, s.expires_at) END, s.updated_at))
         ORDER BY u.id LIMIT $3`,
-      [now, READ_ONLY_NOTICE, READ_ONLY_BATCH],
+      [now, READ_ONLY_NOTICE, this.readOnlyBatch, cursor, RECENT_BOUNCE_DAYS],
     );
-    if (rows.length === READ_ONLY_BATCH) this.logger.warn(`avis de lecture seule : ${READ_ONLY_BATCH} comptes examines, la suite a la prochaine passe`);
+    if (rows.length === this.readOnlyBatch) {
+      await this.kv.set(READ_ONLY_CURSOR_KEY, rows[rows.length - 1].user_id, READ_ONLY_CURSOR_TTL_MS);
+      this.logger.warn(`avis de lecture seule : ${this.readOnlyBatch} comptes examines, la suite a la prochaine passe`);
+    } else if (cursor) await this.kv.del(READ_ONLY_CURSOR_KEY);
     const out: DueNotice[] = [];
     for (const r of rows) {
       const since = readOnlyNoticeSince(await this.stateOf(r.user_id, await catalog(r.country), now));

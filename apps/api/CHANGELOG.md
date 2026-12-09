@@ -114,6 +114,10 @@
   `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
 
 ### Corrige
+- MAJ-4 (revue globale, famine des passes bornees) : le preavis de purge ne selectionne plus que les items ayant un canal ELIGIBLE, non horodate et
+  avec du budget (regles de `purge-notice.rules.ts` repliquees en SQL : `SMS_ELIGIBLE_SQL`, `EMAIL_ELIGIBLE_SQL`) ; `app_only` est un decompte a part.
+  Les avis de lecture seule filtrent l'adresse utilisable en SQL et avancent par curseur (`account-notices:read-only:cursor`, ordre des id, retour au
+  debut apres le dernier) : un compte examine sans avis (droits d'organisation, mode off) ne bloque plus le lot.
 - BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
   `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.

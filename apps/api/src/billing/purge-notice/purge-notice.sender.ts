@@ -8,7 +8,9 @@ import { MessagingService } from '../../notifications/messaging.service';
 import { ParamsService } from '../../params/params.service';
 import { publicAppBase } from '../../users/link-tokens';
 import { RECENT_BOUNCE_DAYS } from '../notices/account-notices.service';
-import { emailEligible, loginLink, noticeDate, PURGE_NOTICE_EMAIL, PURGE_NOTICE_SMS, PurgeNoticeRecipient, smsEligible, smsSegments } from './purge-notice.rules';
+import {
+  EMAIL_ELIGIBLE_SQL, emailEligible, loginLink, noticeDate, PURGE_NOTICE_EMAIL, PURGE_NOTICE_SMS, PurgeNoticeRecipient, SMS_ELIGIBLE_SQL, smsEligible, smsSegments,
+} from './purge-notice.rules';
 
 /** Statuses of an external message that make the notice DELIVERED (notice.delivery B1): never `inconnu`, `echoue` nor `rebondi`. */
 export const DELIVERED_STATUSES: readonly string[] = ['envoye', 'delivre'];
@@ -38,7 +40,7 @@ export interface PurgeNoticeReport {
   items: number;
   sms: PurgeNoticeChannelReport;
   email: PurgeNoticeChannelReport;
-  /** Items left with the message in the application only (no eligible address, no proven number). */
+  /** Items of the pass with the message in the application only (no eligible address, no proven number, or deleted since), counted at each pass. */
   app_only: number;
   /** Items whose notice_sent_at is set after the recomputation (a channel delivered). */
   delivered: number;
@@ -105,16 +107,26 @@ export class PurgeNoticeSender {
     if (!link) throw new Error('preavis de purge : PUBLIC_APP_URL absente ou non https : aucun lien de connexion, rien n est envoye');
     const used = await this.usedToday(now);
     const budget = { sms: pass.sms_daily_cap - used.sms, email: pass.email_daily_cap - used.email };
+    // Only items with a channel still to send: eligible (same rules as sendItem), not timestamped, and with budget left (MAJ-4: no starvation).
     const items: Array<{ id: string }> = await this.db.query(
-      `SELECT id FROM account_purge_items WHERE run_id = $1 AND status = 'a_traiter' AND (notice_sms_at IS NULL OR notice_email_at IS NULL) ORDER BY created_at, id LIMIT $2`,
-      [pass.run_id, pass.limit ?? DEFAULT_LIMIT],
+      `SELECT i.id FROM account_purge_items i JOIN users u ON u.id = i.user_id AND u.deleted_at IS NULL
+        WHERE i.run_id = $1 AND i.status = 'a_traiter'
+          AND (($3 AND i.notice_sms_at IS NULL AND ${SMS_ELIGIBLE_SQL('u')})
+               OR ($4 AND i.notice_email_at IS NULL AND ${EMAIL_ELIGIBLE_SQL('u', '$5', '$6', '$7')}))
+        ORDER BY i.created_at, i.id LIMIT $2`,
+      [pass.run_id, pass.limit ?? DEFAULT_LIMIT, budget.sms > 0, budget.email > 0, config().signupCutoverAt, now, RECENT_BOUNCE_DAYS],
     );
-    const report: PurgeNoticeReport = { run_id: pass.run_id, items: items.length, sms: empty(), email: empty(), app_only: 0, delivered: 0 };
+    // Items with no eligible external channel at all: the message in the application only (dry-run report); never selected above.
+    const appOnly: Array<{ n: string }> = await this.db.query(
+      `SELECT count(*) AS n FROM account_purge_items i JOIN users u ON u.id = i.user_id
+        WHERE i.run_id = $1 AND i.status = 'a_traiter' AND (u.deleted_at IS NOT NULL OR NOT (${SMS_ELIGIBLE_SQL('u')} OR ${EMAIL_ELIGIBLE_SQL('u', '$2', '$3', '$4')}))`,
+      [pass.run_id, config().signupCutoverAt, now, RECENT_BOUNCE_DAYS],
+    );
+    const report: PurgeNoticeReport = { run_id: pass.run_id, items: items.length, sms: empty(), email: empty(), app_only: Number(appOnly[0]?.n ?? 0), delivered: 0 };
     for (const item of items) {
       const { result, after } = await TxContext.transaction(this.ds, () => this.sendItem(item.id, pass, link, budget, now));
       await after();
       for (const c of ['sms', 'email'] as const) if (result[c]) report[c][result[c]!] += 1;
-      if (result.sms === 'not_eligible' && result.email === 'not_eligible') report.app_only += 1;
     }
     report.delivered = await recomputeNoticeSentAt(this.db, pass.run_id);
     this.logger.log(`preavis de purge ${pass.run_id} : ${JSON.stringify(report)}`);

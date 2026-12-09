@@ -2,7 +2,7 @@
  * BB-04 (b): channel rules of the purge notice (purge-decouverte.criteria.json 1.3.0, `notice.channels_rule`, `notice.link`, `sms_length`). Pure functions.
  */
 import { addDays, dateIn } from '../../common/dates';
-import { isEmailAddress } from '../../common/text';
+import { EMAIL_ADDRESS, isEmailAddress } from '../../common/text';
 import { formatLastDay } from '../notices/account-notices.rules';
 
 export const PURGE_NOTICE_SMS = 'purge_notice_sms';
@@ -33,6 +33,20 @@ export function emailEligible(u: PurgeNoticeRecipient, cutover: Date | null): bo
   if (u.email_verified_at) return true;
   return cutover !== null && u.created_at.getTime() < cutover.getTime();
 }
+
+/**
+ * The SAME rules in SQL, to SELECT only the items that still have something to send (MAJ-4: a bounded pass must never fill its slots with items whose
+ * channels are ineligible, or they would be taken again at every pass and the others never). [u]: alias of `users`; [cutover], [now], [days]: SQL
+ * parameters (timestamptz or NULL, timestamptz, integer). `isEmailAddress` is mirrored exactly (length, shape, no empty local part, no hyphen at a
+ * label edge); the recent bounce is contact.recent_bounce. Checked against the TypeScript rules by test/purge-notice-send.e2e-spec.ts.
+ */
+export const SMS_ELIGIBLE_SQL = (u: string): string => `${u}.phone_verified_at IS NOT NULL`;
+export const EMAIL_ELIGIBLE_SQL = (u: string, cutover: string, now: string, days: string): string =>
+  `(${u}.email IS NOT NULL AND char_length(${u}.email) <= 254 AND ${u}.email ~ '${EMAIL_ADDRESS.source}'
+    AND split_part(${u}.email, '@', 1) !~ '(^[.]|[.][.]|[.]$)' AND split_part(${u}.email, '@', 2) !~ '(^-|-[.]|[.]-|-$)'
+    AND (${u}.email_verified_at IS NOT NULL OR (${cutover}::timestamptz IS NOT NULL AND ${u}.created_at < ${cutover}::timestamptz))
+    AND NOT EXISTS (SELECT 1 FROM outbound_messages b WHERE b.recipient_user_id = ${u}.id AND b.channel = 'email' AND b.status = 'rebondi'
+                      AND b.queued_at > GREATEST(${now}::timestamptz - make_interval(days => ${days}), COALESCE(${u}.email_verified_at, '-infinity'::timestamptz))))`;
 
 /** GSM 03.38 basic alphabet and its extension (counted twice). */
 const GSM7 = new Set(

@@ -83,7 +83,7 @@ describe('PurgeNoticeSender (BB-04 b)', () => {
     expect(await messages(before)).toEqual([EMAIL_SENT]);
     expect(await messages(after)).toEqual([]);
     expect(await messages(taken)).toEqual([]);
-    expect(rep).toMatchObject({ items: 3, app_only: 2, sms: { sent: 0, not_eligible: 3 }, email: { sent: 1, not_eligible: 2 } });
+    expect(rep).toMatchObject({ items: 1, app_only: 2, sms: { sent: 0, not_eligible: 1 }, email: { sent: 1, not_eligible: 0 } });
   });
 
   it('a resumed pass sends only the channels without a timestamp', async () => {
@@ -103,6 +103,34 @@ describe('PurgeNoticeSender (BB-04 b)', () => {
     expect(rep.sms.budget_reached).toBe(1);
     expect(await messages(w)).toEqual([EMAIL_SENT]);
     expect((await itemRow(id)).notice_sms_at).toBeNull();
+  });
+
+  it('MAJ-4 (a): a bounded pass selects only items with an eligible channel not yet timestamped: a majority of ineligible items never starves the others', async () => {
+    const r = await run();
+    // six items first in creation order with no eligible channel: unproven number and no address, or an invalid address, or a bounced one
+    const ineligible: Who[] = [];
+    for (let i = 0; i < 4; i++) ineligible.push(await account({ phone: false, email: null }));
+    const invalid = await account({ phone: false, email: 'verifiee' });
+    await s.db.query(`UPDATE users SET email = $2 WHERE id = $1`, [invalid.id, `a..b${n}@exemple.cm`]);
+    const bounced = await account({ phone: false, email: 'verifiee' });
+    await s.db.query(
+      `INSERT INTO outbound_messages (recipient_user_id, recipient_phone, channel, template_code, lang, status, queued_at) VALUES ($1, '-', 'email', 'rappel_email', 'fr', 'rebondi', now())`,
+      [bounced.id],
+    );
+    for (const w of [...ineligible, invalid, bounced]) await item(r, w);
+    const eligible = [await account(), await account({ phone: false, email: 'verifiee' }), await account({ email: null })];
+    for (const w of eligible) await item(r, w);
+    const rep = await sender.sendRun({ run_id: r, ...CAPS, limit: 3 });
+    expect(rep).toMatchObject({ items: 3, app_only: 6 });
+    expect(await messages(eligible[0])).toEqual([EMAIL_SENT, SMS_SENT]);
+    expect(await messages(eligible[1])).toEqual([EMAIL_SENT]);
+    expect(await messages(eligible[2])).toEqual([SMS_SENT]);
+    // nothing left to do: the next bounded pass selects nothing
+    expect((await sender.sendRun({ run_id: r, ...CAPS, limit: 3 })).items).toBe(0);
+    // a channel whose budget is spent does not hold the slots either
+    const later = await account({ phone: true, email: null });
+    await item(r, later);
+    expect((await sender.sendRun({ run_id: r, ...CAPS, sms_daily_cap: 0, limit: 3 })).items).toBe(0);
   });
 
   it('a pass not in phase preavis, or unknown: refused, nothing written', async () => {

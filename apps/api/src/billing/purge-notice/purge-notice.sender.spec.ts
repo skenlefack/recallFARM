@@ -14,7 +14,8 @@ function setup(o: { user?: Record<string, unknown> | null; sms?: string | undefi
   const query = jest.fn(async (sql: string): Promise<unknown[]> => {
     if (/SELECT status FROM account_purge_runs/.test(sql)) return [{ status: 'preavis' }];
     if (/GROUP BY channel/.test(sql)) return [{ channel: 'email', n: '5' }];
-    if (/SELECT id FROM account_purge_items/.test(sql)) return [{ id: 'i1' }];
+    if (/SELECT i\.id FROM account_purge_items/.test(sql)) return [{ id: 'i1' }];
+    if (/SELECT count\(\*\) AS n FROM account_purge_items i JOIN users/.test(sql)) return [{ n: o.user === null ? '1' : '0' }];
     if (/FOR UPDATE OF i/.test(sql)) return [{ user_id: 'u1', notice_sms_at: null, notice_email_at: null }];
     if (/FROM users u WHERE u.id/.test(sql)) return o.user === null ? [] : [{ ...user, ...o.user }];
     if (/^\s*UPDATE account_purge_items SET notice_/.test(sql)) return writes.push(sql), [];
