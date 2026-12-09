@@ -25,6 +25,24 @@
   pas demande, rien n'est ecrit) avec un texte court : cle i18n de pack `lecture_seule_canal`, repli « Lecture seule : payez pour continuer à saisir. »
   tant que le pack ne la porte pas (demande a moteurs-parametrage). Refus journalise (identifiants seulement). Aucun changement avec `TRIAL_ENFORCEMENT=off`.
 - `READ_ONLY_COVERAGE` : `inbound: true`, `connectors: true`. Aucune route ni reponse d'API changee (`openapi.json` inchange).
+## Non publie — P1.4 vague 3, couloir B (branche feat/P1.4-v3-elevage-users)
+
+### Modifie
+- **BE-04bis (EF-CON-01, inscription-essai 0.5.0)** : `POST /v1/me/consents` refuse `channel = web` (422 `VALIDATION_ERROR`, `fields.channel`) ;
+  canaux declarables par un client : `app`, `ussd`, `agent` (`CLIENT_CONSENT_CHANNELS`). `web` reste un canal stocke, ecrit seulement par
+  `POST /v1/auth/email/verify` ; `ConsentView.channel` le rend toujours. OpenAPI : enum de `ConsentDto.channel` sans `web`.
+- **BE-13 (EF-ANA-01, analytique-usage 0.1.0)** : `POST /v1/analytics/events` : (1) compte desinscrit -> 403 `FORBIDDEN`,
+  `details.rule = ANALYTICS-OPT-OUT`, controle AVANT toute validation (corps lu brut, validation lancee dans la route) ; (2) lot entier valide :
+  nom du catalogue ferme (`EVENT_CATALOGUE`), props par evenement (`EVENT_PROPS` : ensemble ferme, compteur borne, booleen, code `E\d\d`),
+  `ts` date-heure, 1 a 200 evenements ; une seule erreur -> 422 `VALIDATION_ERROR` (`fields` : `events[i].name`, `events[i].props.cle`), rien
+  d'enregistre ; (3) une seule requete INSERT multi-lignes (avant : une requete par evenement). **`device_id_hash` accepte et ignore : plus jamais
+  ecrit** (x-transition). Reponse `AnalyticsAcceptedView`.
+- **BE-13** : `PATCH /v1/me` accepte `analytics_opt_out` (booleen ; `null` refuse en 422) ; ecrit `users.analytics_opt_out` et, s'il change, une
+  ligne `audit_log` (`entity users`, `action update`, `diff {field: 'analytics_opt_out'}`) dans la meme transaction. En lecture seule, la route
+  reste refusee tant que BB-07 n'a pas ajoute le champ a l'exception.
+
+### A verifier a la fusion
+- `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
 
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 

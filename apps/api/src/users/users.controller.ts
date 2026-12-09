@@ -3,7 +3,7 @@ import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, 
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
@@ -11,7 +11,7 @@ import { AuthPasswordService } from './auth-password.service';
 import { ChangePasswordDto, IdentifierDto, RAW_PASSWORD_GUARD, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
 import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
-import { CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
+import { CLIENT_CONSENT_CHANNELS, CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
@@ -48,6 +48,12 @@ export class PatchMeDto {
   @ApiPropertyOptional({ enum: ['fr', 'en'] }) @IsOptional() @IsIn(['fr', 'en', 'wo', 'bm', 'dyu', 'ff', 'mos', 'ln', 'sw', 'sg', 'ewo', 'mg']) language?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^[A-Z]{3}$/) default_currency?: string;
   @ApiPropertyOptional({ example: 'SN', description: 'Pays du compte (ISO 3166 alpha-2) : un pack pays publie' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
+  @ApiPropertyOptional({
+    description: 'EF-ANA-01 (analytique-usage 0.1.0) : true, plus aucun evenement de mesure d usage enregistre pour ce compte (403 ANALYTICS-OPT-OUT) ; false, reprise. Modele de refus (defaut false).',
+  })
+  @ValidateIf((_, v) => v !== undefined) // null is refused (422), never written to a NOT NULL column
+  @IsBoolean()
+  analytics_opt_out?: boolean;
 }
 
 export class ExportQuery {
@@ -65,7 +71,13 @@ export class ConsentDto {
   @ApiProperty({ example: '2026-10' }) @IsString() @MaxLength(40) text_version: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
-  @ApiPropertyOptional({ enum: CONSENT_CHANNELS }) @IsOptional() @IsIn(CONSENT_CHANNELS) channel?: string;
+  @ApiPropertyOptional({
+    enum: CLIENT_CONSENT_CHANNELS,
+    description: 'Canal declare par le client (defaut app). web est ecrit par le serveur seulement (creation d un compte par le site) : refuse ici (422 fields.channel).',
+  })
+  @IsOptional()
+  @IsIn(CLIENT_CONSENT_CHANNELS)
+  channel?: string;
 }
 
 /** A consent line (dossier 03, EF-CON-01). */

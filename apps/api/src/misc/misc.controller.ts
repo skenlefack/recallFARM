@@ -1,27 +1,47 @@
 import { Body, Controller, Get, HttpCode, Ip, Post, ServiceUnavailableException } from '@nestjs/common';
-import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBearerAuth, ApiBody, ApiForbiddenResponse, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags, ApiUnprocessableEntityResponse } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsISO8601, IsObject, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsISO8601, IsObject, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { createHash } from 'crypto';
 import { DataSource } from 'typeorm';
-import { EVENT_CATALOGUE } from '../analytics/analytics.service';
+import { analyticsBatchErrors, analyticsInsert, EVENT_CATALOGUE } from '../analytics/analytics.service';
 import { EntitlementsService } from '../billing/entitlements.service';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
-import { Errors } from '../common/errors';
+import { AppError, Errors } from '../common/errors';
+import { globalValidationPipe } from '../common/validation-options';
 import { KvService } from '../common/kv.service';
 import { E164, normalisePhone, phoneFormatError } from '../common/text';
 import { FeatureFlag, Lead, User } from '../database/entities';
 
+/** UTC date-time of the device (ISO 8601 with time and zone), as `format: date-time` of the fragment. */
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** One event of the closed catalogue (analytique-usage 0.1.0, AnalyticsEventDto): its props are checked per event (EVENT_PROPS). */
 export class AnalyticsEventDto {
-  @ApiProperty({ example: 'reminder_confirmed' }) @Matches(/^[a-z0-9_.]{2,60}$/) name: string;
-  @ApiProperty() @IsISO8601() ts: string;
-  @ApiPropertyOptional({ type: 'object', additionalProperties: true }) @IsOptional() @IsObject() props?: Record<string, unknown>;
+  @ApiProperty({ enum: EVENT_CATALOGUE, example: 'reminder_confirmed' }) @IsIn(EVENT_CATALOGUE) name: string;
+  @ApiProperty({ format: 'date-time', description: 'Horodatage UTC de l evenement sur l appareil (ISO 8601).' }) @IsISO8601({ strict: true }) @Matches(DATE_TIME) ts: string;
+  @ApiPropertyOptional({
+    type: 'object',
+    additionalProperties: true,
+    description: 'Props de l evenement, liste fermee par evenement (EVENT_PROPS ; fragment analytique-usage) : cle inconnue ou valeur hors regle -> 422.',
+  })
+  @IsOptional()
+  @IsObject()
+  props?: Record<string, unknown>;
 }
 
 export class AnalyticsDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) device_id_hash?: string;
-  @ApiProperty({ type: [AnalyticsEventDto] }) @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => AnalyticsEventDto) events: AnalyticsEventDto[];
+  @ApiPropertyOptional({ deprecated: true, description: 'Transition 0.1.0 : accepte et IGNORE (jamais enregistre) ; refuse a partir de la version minimale suivante de l application.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  device_id_hash?: string;
+  @ApiProperty({ type: [AnalyticsEventDto], minItems: 1, maxItems: 200 }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => AnalyticsEventDto) events: AnalyticsEventDto[];
+}
+
+export class AnalyticsAcceptedView {
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: 200 }) accepted: number;
 }
 
 export class LeadDto {
@@ -62,22 +82,29 @@ export class MiscController {
     return { status: 'ready', db, redis };
   }
 
-  /** Product analytics (EF-ANA): refused when the user opted out. */
+  /**
+   * EF-ANA-01 (analytique-usage 0.1.0). Order: (1) opted-out account -> 403 ANALYTICS-OPT-OUT before any validation (the body is taken raw,
+   * so the global ValidationPipe does not run first); (2) the WHOLE batch against AnalyticsDto then the props of each event -> 422, nothing
+   * stored; (3) one multi-row INSERT (atomic). `device_id_hash` is ignored (x-transition).
+   */
   @ApiBearerAuth()
   @Post('analytics/events')
   @HttpCode(202)
-  async analytics(@CurrentUser() user: AuthUser, @Body() dto: AnalyticsDto) {
-    const u = await this.ds.getRepository(User).findOne({ where: { id: user.id } });
-    if (u?.analytics_opt_out) throw Errors.forbidden('Analytique désactivée par l’utilisateur');
-    // Closed catalogue (17 §5): unknown event names are refused, nothing is stored.
-    const known = new Set<string>(EVENT_CATALOGUE);
-    const unknown = [...new Set(dto.events.map((e) => e.name).filter((n) => !known.has(n)))];
-    if (unknown.length) throw Errors.validation({ events: `Noms non reconnus: ${unknown.join(', ')}` }, 'Evenements invalides');
-    for (const e of dto.events) {
-      await this.ds.query(`INSERT INTO analytics_events (user_id, device_id_hash, name, ts, props) VALUES ($1,$2,$3,$4,$5)`, [
-        user.id, dto.device_id_hash ?? null, e.name, e.ts, JSON.stringify(e.props ?? {}),
-      ]);
+  @ApiOperation({ summary: "Envoyer un lot d'evenements de mesure d'usage" })
+  @ApiBody({ type: AnalyticsDto })
+  @ApiAcceptedResponse({ type: AnalyticsAcceptedView })
+  @ApiForbiddenResponse({ description: 'FORBIDDEN, rule ANALYTICS-OPT-OUT : compte desinscrit, rien n est enregistre.' })
+  @ApiUnprocessableEntityResponse({ description: 'VALIDATION_ERROR : lot refuse en entier (fields : events[i].name, events[i].props.cle...).' })
+  async analytics(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<AnalyticsAcceptedView> {
+    const [u]: Array<{ analytics_opt_out: boolean }> = await this.ds.query(`SELECT analytics_opt_out FROM users WHERE id = $1`, [user.id]);
+    if (u?.analytics_opt_out) {
+      throw new AppError('FORBIDDEN', "Mesure d'usage désactivée pour ce compte", { details: { rule: 'ANALYTICS-OPT-OUT' } });
     }
+    const dto = (await globalValidationPipe().transform(body, { type: 'body', metatype: AnalyticsDto })) as AnalyticsDto;
+    const fields = analyticsBatchErrors(dto.events);
+    if (Object.keys(fields).length) throw Errors.validation(fields, 'Evenements invalides');
+    const q = analyticsInsert(user.id, dto.events);
+    await this.ds.query(q.sql, q.params);
     return { accepted: dto.events.length };
   }
 
