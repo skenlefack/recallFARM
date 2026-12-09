@@ -910,11 +910,17 @@ du support est ouvert ; le numéro réclamé n'y figure que dans le ticket (jama
    $DC exec api node dist/scripts/release-phone.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" --ticket "<référence du ticket>"
    ```
    **Toujours `exec`**, jamais `run`, et sans redirection : la sortie va au seul terminal de l'exploitant, pas aux journaux du conteneur.
+   `--apply` n'existe pas (refus, sortie 64). `--operator` et `--ticket` ne doivent pas contenir les 8 derniers chiffres du numéro (refus, sortie 64) :
+   initiales de l'agent et référence du ticket seulement, jamais le numéro.
+   Codes de sortie : **0** fait (ou essai à blanc), **64** usage (option inconnue, répétée ou manquante, `--operator` ou `--ticket` absent avec
+   `--execute`, numéro dans l'un d'eux), **2** refus (`hors_site`, numéro prouvé, compte inconnu : rien écrit), **1** erreur inattendue (relancer
+   l'essai à blanc pour voir l'état avant toute nouvelle tentative).
 4. **Ce que voit chacun.**
    - **La personne qui réclame** : le support lui dit « C'est fait. Ouvrez l'application, entrez votre numéro, puis le code reçu par SMS. »
      La connexion par code crée son compte (et l'essai s'il y a droit) ; elle peut aussi s'inscrire sur le site.
    - **Le tiers** : il garde son compte, ses données et sa connexion par adresse e-mail ; il reçoit un e-mail (gabarit `auth_phone_released`) qui
-     dit que le numéro a été retiré ; l'application lui demandera d'ajouter un numéro (bandeau du lot de Q-V3-03, pas encore livré).
+     dit que le numéro a été retiré, **seulement si `EMAIL_PROVIDER=connector`** (8.1) : sinon aucun e-mail ne part et le support le prévient
+     lui-même à son adresse, en notant au ticket que l'e-mail automatique n'est pas parti ; l'application lui demandera d'ajouter un numéro (bandeau du lot de Q-V3-03, pas encore livré).
 5. **Vérifier dans l'audit** (lecture seule) :
    ```bash
    $DC exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
