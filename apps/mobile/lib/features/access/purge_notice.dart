@@ -8,7 +8,6 @@ import 'package:intl/intl.dart';
 
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
-import '../../core/params/expr/expression.dart' show parseDateLoose;
 import '../../core/session/purge_notice_source.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -85,36 +84,82 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
         context: context,
         isScrollControlled: true,
         backgroundColor: Colors.transparent,
-        builder: (_) => _PurgeNoticeSheet(notice: widget.notice),
+        builder: (_) => _PurgeNoticeSheet(notice: widget.notice, router: GoRouter.maybeOf(context)),
       );
 
-  /// Compact version for the home (E10): the first task of the day stays in view without scrolling. It is the one
-  /// that informs the farmer, so it is the one that is acknowledged; the full mock-up version opens from its button.
+  /// Compact version for the home (E10): the first task of the day stays in view without scrolling. It carries the
+  /// message and BOTH actions (contract `notice.app_message`: shown with « Garder mes donnees : essai gratuit »), so it
+  /// is the one that is acknowledged. « En savoir plus » opens the full mock-up version (body, stacked buttons).
   @override
   Widget build(BuildContext context) {
     if (!_acknowledged) SchedulerBinding.instance.addPostFrameCallback((_) => unawaited(_acknowledgeIfShown()));
+    final title = context.trM('purge_title');
     return Semantics(
       container: true,
+      label: title,
       child: Panel(
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
         radius: RfRadii.tile,
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Semantics(
-              header: true,
-              child: Text(context.trM('purge_title'),
-                  style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.15, color: RfColors.alertText)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(title,
+                          style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.15, color: RfColors.alertText)),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: context.trM('purge_more'),
+                  constraints: const BoxConstraints(minWidth: RfSpace.minTouch, minHeight: RfSpace.minTouch),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.info_outline, color: RfColors.alertText, size: 22),
+                  onPressed: _openFull,
+                ),
+              ],
             ),
-            Text(_notBefore(context, widget.notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
-            const SizedBox(height: 3),
-            PillButton(
-              label: context.trM('purge_keep'),
-              expand: true,
-              fontSize: 15,
-              onPressed: _openFull,
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(_notBefore(context, widget.notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
+            ),
+            const SizedBox(height: 1),
+            // Trial and export side by side: the notice stays short so that « C'est fait » is in view (revue fidelite).
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    flex: 3,
+                    child: TrialStartAction(
+                        labelKey: 'trial_keep_data_cta',
+                        textColor: RfColors.alertMuted,
+                        fontSize: 12,
+                        offlineAsText: true),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: PillButton(
+                      label: context.trM('purge_export'),
+                      kind: PillKind.outlineCoral,
+                      expand: true,
+                      bold: false,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                      onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -128,13 +173,23 @@ String _notBefore(BuildContext context, PurgeNoticeView n) =>
     context.trM('purge_not_before', {'date': _longDate(n.deleteNotBefore, context.lang)});
 
 /// The full notice of the mock-up (MobilePreavis): label, title, « Pas avant le », body, two stacked full-width buttons
-/// (trial first, then export).
-class _PurgeNoticeSheet extends StatelessWidget {
-  const _PurgeNoticeSheet({required this.notice});
+/// (trial first, then export), and a close button. The body only promises the trial when the button is offered.
+class _PurgeNoticeSheet extends ConsumerWidget {
+  const _PurgeNoticeSheet({required this.notice, required this.router});
   final PurgeNoticeView notice;
 
+  /// Captured before the sheet opens: the sheet's own context is gone after `pop`.
+  final GoRouter? router;
+
   @override
-  Widget build(BuildContext context) => SafeArea(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final offered = trialButtonOffered(ref);
+    return Semantics(
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: context.trM('purge_title'),
+      child: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(12),
           child: Panel(
@@ -159,10 +214,16 @@ class _PurgeNoticeSheet extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(_notBefore(context, notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
                 const SizedBox(height: 8),
-                Text(context.trM('purge_body'),
+                Text(context.trM(offered ? 'purge_body' : 'purge_body_export'),
                     style: RfType.body(size: 14, height: 1.45, color: RfColors.alertMuted)),
                 const SizedBox(height: 14),
-                const TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertMuted, fontSize: 15),
+                TrialStartAction(
+                  labelKey: 'trial_keep_data_cta',
+                  textColor: RfColors.alertMuted,
+                  fontSize: 15,
+                  offlineAsText: true,
+                  onStarted: () => Navigator.of(context).maybePop(),
+                ),
                 const SizedBox(height: 10),
                 PillButton(
                   label: context.trM('purge_export'),
@@ -172,19 +233,30 @@ class _PurgeNoticeSheet extends StatelessWidget {
                   fontSize: 15,
                   onPressed: () {
                     Navigator.of(context).pop();
-                    GoRouter.maybeOf(context)?.push('/my-data');
+                    router?.push('/my-data');
                   },
+                ),
+                const SizedBox(height: 10),
+                PillButton(
+                  label: context.trM('purge_close'),
+                  kind: PillKind.outline,
+                  expand: true,
+                  bold: false,
+                  fontSize: 15,
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// « 8 janvier 2027 » (long month, as in the mock-up).
 String _longDate(String ymd, String lang) {
-  final d = parseDateLoose(ymd);
+  final d = DateTime.tryParse(ymd); // YYYY-MM-DD, checked by PurgeNoticeView
   if (d == null) return ymd;
   return DateFormat.yMMMMd(lang == 'en' ? 'en' : 'fr').format(DateTime(d.year, d.month, d.day));
 }

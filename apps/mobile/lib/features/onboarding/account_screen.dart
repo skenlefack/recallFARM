@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/analytics/analytics_catalogue.dart';
 import '../../core/api/password_auth_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -144,6 +145,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final sync = ref.read(syncEngineProvider);
     final db = ref.read(localDbProvider);
     final params = ref.read(paramsRepositoryProvider);
+    final analytics = ref.read(analyticsProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -184,6 +186,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         language: user['language'] as String?,
       );
       if (me != null) await session.applyMe(me);
+      // ME-05 (EF-ANA-01): `login` {method: otp}; the service stays OFF until the farmer opts in. Never blocks the login.
+      unawaited(() async {
+        try {
+          await analytics.track(AnalyticsEvent.login, {'method': 'otp'});
+        } catch (e, st) {
+          debugPrint('AccountScreen login event: $e\n$st');
+        }
+      }());
       // Consents already given elsewhere (E03 may be skipped): read them before any toggle.
       unawaited(() async {
         try {

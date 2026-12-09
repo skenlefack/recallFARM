@@ -180,14 +180,14 @@ class _CertificateScreenState extends ConsumerState<CertificateScreen> {
     final ent = ref.watch(entitlementsProvider);
     final lang = context.lang;
     if (!ent.has('certificat_qr')) {
-      return Scaffold(
+      return TrackedScreen('E23', Scaffold(
         body: SafeArea(
           child: Column(children: [
             ScreenHeader(title: context.tr('certificate')),
             LockedFeature(feature: 'certificat_qr', onUpgrade: () => context.push('/subscription')),
           ]),
         ),
-      );
+      ));
     }
     final cert = ref.watch(certificateProvider(eventId));
     final events = ref.watch(healthEventsProvider).valueOrNull ?? const <HealthEvent>[];
