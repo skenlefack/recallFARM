@@ -3130,11 +3130,11 @@
       "ConsentDto": {
         "properties": {
           "channel": {
+            "description": "Canal declare par le client (defaut app). web est ecrit par le serveur seulement (creation d un compte par le site) : refuse ici (422 fields.channel).",
             "enum": [
               "app",
               "ussd",
-              "agent",
-              "web"
+              "agent"
             ],
             "type": "string"
           },

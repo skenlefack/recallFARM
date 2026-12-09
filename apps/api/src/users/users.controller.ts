@@ -11,7 +11,7 @@ import { AuthPasswordService } from './auth-password.service';
 import { ChangePasswordDto, IdentifierDto, RAW_PASSWORD_GUARD, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
 import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
-import { CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
+import { CLIENT_CONSENT_CHANNELS, CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
@@ -65,7 +65,13 @@ export class ConsentDto {
   @ApiProperty({ example: '2026-10' }) @IsString() @MaxLength(40) text_version: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
-  @ApiPropertyOptional({ enum: CONSENT_CHANNELS }) @IsOptional() @IsIn(CONSENT_CHANNELS) channel?: string;
+  @ApiPropertyOptional({
+    enum: CLIENT_CONSENT_CHANNELS,
+    description: 'Canal declare par le client (defaut app). web est ecrit par le serveur seulement (creation d un compte par le site) : refuse ici (422 fields.channel).',
+  })
+  @IsOptional()
+  @IsIn(CLIENT_CONSENT_CHANNELS)
+  channel?: string;
 }
 
 /** A consent line (dossier 03, EF-CON-01). */

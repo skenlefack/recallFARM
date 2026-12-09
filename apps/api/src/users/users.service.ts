@@ -18,8 +18,13 @@ export const EXPORT_DATA_TABLES = ['farms', 'batches', 'dogs', 'animals', 'daily
 /** Every part of the export, one CSV file each (EF-CON-03). */
 export const EXPORT_CSV_TABLES = ['user', 'consents', ...EXPORT_DATA_TABLES] as const;
 
-/** Canaux d'un consentement (EF-CON-01) : `web` = inscription du site (BE-04, D-13). */
+/** Canaux d'un consentement stocke (EF-CON-01) : `web` = inscription du site (BE-04, D-13), ecrit par le serveur seulement. */
 export const CONSENT_CHANNELS = ['app', 'ussd', 'agent', 'web'] as const;
+/**
+ * Canaux qu'un client peut declarer a POST /v1/me/consents (BE-04bis, inscription-essai 0.5.0) : `web` n'est ecrit que par
+ * POST /v1/auth/email/verify ; un client ne peut pas se declarer « site » (422 fields.channel).
+ */
+export const CLIENT_CONSENT_CHANNELS = ['app', 'ussd', 'agent'] as const;
 
 export const CONSENT_SCOPES = [
   'cgu_confidentialite', 'surveillance_agregats', 'partage_organisation', 'partage_veterinaire', 'partage_prestataire', 'messages_whatsapp', 'messages_sms',
@@ -125,6 +130,10 @@ export class UsersService {
   }
 
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
+    // BE-04bis : guard behind the DTO, before any read (web is written by email/verify only).
+    if (body.channel !== undefined && !(CLIENT_CONSENT_CHANNELS as readonly string[]).includes(body.channel)) {
+      throw Errors.validation({ channel: `channel must be one of the following values: ${CLIENT_CONSENT_CHANNELS.join(', ')}` });
+    }
     const repo = this.ds.getRepository(Consent);
     // The consent only refers to an organisation the user belongs to and to a farm the user owns (revue securite v5 m6).
     if (body.organisation_id) {

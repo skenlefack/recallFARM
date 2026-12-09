@@ -1,5 +1,12 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, couloir B (branche feat/P1.4-v3-elevage-users)
+
+### Modifie
+- **BE-04bis (EF-CON-01, inscription-essai 0.5.0)** : `POST /v1/me/consents` refuse `channel = web` (422 `VALIDATION_ERROR`, `fields.channel`) ;
+  canaux declarables par un client : `app`, `ussd`, `agent` (`CLIENT_CONSENT_CHANNELS`). `web` reste un canal stocke, ecrit seulement par
+  `POST /v1/auth/email/verify` ; `ConsentView.channel` le rend toujours. OpenAPI : enum de `ConsentDto.channel` sans `web`.
+
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour
