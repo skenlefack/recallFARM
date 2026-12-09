@@ -1,0 +1,658 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RecallFarm — mesure d usage (EF-ANA-01)",
+    "version": "0.1.0",
+    "description": "Fragment de contrat de la mesure d'usage : catalogue ferme des evenements et de leurs props, refus d'un compte desinscrit, desinscription par PATCH /v1/me. Sources : dossier 01 EF-ANA-01, 17 §5 ; requests.md (mobile-socle, revues de 9c995af et de87f6e) ; Q-MOBFIN-05 (TRANCHEE : modele de refus). Fusionne dans apps/api/openapi.json par BB-05 apres BE-13."
+  },
+  "paths": {
+    "/v1/analytics/events": {
+      "post": {
+        "operationId": "Misc_analytics",
+        "tags": [
+          "misc"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Envoyer un lot d'evenements de mesure d'usage",
+        "description": "Ordre des controles : (1) compte desinscrit -> 403 ANALYTICS-OPT-OUT, rien n'est enregistre ; (2) validation du lot ENTIER contre AnalyticsDto (nom hors catalogue, cle de props inconnue pour cet evenement, valeur hors regle) -> 422 VALIDATION_ERROR, rien n'est enregistre (details.fields : index de l'evenement et cle) ; (3) insertion en une transaction. Permis en lecture seule (x-read-only-policy.allowed_writes). Volumetrie : 50 000 comptes, lots de 200 au plus, envoyes apres une synchro reussie ; insertion en une requete multi-lignes (pas une requete par evenement).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Lot enregistre.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsAcceptedView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN, rule ANALYTICS-OPT-OUT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsOptOutErrorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_ERROR : lot refuse en entier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "AnalyticsEventScreenView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "screen_view"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "screen": {
+                "type": "string",
+                "pattern": "^E[0-9]{2}$",
+                "maxLength": 8
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventReminderConfirmed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "reminder_confirmed"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "notification",
+                  "sms",
+                  "ussd",
+                  "whatsapp",
+                  "voix"
+                ]
+              },
+              "offline": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventReminderSnoozed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "reminder_snoozed"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "days": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventLogin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "login"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "password",
+                  "otp"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventSignup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "signup"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      },
+      "AnalyticsEventAnimalAdded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "animal_added"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offline": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventBatchCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "batch_created"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offline": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventHealthEventCreated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "health_event_created"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offline": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventSaleRecorded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "sale_recorded"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "offline": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventSyncCompleted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "sync_completed"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pushed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "pulled": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "held": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100000
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600000
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventSubscriptionStarted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "subscription_started"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "trial": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventAppOpened": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "app_opened"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cold": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsEventAppBackgrounded": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ts"
+        ],
+        "properties": {
+          "name": {
+            "const": "app_backgrounded"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601)."
+          },
+          "props": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      },
+      "AnalyticsEventDto": {
+        "description": "Un evenement du catalogue ferme (17 §5, EVENT_CATALOGUE de apps/api/src/analytics/analytics.service.ts = AnalyticsEvent de apps/mobile/lib/core/analytics/analytics_catalogue.dart). Chaque evenement n'accepte que ses props ; une valeur est un scalaire court (ensemble ferme, compteur borne, booleen) : jamais un identifiant, un nom, un numero, un lieu ni un texte libre.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AnalyticsEventScreenView"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventReminderConfirmed"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventReminderSnoozed"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventLogin"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventSignup"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventAnimalAdded"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventBatchCreated"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventHealthEventCreated"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventSaleRecorded"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventSyncCompleted"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventSubscriptionStarted"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventAppOpened"
+          },
+          {
+            "$ref": "#/components/schemas/AnalyticsEventAppBackgrounded"
+          }
+        ]
+      },
+      "AnalyticsDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsEventDto"
+            }
+          }
+        },
+        "description": "Lot d'evenements (200 au plus). device_id_hash n'est plus accepte (le mobile ne l'envoie plus ; revue de 9c995af) : transition, le serveur l'IGNORE pendant une version mineure puis le refuse (x-transition)."
+      },
+      "AnalyticsAcceptedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200
+          }
+        }
+      },
+      "ErrorView": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "AnalyticsOptOutErrorView": {
+        "description": "403 FORBIDDEN, details.rule = ANALYTICS-OPT-OUT : le compte s'est desinscrit (users.analytics_opt_out). Seul 403 qui coupe la mesure d'usage sur le telephone (AnalyticsService.ruleOptedOut) : le mobile vide son tampon local et n'envoie plus rien. Aucun code nouveau (ErrorView).",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ErrorView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "details"
+                ],
+                "properties": {
+                  "code": {
+                    "const": "FORBIDDEN"
+                  },
+                  "details": {
+                    "type": "object",
+                    "required": [
+                      "rule"
+                    ],
+                    "properties": {
+                      "rule": {
+                        "const": "ANALYTICS-OPT-OUT"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PatchMeAnalyticsDto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "analytics_opt_out"
+        ],
+        "properties": {
+          "analytics_opt_out": {
+            "type": "boolean",
+            "description": "true : plus aucun evenement enregistre pour ce compte ; false : reprise. Modele de refus (defaut false), 17 §5."
+          }
+        },
+        "description": "Champ ajoute a PatchMeDto (PATCH /v1/me). Peut etre envoye seul ou avec language et name. Permis en lecture seule (x-read-only.future_allowed de inscription-essai 0.5.0, applique par BB-07)."
+      }
+    }
+  },
+  "x-changes-to-existing": [
+    {
+      "path": "PATCH /v1/me",
+      "schemas": [
+        "PatchMeAnalyticsDto"
+      ],
+      "change": "PatchMeDto recoit analytics_opt_out (booleen). Aucun autre champ nouveau. Ecrit users.analytics_opt_out (colonne existante) et un audit (champ seulement)."
+    }
+  ],
+  "x-transition": {
+    "device_id_hash": "0.1.0 : champ ignore s'il est present (anciennes applications) ; refuse (422) a partir de la version minimale suivante de l'application (MS-05)."
+  },
+  "x-parity": "Le catalogue (noms et cles de props) est identique dans le contrat, EVENT_CATALOGUE (API) et AnalyticsEvent (mobile) ; un test de contrat lit les deux fichiers.",
+  "x-tasks": {
+    "BE-13": "backend-elevage : misc.controller.ts (validation fermee, 403 ANALYTICS-OPT-OUT, insertion multi-lignes, device_id_hash ignore), analytics.service.ts (catalogue des props), users PATCH /v1/me analytics_opt_out",
+    "BB-07": "backend-economie-reseau : read-only.constants.ts, PATCH /v1/me fields += analytics_opt_out (et allowed_writes du fragment inscription-essai, par l architecte, dans le meme lot)",
+    "MS-08": "mobile-socle : desinscription par PATCH /v1/me, evenements du socle (app_opened, app_backgrounded, sync_completed, login)",
+    "ME-05": "mobile-ecrans : evenements des ecrans (screen_view, reminder_confirmed, reminder_snoozed, animal_added, batch_created, health_event_created, sale_recorded, subscription_started, signup)"
+  },
+  "x-changelog": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-09",
+      "change": "Creation (P1.4 vague 3, architecte) : catalogue ferme et props par evenement repris de analytics_catalogue.dart, 403 ANALYTICS-OPT-OUT, PATCH /v1/me analytics_opt_out, device_id_hash en transition."
+    }
+  ]
+}
