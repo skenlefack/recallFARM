@@ -64,7 +64,8 @@ x-api-env: &api-env
   # un mot de passe, DEPLOIEMENT 8.2) ; AUTH_SCRYPT_LN / AUTH_SCRYPT_P : cout du hachage (defauts 15 et 3, a ne baisser qu'apres mesure) ;
   # AUTH_HASH_CONCURRENCY / AUTH_HASH_QUEUE : calculs simultanes (2) et file (20), au-dela 429 AUTH-BUSY ; AUTH_DEV_ECHO_LINKS : jamais en production.
   # Essai et lecture seule (ADR-018, D-11) : TRIAL_ENFORCEMENT=off (defaut) calcule les droits sans rien bloquer ; on = fin d'essai en lecture seule
-  # (a ne basculer qu'apres la version minimale du mobile, MS-05).
+  # (a ne basculer qu'apres la version minimale du mobile, MS-05). Production : check-env.sh refuse `on` sans TRIAL_ENFORCEMENT_ACCORD_PO (accord ecrit du PO,
+  # apres les corrections de la revue globale de la vague 3, DEPLOIEMENT 6.11) ; cette reference n'est lue que par check-env.sh, pas transmise a l'API.
   TRIAL_ENFORCEMENT:
   # Poivre des empreintes d'essai (un essai par numero ET par adresse, ADR-018) : TRIAL_HASH_PEPPER = base64 strict de 32 octets au moins
   # (openssl rand -base64 48), OBLIGATOIRE en production (l'API refuse de demarrer sans), jamais dans le depot ; TRIAL_HASH_KEY_ID = identifiant de la cle
@@ -78,6 +79,9 @@ x-api-env: &api-env
   AUTH_HASH_CONCURRENCY:
   AUTH_HASH_QUEUE:
   AUTH_DEV_ECHO_LINKS:
+  # SIGNUP_CUTOVER_AT : absente pendant la vague 3 (inscription publique fermee ; condition de la migration 032, DEPLOIEMENT 6.10.1 et 6.11).
+  # TRIAL_GO_LIVE_AT n'est PAS ici : l'API ne la lit pas ; seule la commande d'essai a blanc accounts:purge-decouverte la recoit, par
+  # `docker compose run --rm --no-deps -e TRIAL_GO_LIVE_AT=... api node dist/scripts/purge-decouverte.js` (DEPLOIEMENT 6.11).
   SIGNUP_CUTOVER_AT:
   # scrypt tourne sur le pool de threads de libuv (32 Mio par calcul) : 8 threads au lieu de 4 pour que le hachage ne retarde pas le reste (ADR-020 H).
   UV_THREADPOOL_SIZE: ${UV_THREADPOOL_SIZE:-8}

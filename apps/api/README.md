@@ -358,6 +358,18 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
   echouerait (NOT NULL). Ne jamais faire le down seul.
 - Test : `test/signup-password-migration.e2e-spec.ts` (up/down/up deux cycles, demande vivante et expiree, lignes partielles, copie preexistante refusee, 23514).
 
+## Exploitation de la vague 3 : migrations 031, 032, 033 et garde-fous (P1.4, revue A-02)
+- Runbook : `docs/DEPLOIEMENT.md` 6.10 (ordre, verifications avant et apres, retours) et 6.11 (garde-fous). Rejoue sur base de test le 2026-12-09.
+- **032 et BE-MDP-04bis dans la meme image** ; retour de 032 : API arretee, revert de 033 puis 032 avec l'image de la vague 3 (service `migrate`,
+  compte proprietaire), puis l'image d'avant la vague 3. Ne jamais toucher `rf_backup_users.account_origin_site` ni son commentaire (date de la copie).
+- **Avant le deploiement** : `global.core` 1.3.0 et 1.4.0 libres dans la base (source du depot : 1.4.0, gabarit `auth_password_changed` de BE-MDP-04bis).
+- **`TRIAL_ENFORCEMENT` reste `off` en production** : l'API n'empeche plus `on` (couverture `READ_ONLY_COVERAGE` complete) ; `infra/deploy/infomaniak/check-env.sh`
+  refuse `on` sans `TRIAL_ENFORCEMENT_ACCORD_PO` (accord ecrit du PO, apres les corrections de la revue globale de la vague 3 : sync MAJ-1/MAJ-2, avis MAJ-3,
+  M-1 `/reminders/confirm`).
+- **Preavis de purge** : aucun declencheur dans le code ; `accounts:purge-decouverte` = essai a blanc seulement (`TRIAL_GO_LIVE_AT` passe par `-e` a
+  `docker compose run`). Les plafonds `PURGE_NOTICE_SMS_DAILY_CAP` / `PURGE_NOTICE_EMAIL_DAILY_CAP` cites par `PurgeNoticePass` ne sont lus nulle part (Q-OPS-V3-01).
+- E-mails `trial_notice`, `read_only_notice`, `purge_notice_email` : flux Postmark des rappels (`infra/providers/modeles/postmark.json` 1.2.0).
+
 ## Changements de contrat
 
 - 2026-11-30 (fix/P1-v7-audit-retention) — aucun changement d'API. Comportement : `DELETE /me` anonymise le compte a l'execution (apres 30 jours)
