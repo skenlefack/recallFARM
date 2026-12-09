@@ -4,6 +4,7 @@ import { AccessService } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { AppError } from '../common/errors';
 import { Farm } from '../database/entities';
+import { isNonZeroCost } from '../health/act-restrictions';
 import { todayOfFarm } from '../health/date-tolerance';
 import { RemindersService } from '../health/reminders.service';
 import { SubjectInfo, SubjectsService } from '../health/subjects.service';
@@ -160,12 +161,8 @@ export function actUnchanged(data: Record<string, unknown>, row: Record<string, 
 export function syncActExcess(data: Record<string, unknown>): string | null {
   if (data.consume_stock) return 'consume_stock';
   if (!blank(data.stock_movement_id)) return 'stock_movement_id';
-  if (!blank(data.cost_minor) && Number(data.cost_minor) !== 0) return 'cost_minor';
-  const cost = data.cost;
-  if (cost !== null && cost !== undefined) {
-    const amount = typeof cost === 'object' ? (cost as { amount_minor?: unknown }).amount_minor : cost;
-    if (typeof cost !== 'object' || (!blank(amount) && Number(amount) !== 0)) return 'cost';
-  }
+  if (isNonZeroCost(data.cost_minor)) return 'cost_minor';
+  if (isNonZeroCost(data.cost)) return 'cost';
   if (!blank(data.currency)) return 'currency';
   return null;
 }

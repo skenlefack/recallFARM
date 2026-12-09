@@ -12,6 +12,7 @@ import { money } from '../common/pagination';
 import { HealthEvent, Reminder, StockMovement } from '../database/entities';
 import { validateForm } from '../params/engine/forms';
 import { ParamsService } from '../params/params.service';
+import { isNonZeroCost } from './act-restrictions';
 import { latestEntryDate } from './date-tolerance';
 import { persistRow } from './persist-row';
 import { OPEN_STATUSES, RemindersService } from './reminders.service';
@@ -67,7 +68,7 @@ const REMINDER_DONE = 'rappel_fait';
  */
 export function readOnlyConfirmExcess(body: Partial<HealthEventInput>, reminderDisease: string | null, idExists: boolean): string | null {
   if (body.consume_stock) return 'consume_stock';
-  if (body.cost) return 'cost';
+  if (isNonZeroCost(body.cost)) return 'cost';
   if (idExists) return 'id';
   if (body.disease && reminderDisease && body.disease !== reminderDisease) return 'disease';
   return null;
