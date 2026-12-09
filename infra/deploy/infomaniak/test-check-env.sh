@@ -240,4 +240,28 @@ envcase enforcement_on_accord_invalide 1 'TRIAL_ENFORCEMENT_ACCORD_PO : referenc
 envcase enforcement_on_accord 0 'TRIAL_ENFORCEMENT=on (accord du PO : PO-2027-01-15)' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=on' 'TRIAL_ENFORCEMENT_ACCORD_PO=PO-2027-01-15'
 envcase enforcement_invalide 1 'TRIAL_ENFORCEMENT invalide' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=oui'
 envcase enforcement_on_dev 0 '' 'TRIAL_ENFORCEMENT|NODE_ENV' 'NODE_ENV=development' 'TRIAL_ENFORCEMENT=on'
+# OPS-06 (DEPLOIEMENT 6.13) : SIGNUP_CUTOVER_AT illisible = l'API la traite comme absente SANS le dire (register ferme, aucun compte « d'avant ») ;
+# format de parseCutoverAt (config.ts) : AAAA-MM-JJTHH:MM:SS[.fff]Z, plus une vraie date du calendrier (le JS accepte 2026-02-30 = 2 mars).
+envcase cutover_absente 0 '' 'SIGNUP_CUTOVER_AT' 'AUCUNE=1'
+envcase cutover_vide 0 '' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT='
+envcase cutover_passee 0 'SIGNUP_CUTOVER_AT=2026-01-15T08:00:00Z (passee' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-01-15T08:00:00Z'
+envcase cutover_future 0 'SIGNUP_CUTOVER_AT=2099-01-01T00:00:00Z (a venir' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2099-01-01T00:00:00Z'
+envcase cutover_fraction 0 '' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T08:00:00.250Z'
+envcase cutover_export_guillemets 0 '' 'SIGNUP_CUTOVER_AT' 'export SIGNUP_CUTOVER_AT="2026-12-15T08:00:00Z"'
+envcase cutover_crlf 0 '' 'SIGNUP_CUTOVER_AT' "SIGNUP_CUTOVER_AT=2026-12-15T08:00:00Z$CRc"
+envcase cutover_sans_z 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T08:00:00'
+envcase cutover_decalage 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T09:00:00+01:00'
+envcase cutover_date_seule 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15'
+envcase cutover_espace 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15 08:00:00Z'
+envcase cutover_z_minuscule 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T08:00:00z'
+envcase cutover_fraction_4 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T08:00:00.1234Z'
+envcase cutover_30_fevrier 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-02-30T08:00:00Z'
+envcase cutover_29_fevrier_2027 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2027-02-29T08:00:00Z'
+envcase cutover_29_fevrier_2028 0 '' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2028-02-29T08:00:00Z'
+envcase cutover_29_fevrier_2100 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2100-02-29T08:00:00Z'
+envcase cutover_31_avril 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-04-31T08:00:00Z'
+envcase cutover_mois_13 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-13-01T08:00:00Z'
+envcase cutover_24h 1 'SIGNUP_CUTOVER_AT : date ou heure impossible' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T24:00:00Z'
+envcase cutover_double 1 'SIGNUP_CUTOVER_AT est defini 2 fois' 'SIGNUP_CUTOVER_AT' 'SIGNUP_CUTOVER_AT=2026-12-15T08:00:00Z' 'SIGNUP_CUTOVER_AT=2026-12-16T08:00:00Z'
+envcase cutover_illisible_dev 1 'SIGNUP_CUTOVER_AT illisible' 'SIGNUP_CUTOVER_AT|NODE_ENV' 'NODE_ENV=development' 'SIGNUP_CUTOVER_AT=demain'
 echo "[test] OK"
