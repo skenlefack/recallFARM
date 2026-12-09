@@ -12,6 +12,8 @@ import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'PurgeNoticeChannels1761500000031';
+/** Migrations executed after 031 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
+const LATER = ['UsersAccountOrigin1761500000032'];
 let db: Client;
 let ds: DataSource;
 let runId: string;
@@ -67,12 +69,12 @@ describe('migration 031 PurgeNoticeChannels', () => {
     const none = await item();
     const before = [await stamps(two), await stamps(app), await stamps(none)];
     for (let cycle = 1; cycle <= 2; cycle++) {
-      expect(await undoThrough(ds, NAME)).toEqual([NAME]);
+      expect(await undoThrough(ds, NAME)).toEqual([NAME, ...LATER]);
       for (const c of PURGE_NOTICE_COLUMNS) expect(await hasColumn(c)).toBe(false);
       expect(await hasColumn('notice_sent_at')).toBe(true);
       expect((await one(`SELECT notice_sent_at AS n FROM account_purge_items WHERE id = $1`, [two])).n.toISOString()).toBe(T1);
       expect((await one(`SELECT count(*)::int AS n FROM ${PURGE_NOTICE_COPY}`)).n).toBe(2); // the item without any stamp is not copied
-      expect(await rerun()).toEqual([NAME]);
+      expect(await rerun()).toEqual([NAME, ...LATER]);
       expect([await stamps(two), await stamps(app), await stamps(none)]).toEqual(before);
       expect(await exists(PURGE_NOTICE_COPY)).toBe(false);
     }
@@ -82,6 +84,7 @@ describe('migration 031 PurgeNoticeChannels', () => {
 
   it('a down finding the copy already there refuses and changes nothing', async () => {
     const id = await item({ sms: T1 });
+    await undoThrough(ds, LATER[0]); // 031 must be the last migration executed for this check
     await db.query(`CREATE SCHEMA IF NOT EXISTS rf_backup_trial`);
     await db.query(`CREATE TABLE ${PURGE_NOTICE_COPY} (id uuid)`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
@@ -89,6 +92,7 @@ describe('migration 031 PurgeNoticeChannels', () => {
     expect((await stamps(id)).sms).toBe(T1);
     expect((await db.query(`SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1`)).rows[0].name).toBe(NAME);
     await db.query(`DROP TABLE ${PURGE_NOTICE_COPY}`);
+    expect(await rerun()).toEqual(LATER);
     await db.query(`DELETE FROM account_purge_items`);
   });
 

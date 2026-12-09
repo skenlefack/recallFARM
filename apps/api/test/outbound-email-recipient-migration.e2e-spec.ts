@@ -13,7 +13,7 @@ import { undoThrough } from './migration-steps';
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'OutboundMessagesEmailRecipient1761500000030';
 /** Migrations executed after 030 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
-const LATER = ['PurgeNoticeChannels1761500000031'];
+const LATER = ['PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];
@@ -92,7 +92,7 @@ describe('migration 030 OutboundMessagesEmailRecipient', () => {
 
   it('a down finding the copy already there refuses and changes nothing', async () => {
     const noPhone = await row('email', null);
-    await ds.undoLastMigration({ transaction: 'each' }); // the later migrations first: 030 must be the last one executed for this check
+    await undoThrough(ds, LATER[0]); // the later migrations first: 030 must be the last one executed for this check
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${OUTBOUND_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${OUTBOUND_EMAIL_PHONE_COPY} (id uuid)`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);

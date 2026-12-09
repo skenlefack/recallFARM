@@ -1,5 +1,18 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, DI-06 migration 032 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000032` (`UsersAccountOrigin`, ADR-022) : `users.account_origin text NOT NULL DEFAULT 'hors_site'`, CHECK `users_account_origin_chk`, declencheur
+  `users_account_origin_immutable` (tout changement de valeur leve `integrity_constraint_violation`). Remplissage a l'up = predicat actuel (numero non prouve ET adresse prouvee -> `site`) :
+  aucun compte ne gagne ni ne perd de SMS. Aucun index. **Deployer 032 AVANT le code de BE-MDP-04bis.**
+
+### Retour
+- Revenir d'abord au code sans BE-MDP-04bis, puis le down de 032 : il copie les id `site` vers `rf_backup_users.account_origin_site` (date de la copie en commentaire de table),
+  retire declencheur, fonction, CHECK et colonne ; il refuse si la copie existe deja. L'up suivant remet `site` aux id de la copie encore presents et aux comptes crees depuis la copie
+  qui satisfont le predicat (Q-V3-09), puis supprime la copie.
+- Entite `User.account_origin`.
+
 ## Non publie — P1.4 vague 3, DI-04 migration 031 (branche feat/P1.4-v3-donnees-migrations)
 
 ### A verifier avant la mise a jour
