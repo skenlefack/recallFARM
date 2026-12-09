@@ -111,7 +111,8 @@ beforeAll(async () => {
   const farmId = await farm(ids['LIBRE-DEUX-CANAUX']);
   await db.query(`INSERT INTO reminders (id, farm_id, due_date, status) VALUES ($1, $2, current_date, 'a_venir')`, [randomUUID(), farmId]);
   await db.query(`INSERT INTO sync_receipts (entity, entity_id, client_rev, device_id, user_id, outcome, created_at) VALUES ('farms', $1, 1, 'dev-1', $2, '{}'::jsonb, $3)`, [farmId, ids['LIBRE-DEUX-CANAUX'], ago(2)]);
-  await user('LIBRE-EMAIL-NON-PROUVE-AVANT-BASCULE', { email: 'b@exemple.cm' }); // e-mail eligible : compte d'avant SIGNUP_CUTOVER_AT
+  await user('LIBRE-EMAIL-NON-PROUVE-SANS-NUMERO-PROUVE', { email: 'b@exemple.cm' }); // 1.4.0 : d'avant la bascule mais numero non prouve : pas d'e-mail
+  await user('QA-05-PREAVIS-EMAIL-NON-VERIFIE', { email: 'd@exemple.cm', phone_verified_at: ago(100) }); // numero prouve, adresse non verifiee : e-mail possible, sans date du preavis
   await user('LIBRE-EMAIL-REBONDI', { email: 'c@exemple.cm', email_verified_at: ago(100), phone_verified_at: ago(100) });
   await db.query(`INSERT INTO outbound_messages (recipient_user_id, channel, template_code, status, queued_at) VALUES ($1, 'email', 'rappel_email', 'rebondi', $2)`, [ids['LIBRE-EMAIL-REBONDI'], ago(5)]);
   await user('LIBRE-APPLICATION-SEULE'); // ni numero prouve ni adresse
@@ -226,7 +227,7 @@ describe('DI-02 essai a blanc : decomptes', () => {
   });
 
   it('perimetre final : les comptes libres, la ligne decouverte sans trace, l echec ancien sans debit, le preavis sans activite', () => {
-    expect(report.perimetre_final).toBe(10);
+    expect(report.perimetre_final).toBe(11);
   });
 
   it('par motif (premier motif applicable)', () => {
@@ -258,8 +259,8 @@ describe('DI-02 essai a blanc : decomptes', () => {
     expect(report.connectes_30_jours).toBe(2);
     expect(report.avec_fermes).toBe(2); // le compte libre et celui du consentement revoque
     expect(report.avec_rappels_ouverts).toBe(1);
-    // sms : numero prouve (deux canaux, rebondi, non remis, sans activite) ; e-mail : verifie ou d'avant la bascule, sans rebond
-    expect(report.preavis.par_canal).toEqual({ sms: 4, email: 2, sms_et_email: 1, application_seule: 5 });
+    // sms : numero prouve (deux canaux, rebondi, non remis, sans activite, adresse non verifiee) ; e-mail 1.4.0 : verifie, ou non verifiee d'un compte d'avant la bascule a numero prouve, sans rebond
+    expect(report.preavis.par_canal).toEqual({ sms: 5, email: 2, sms_et_email: 2, application_seule: 6, email_sans_date_du_preavis: 1 });
     expect(report.preavis.preavis_non_remis).toBe(1);
   });
 
@@ -305,7 +306,7 @@ describe('DI-02 un compte par cas QA-05 (relecture par compte)', () => {
     expect(r.reason).toBe(reason);
   });
 
-  it.each(['LIBRE-DEUX-CANAUX', 'LIBRE-APPLICATION-SEULE', 'DECOUVERTE-REECRITE-SANS-TRACE', 'ECHEC-ANCIEN-SANS-DEBIT', 'QA-05-CONSENTEMENT-REVOQUE', 'PREAVIS-NON-REMIS', 'PREAVIS-REMIS-SANS-ACTIVITE', 'QA-05-EXPORT-AVANT-PREAVIS'])(
+  it.each(['LIBRE-DEUX-CANAUX', 'QA-05-PREAVIS-EMAIL-NON-VERIFIE', 'LIBRE-EMAIL-NON-PROUVE-SANS-NUMERO-PROUVE', 'LIBRE-APPLICATION-SEULE', 'DECOUVERTE-REECRITE-SANS-TRACE', 'ECHEC-ANCIEN-SANS-DEBIT', 'QA-05-CONSENTEMENT-REVOQUE', 'PREAVIS-NON-REMIS', 'PREAVIS-REMIS-SANS-ACTIVITE', 'QA-05-EXPORT-AVANT-PREAVIS'])(
     '%s -> dans le perimetre',
     async (name) => {
       expect((await recheckAccount(tx, ids[name], ctx(['decouverte']))).status).toBe('perimetre');

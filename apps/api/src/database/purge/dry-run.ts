@@ -31,7 +31,7 @@ export interface DryRunReport {
   avec_rappels_ouverts: number;
   preavis: {
     /** Channels the notice could use for the accounts of the final perimeter (rule of notice.channels_rule); the app message is always possible. */
-    par_canal: { sms: number; email: number; sms_et_email: number; application_seule: number };
+    par_canal: { sms: number; email: number; sms_et_email: number; application_seule: number; email_sans_date_du_preavis: number };
     /** Accounts whose item (run in notice) has no delivered notice yet: never erased. Zero until a run exists (BB-04 b, wave 4). */
     preavis_non_remis: number;
   };
@@ -69,7 +69,7 @@ export async function dryRun(db: Transactor, opts: DryRunOptions): Promise<DryRu
     connectes_30_jours: 0,
     avec_fermes: 0,
     avec_rappels_ouverts: 0,
-    preavis: { par_canal: { sms: 0, email: 0, sms_et_email: 0, application_seule: 0 }, preavis_non_remis: 0 },
+    preavis: { par_canal: { sms: 0, email: 0, sms_et_email: 0, application_seule: 0, email_sans_date_du_preavis: 0 }, preavis_non_remis: 0 },
     relecture: { confirmes: 0, exclus: 0, reportes: 0, hors_perimetre: 0 },
     ecritures: 0,
   };
@@ -113,6 +113,7 @@ export async function dryRun(db: Transactor, opts: DryRunOptions): Promise<DryRu
         const c = report.preavis.par_canal;
         if (a.smsEligible) c.sms += 1;
         if (a.emailEligible) c.email += 1;
+        if (a.emailEligible && !a.emailDatesNotice) c.email_sans_date_du_preavis += 1;
         if (a.smsEligible && a.emailEligible) c.sms_et_email += 1;
         if (!a.smsEligible && !a.emailEligible) c.application_seule += 1;
         if (undelivered.has(id)) report.preavis.preavis_non_remis += 1;
@@ -132,7 +133,7 @@ export function describeReport(r: DryRunReport): string {
     `Perimetre final apres relecture compte par compte : ${r.perimetre_final}`,
     `  synchronises dans les 30 jours : ${r.synchronises_30_jours} ; connectes dans les 30 jours : ${r.connectes_30_jours}`,
     `  avec ferme(s) : ${r.avec_fermes} ; avec rappels ouverts : ${r.avec_rappels_ouverts}`,
-    `Preavis possible par SMS : ${r.preavis.par_canal.sms} ; par e-mail : ${r.preavis.par_canal.email} ; les deux : ${r.preavis.par_canal.sms_et_email} ; application seule : ${r.preavis.par_canal.application_seule}`,
+    `Preavis possible par SMS : ${r.preavis.par_canal.sms} ; par e-mail : ${r.preavis.par_canal.email} ; les deux : ${r.preavis.par_canal.sms_et_email} ; e-mail qui ne date pas le preavis (adresse non verifiee) : ${r.preavis.par_canal.email_sans_date_du_preavis} ; application seule : ${r.preavis.par_canal.application_seule}`,
     `Preavis non remis : ${r.preavis.preavis_non_remis}`,
     `Relecture : ${r.relecture.confirmes} confirmes, ${r.relecture.exclus} exclus, ${r.relecture.reportes} reportes (verrou occupe), ${r.relecture.hors_perimetre} hors perimetre`,
   ];
