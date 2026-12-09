@@ -245,6 +245,24 @@ describe('pied de page', () => {
   });
 });
 
+describe('pied de page en anglais', () => {
+  it('les trois libellés viennent des clés i18n', () => {
+    setLocale('en');
+    try {
+      render(
+        <MemoryRouter>
+          <SiteFooter />
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole('link', { name: 'Data charter' })).toHaveAttribute('href', '/confidentialite');
+      expect(screen.getByRole('link', { name: 'Terms of use' })).toHaveAttribute('href', '/conditions');
+      expect(screen.getByRole('link', { name: 'Become a partner' })).toHaveAttribute('href', '/partenaires');
+    } finally {
+      setLocale('fr');
+    }
+  });
+});
+
 describe('/partenaires', () => {
   it('texte, cinq familles de partenaires, formulaire de contact avec le motif site_partenaires', async () => {
     const posts: unknown[] = [];

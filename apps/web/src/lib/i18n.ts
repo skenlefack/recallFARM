@@ -6,6 +6,9 @@ export type Locale = 'fr' | 'en';
 
 const DICT: Record<Locale, Record<string, string>> = {
   fr: {
+    'footer.charter': 'Charte des données',
+    'footer.terms': "Conditions d'utilisation",
+    'footer.partner': 'Devenir partenaire',
     'lead.err.phone': 'Saisissez le numéro complet, précédé de + et de l’indicatif de votre pays.',
     'lead.placeholder': '+ indicatif du pays, puis le numéro',
     'lead.done.title': "C'est noté.",
@@ -30,6 +33,9 @@ const DICT: Record<Locale, Record<string, string>> = {
     ...STUDIO_FR,
   },
   en: {
+    'footer.charter': 'Data charter',
+    'footer.terms': 'Terms of use',
+    'footer.partner': 'Become a partner',
     'lead.err.phone': 'Enter the full number, preceded by + and your country code.',
     'lead.placeholder': '+ country code, then the number',
     'lead.done.title': 'Noted.',

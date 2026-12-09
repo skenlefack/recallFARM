@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { LogoMark } from '../../components/Logo';
+import { t } from '../../lib/i18n';
 
 /** Anchors work from any public page: on "/" they scroll, elsewhere they navigate to "/#id". */
 function anchor(pathname: string, id: string) {
@@ -67,9 +68,9 @@ export function SiteFooter() {
         </nav>
         <nav className="footer-col" aria-labelledby="ft-res">
           <h2 id="ft-res">Ressources</h2>
-          <Link to="/confidentialite">Charte des données</Link>
-          <Link to="/conditions">Conditions d'utilisation</Link>
-          <Link to="/partenaires">Devenir partenaire</Link>
+          <Link to="/confidentialite">{t('footer.charter')}</Link>
+          <Link to="/conditions">{t('footer.terms')}</Link>
+          <Link to="/partenaires">{t('footer.partner')}</Link>
           <Link to="/verifier">Vérifier un certificat</Link>
         </nav>
         <div className="footer-col">
