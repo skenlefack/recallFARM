@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm : connexion par mot de passe (D-13)",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
   },
   "servers": [
@@ -2193,12 +2193,13 @@
     "migration_032": {
       "name": "1761500000032-UsersAccountOrigin",
       "depends_on": "1761500000031-PurgeNoticeChannels (ordre des numeros seulement ; aucune dependance de schema)",
-      "up": "(1) ALTER TABLE users ADD COLUMN IF NOT EXISTS account_origin text NOT NULL DEFAULT 'hors_site' ; CHECK users_account_origin_chk (account_origin IN ('site', 'hors_site')) ; (2) si rf_backup_users.account_origin_site existe : UPDATE users SET account_origin = 'site' WHERE id IN (copie), puis DROP de la copie (et du schema s'il est vide) ; sinon remplissage : UPDATE users SET account_origin = 'site' WHERE phone_verified_at IS NULL AND email_verified_at IS NOT NULL (predicat de 0.2.0, exact a cet instant : seul email/verify pose email_verified_at, la migration 026 l'a laisse NULL) ; (3) fonction et declencheur users_account_origin_immutable (BEFORE UPDATE OF account_origin ON users FOR EACH ROW WHEN (OLD.account_origin IS DISTINCT FROM NEW.account_origin) : RAISE EXCEPTION)",
+      "up": "(1) ALTER TABLE users ADD COLUMN IF NOT EXISTS account_origin text NOT NULL DEFAULT 'hors_site' ; CHECK users_account_origin_chk (account_origin IN ('site', 'hors_site')) ; (2) si rf_backup_users.account_origin_site existe : UPDATE users SET account_origin = 'site' WHERE id IN (copie) OU (created_at >= date de la copie ET phone_verified_at IS NULL ET email_verified_at IS NOT NULL) (comptes du site crees par l'ancien code pendant le retour, qui n'ecrit aucun marqueur ; date = commentaire de la table de copie, pose par le down sous verrou ; commentaire illisible : l'up echoue, rien n'est change), puis DROP de la copie (et du schema s'il est vide). Revue A-02 du 2026-12-09 : complement accepte (Q-V3-10) ; sinon remplissage : UPDATE users SET account_origin = 'site' WHERE phone_verified_at IS NULL AND email_verified_at IS NOT NULL (predicat de 0.2.0, exact a cet instant : seul email/verify pose email_verified_at, la migration 026 l'a laisse NULL) ; (3) fonction et declencheur users_account_origin_immutable (BEFORE UPDATE OF account_origin ON users FOR EACH ROW WHEN (OLD.account_origin IS DISTINCT FROM NEW.account_origin) : RAISE EXCEPTION)",
       "down": "(1) refuse (erreur explicite nommant la table) si rf_backup_users.account_origin_site existe deja ; (2) CREATE SCHEMA IF NOT EXISTS rf_backup_users ; copie (id) des comptes account_origin = 'site' ; (3) DROP TRIGGER, DROP FUNCTION, DROP CONSTRAINT, DROP COLUMN. Aucune perte : l'up suivant reprend la copie.",
       "indexes": "aucun : la colonne n'est lue que sur une ligne users deja trouvee par cle primaire ou par numero (envoi, connexion) ; aucune requete ne filtre un ensemble de comptes sur l'origine (volumetrie 15 : 50 000 comptes, p95 inchange). A revoir si un rapport filtre un jour sur l'origine.",
       "sync_fields": "users garde ses champs de synchro (created_at, updated_at, deleted_at) ; la colonne n est pas synchronisee vers le mobile",
-      "rollback_order": "Deployer 032 AVANT le code de BE-MDP-04bis (preuve au reset). Retour : revenir d'abord au code sans BE-MDP-04bis, puis down de 032 ; un down de 032 avec le code de BE-MDP-04bis actif rendrait les comptes importes au predicat de 0.2.0 (une adresse prouvee au reset en ferait des comptes du site).",
-      "test": "e2e up/down/up deux cycles : un compte du site, un compte importe avec adresse prouvee apres 032 (reste hors_site apres down/up grace a la copie), copie preexistante refusee au down, declencheur actif apres chaque up"
+      "rollback_order": "Deployer 032 AVANT le code de BE-MDP-04bis (dans la meme image : migrate passe avant l API, x-data.migration_032.deploy). Retour : d'abord l'image sans BE-MDP-04bis, puis down de 032, API ARRETEE pendant le down (comme 030, DEPLOIEMENT.md §6.9) : une confirmation email/verify en cours pendant le verrou du down aurait un created_at anterieur a la date de la copie et ne serait pas reprise par l'up ; un down de 032 avec le code de BE-MDP-04bis actif rendrait les comptes importes au predicat de 0.2.0.",
+      "test": "e2e up/down/up deux cycles : un compte du site, un compte importe avec adresse prouvee apres 032 (reste hors_site apres down/up grace a la copie), copie preexistante refusee au down, declencheur actif apres chaque up",
+      "deploy": "032 et BE-MDP-04bis dans la MEME image (le service migrate passe 032 avant le demarrage de l'API). Jamais 032 seule en production pendant que register est ouvert : un compte du site cree par l'ancien code apres 032 garderait hors_site et perdrait le filtre SMS des l'arrivee de BE-MDP-04bis. Aujourd'hui register est ferme (SIGNUP_CUTOVER_AT absente) : l'ecart n'existe pas tant qu'il le reste."
     }
   },
   "x-changelog": [
@@ -2231,6 +2232,11 @@
       "version": "0.4.0",
       "date": "2026-12-09",
       "change": "SEC-05 (C24, C22, C27 ; Q-SEC05-01 et 02) : forgot n envoie plus de lien a un compte d avant la bascule SANS numero prouve (un compte invite ou importe sans aucune preuve se connecte par code) ; reset relit cette regle a la consommation (422 AUTH-LINK-INVALID sinon) ; reset d un compte hors_site : SMS auth_password_changed (x-sms, gabarit global.core 1.4.0, MP-06) et audit email_proven_by_reset ; x-operations accounts:release-phone (liberation du numero non prouve d un compte du site, procedure du support a confirmer par le PO) ; texte perime de forgot sur la colonne d origine corrige."
+    },
+    {
+      "version": "0.4.1",
+      "date": "2026-12-09",
+      "change": "Revue A-02 des migrations 031 a 033 : x-data.migration_032 decrit le complement de l'up (comptes du site crees pendant un retour, date de la copie en commentaire de table ; Q-V3-10 acceptee), la regle de deploiement (032 et BE-MDP-04bis dans la meme image) et le retour API arretee. Aucun changement de route."
     }
   ],
   "x-account-origin": {
