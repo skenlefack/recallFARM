@@ -54,3 +54,15 @@ test('DI-05bis : exemption conditionnelle unique du garde pour le rejeu d un com
   assert.ok(pol.write_inventory.refused.includes('POST /v1/imports/{id}/commit'), 'le commit a valider reste refuse');
   assert.ok(!pol.allowed_writes.some((w) => w.path === '/v1/imports/{id}/commit'), 'jamais une exception inconditionnelle');
 });
+
+test('D-15 Q-V3-19 : rappel_fait par la synchro = memes etapes et memes restrictions que /confirm (etape a venir comprise)', () => {
+  const rf = F['x-read-only-policy'].allowed_actions.find((a) => a.action === 'rappel_fait');
+  assert.match(rf.open_reminder, /a venir \(eleveur qui vaccine en avance\), due ou en retard/);
+  assert.match(rf.open_reminder, /D-15 Q-V3-19/);
+  assert.doesNotMatch(rf.open_reminder, /etape due ou en retard calculee/, 'ancienne restriction retiree');
+  const r = rf.sync_act_restrictions;
+  assert.match(r.imposed, /subject_type, subject_id et disease = ceux de l'etape ouverte/);
+  for (const w of ['consume_stock', 'stock_movement_id', 'cost_minor', 'currency']) assert.match(r.forbidden, new RegExp(w));
+  assert.match(rf.channels.find((c) => c.channel === 'synchro').path, /sync_act_restrictions/);
+  assert.match(F['x-changelog'].find((c) => c.version === '0.5.4').change, /BE-03-bis/);
+});

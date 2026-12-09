@@ -1,4 +1,4 @@
-// ADR-018 / D-11 / D-13 : contrat du fragment docs/contracts/inscription-essai.openapi.json (0.5.2) et des schemas d'objets de pack
+// ADR-018 / D-11 / D-13 : contrat du fragment docs/contracts/inscription-essai.openapi.json (0.5.4) et des schemas d'objets de pack
 // `trial` et `entitlement_policy`. Structure, une seule source par route (l'inscription register / email/verify / email/resend vit dans
 // auth-mot-de-passe.openapi.json, D-13 I-1 a I-15), limites SIG-L01 a L12 sur register, demarrage de l'essai a la confirmation,
 // droits par ferme dans le jeton (revue B-1), statuts alignes sur les vecteurs communs, erreur de lecture seule commune, politique
@@ -52,15 +52,18 @@ const entitlements = (over = {}) => ({
   ...over,
 });
 
-test('structure : OpenAPI 3.1, version 0.5.2, operationId uniques, 5 operations, aucune route /v1/auth/signup (D-13)', () => {
+test('structure : OpenAPI 3.1, version >= 0.5.4 = plus haute entree du changelog (trie), operationId uniques, 5 operations, aucune route /v1/auth/signup (D-13)', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.5.2');
+  const semver = (v) => v.split('.').map(Number).reduce((a, n) => a * 1000 + n, 0);
+  const versions = F['x-changelog'].map((c) => c.version);
+  assert.deepEqual([...versions].sort((a, b) => semver(a) - semver(b)), versions, 'changelog trie (fusions de versions voisines : garder l ordre)');
+  assert.ok(semver(F.info.version) >= semver('0.5.4'), F.info.version);
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
   assert.deepEqual(ids.sort(), ['Billing_current', 'Countries_list', 'Legal_text', 'PurgeNotice_seen', 'Trial_start']);
   for (const doc of [F, A, API]) for (const p of Object.keys(doc.paths)) assert.ok(!p.startsWith('/v1/auth/signup'), `${p} abandonnee (D-13 I-2 a I-5)`);
-  assert.equal(F['x-changelog'].at(-1).version, '0.5.2');
+  assert.equal(F['x-changelog'].at(-1).version, F.info.version);
 });
 test('structure : tous les $ref se resolvent, y compris les schemas d objets de pack', () => {
   const refs = new Set();
