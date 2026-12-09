@@ -12,6 +12,7 @@ import '../entitlements/entitlements.dart';
 import '../entitlements/write_gate.dart' show WriteGate, decideWrite;
 import '../i18n/strings.dart';
 import '../params/params_repository.dart';
+import '../session/purge_notice_source.dart';
 import '../session/session.dart';
 import '../version/version_gate.dart';
 import 'connectivity_service.dart';
@@ -111,6 +112,11 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   static const _kLastSync = 'sync.last_at';
   static const _kLastMe = 'sync.last_me_at';
   static const _kLastManifest = 'sync.last_manifest_at';
+
+  /// `/me` applied by this engine (this opening of the app). The first successful cycle of an opening always reads it,
+  /// whatever the 6 h window: `purge_notice` (MS-09) and the rights must be current at each opening
+  /// (`x-purge-notice-source.query` of inscription-essai 0.5.0 counts one `GET /v1/me` per opening).
+  bool _meReadThisOpening = false;
 
   Future<void> start() async {
     await versionGate.load(db); // before the first sync and the first frame
@@ -875,19 +881,21 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         debugPrint('params manifest pull failed: $e');
       }
     }
-    if (due(await db.getKv(_kLastMe), const Duration(hours: 6))) {
+    if (!_meReadThisOpening || due(await db.getKv(_kLastMe), const Duration(hours: 6))) {
       await _applyMe(await api.get('/me'), now);
     }
   }
 
-  /// Applies a `GET /me` answer (profile, entitlements) and records when it was read.
+  /// Applies a `GET /me` answer (profile, entitlements, purge notice) and records when it was read.
   Future<void> _applyMe(Map<String, dynamic> me, DateTime at) async {
     await session.applyMe(me);
+    await PurgeNoticeSource(db).applyMe(me); // MS-09: last notice kept for offline openings, erased by a null
     if (me['entitlements'] is Map) {
       await entitlements.update(Map<String, dynamic>.from(me['entitlements'] as Map));
       await _refreshKeyIfNeeded();
     }
     await db.setKv(_kLastMe, at.toUtc().toIso8601String());
+    _meReadThisOpening = true;
   }
 
   /// B1: the token of `/me` could not be verified with the cached key (key missing, or another kid: rotation): fetch the

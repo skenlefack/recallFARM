@@ -17,6 +17,7 @@ import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
 import '../params/params_repository.dart';
 import '../params/resolution.dart';
+import '../session/purge_notice_source.dart';
 import '../session/session.dart';
 import '../sync/connectivity_service.dart';
 import '../sync/held_entries.dart';
@@ -271,6 +272,31 @@ final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoti
       db: ref.watch(localDbProvider),
       connectivity: ref.read(connectivityProvider),
     ));
+
+/// Pending purge notice of the account (MS-09, `purge_notice` of `GET /v1/me`, inscription-essai 0.5.0), or null. The
+/// value is the last one read by the sync engine, kept in kv: available offline at each opening, null as soon as `/me`
+/// answers null, and after a sign-out. Emits only when the notice changes (a kv write elsewhere emits nothing). Screens
+/// read `ref.watch(purgeNoticeProvider).valueOrNull` (loading = no notice yet: nothing shown, nothing acknowledged).
+final purgeNoticeProvider = StreamProvider<PurgeNoticeView?>((ref) async* {
+  final db = ref.watch(localDbProvider);
+  final source = PurgeNoticeSource(db);
+  // Subscribed before the first read: a write between the read and the subscription is not missed.
+  final kvChanges = db.changes.where((t) => t == 'kv');
+  final queue = StreamController<void>();
+  final sub = kvChanges.listen((_) => queue.add(null));
+  ref.onDispose(() {
+    unawaited(sub.cancel());
+    unawaited(queue.close());
+  });
+  var last = await source.read();
+  yield last;
+  await for (final _ in queue.stream) {
+    final next = await source.read();
+    if (next == last) continue;
+    last = next;
+    yield next;
+  }
+});
 
 /// Usage events with the off switch (EF-ANA-01).
 /// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).

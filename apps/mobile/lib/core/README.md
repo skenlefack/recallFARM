@@ -7,7 +7,7 @@ Socle Flutter de RecallFarm (proprietaire : mobile-socle). Vue d'ensemble, synch
 
 Tous sont des providers Riverpod de `core/data/providers.dart`, construits a partir des singletons deja injectes
 par `main.dart` (rien a cabler). Les tests de widgets les remplacent par des faux (`overrideWithValue`).
-Contrats : `docs/contracts/inscription-essai.openapi.json` (0.4.0), `docs/contracts/auth-mot-de-passe.openapi.json`
+Contrats : `docs/contracts/inscription-essai.openapi.json` (0.5.0), `docs/contracts/auth-mot-de-passe.openapi.json`
 (0.2.0), `apps/api/openapi.json`.
 
 | Provider | Type | Pour | Tache |
@@ -17,6 +17,7 @@ Contrats : `docs/contracts/inscription-essai.openapi.json` (0.4.0), `docs/contra
 | `heldCountProvider` | `FutureProvider<int>` | compteur de ces saisies | MS-03 / ME-02 |
 | `readOnlyEventsProvider` | `ReadOnlyEvents` | message et action « Payer / Essai » a chaque ecriture refusee | tache 5 / ME-01 |
 | `passwordAuthClientProvider` | `PasswordAuthClient` | connexion identifiant + mot de passe, creer mon mot de passe, ajouter mon adresse, suppression du compte, mot de passe oublie | MOB-MDP-01 |
+| `purgeNoticeProvider` | `StreamProvider<PurgeNoticeView?>` | preavis de suppression en cours (source de `pendingPurgeNoticeProvider`) | MS-09 / ME-04 |
 | `purgeNoticeClientProvider` | `PurgeNoticeClient` | accuse d'affichage du preavis de suppression | ME-04 |
 | `analyticsProvider` | `AnalyticsService` | evenements d'usage et interrupteur « Mesure d'usage » | EF-ANA-01 |
 | `writeGateProvider` (existant) | `WriteGate` | verrou local par ferme ; borne aussi le compte provisoire | MS-02, MS-04 |
@@ -84,8 +85,20 @@ texte (`auth_login_invalid`).
 - `forgotPasswordUri` : page web `{PUBLIC_WEB_URL}/mot-de-passe-oublie` (defaut `https://recallfarm.com` ; une valeur
   qui n'est pas une URL `https://` avec un hote retombe sur ce defaut), a ouvrir avec `url_launcher`.
 
-### Preavis de suppression : `PurgeNoticeClient` (ME-04)
-`markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
+### Preavis de suppression : `purgeNoticeProvider` (MS-09) et `PurgeNoticeClient` (ME-04)
+Source (Q-MOBFIN-E01, `x-purge-notice-source` d'inscription-essai 0.5.0) : `GET /v1/me` -> `purge_notice`
+(`PurgeNoticeView | null`). Le moteur de synchro applique chaque `/me` a `PurgeNoticeSource`
+(`core/session/purge_notice_source.dart`) : la derniere valeur est gardee en kv (`purge_notice.current`) pour
+l'affichage **hors ligne a chaque ouverture**, effacee quand `/me` rend `null` (essai demarre, passe close) et a la
+deconnexion ; champ absent (serveur anterieur a 0.5.0) : rien ne change ; valeur hors contrat : effacee (jamais un
+preavis invente). `/me` est lu au premier cycle reussi de chaque ouverture, puis toutes les 6 h (et a chaque
+synchro manuelle, dont celle qui suit `POST /v1/me/trial`).
+
+Pour l'ecran (ME-04) : `ref.watch(purgeNoticeProvider).valueOrNull` -> `PurgeNoticeView?` avec `runId` (a passer
+tel quel a `markSeen`) et `deleteNotBefore` (YYYY-MM-DD, date du pays ; texte « pas avant le {date} », jamais une
+date certaine). Chargement = `null` : rien d'affiche, rien d'accuse. Le provider n'emet que si le preavis change.
+
+Accuse : `markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
 hors ligne : action en file renvoyee avec `X-RF-Replay: 1`.
 
 ### Mesure d'usage : `AnalyticsService` (EF-ANA-01)
