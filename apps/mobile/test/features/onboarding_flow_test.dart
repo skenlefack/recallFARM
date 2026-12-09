@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recallfarm/core/analytics/analytics_service.dart';
 import 'package:recallfarm/core/api/api_client.dart';
 import 'package:recallfarm/core/api/token_store.dart';
 import 'package:recallfarm/core/data/providers.dart';
@@ -91,6 +92,23 @@ void main() {
       expect(calls, containsAllInOrder(['POST /auth/otp/request', 'POST /auth/otp/verify', 'GET /params/public-key', 'GET /me', 'PATCH /me']));
       final verifyBody = rig.api.calls.firstWhere((c) => c.$2 == '/auth/otp/verify').$3! as Map;
       expect(verifyBody.containsKey('provisional_user_id'), isFalse);
+    });
+
+    testWidgets('ME-05: code login records login {method: otp} once opted in (nothing otherwise)', (t) async {
+      final rig = _rig(handler: (m, p, b) {
+        if (p == '/auth/otp/request') return {'retry_after_s': 30};
+        if (p == '/auth/otp/verify') return {'access_token': 'acc', 'refresh_token': 'ref', 'user': {'id': 'u1'}};
+        return {};
+      });
+      rig.db.kv[AnalyticsService.kEnabledKey] = '1';
+      await open(t, rig);
+      await sendCode(t);
+      await t.enterText(find.widgetWithText(TextField, fr('otp_code')), '123456');
+      await t.tap(find.text(fr('verify')));
+      await t.pumpAndSettle();
+      final buffer = jsonDecode(rig.db.kv['analytics.buffer']! ) as List;
+      expect([for (final e in buffer) '${(e as Map)['name']} ${jsonEncode(e['props'])}'].where((e) => e.startsWith('login')),
+          ['login {"method":"otp"}']);
     });
 
     testWidgets('screen unmounted while the code is verified: the key and /me are still fetched (ref captured up-front)', (t) async {

@@ -238,17 +238,17 @@ class _HealthEventFormScreenState extends ConsumerState<HealthEventFormScreen> {
             userId: session.userId, memberships: session.memberships);
     // A failed species or reminders provider is an error with a retry, not an endless skeleton (R-SPEC-8 m2).
     if ((speciesAsync.hasError && !speciesAsync.hasValue) || (remindersAsync.hasError && reminders == null)) {
-      return Scaffold(
+      return TrackedScreen('E22', Scaffold(
         body: SafeArea(
           child: Column(children: [
             ScreenHeader(title: context.tr('record_act'), close: true),
             const SpeciesErrorView(),
           ]),
         ),
-      );
+      ));
     }
     if (subjects == null || res == null || reminders == null || !speciesAsync.hasValue) {
-      return const Scaffold(body: SafeArea(child: SkeletonList()));
+      return const TrackedScreen('E22', Scaffold(body: SafeArea(child: SkeletonList())));
     }
     _prefill(reminders, res);
     final active = subjects.where((s) => s is! Batch || s.isActive).toList();

@@ -46,8 +46,10 @@ void main() {
     final rig = Rig(online: false);
     await pumpScreen(t, screen, rig);
     expect(find.text('Le paiement nécessite une connexion.'), findsWidgets);
-    final btn = t.widget<PillButton>(find.byType(PillButton).first);
-    expect(btn.onPressed, isNull);
+    // The inactive trial button (opacity 0.6, MobileBandeaux) may come first: look at the plan buttons.
+    final plans = t.widgetList<PillButton>(find.byType(PillButton)).where((b) => b.label.startsWith('Choisir'));
+    expect(plans, isNotEmpty);
+    expect(plans.every((b) => b.onPressed == null), isTrue);
     expect(rig.api.count('POST', '/subscriptions/checkout'), 0);
   });
 

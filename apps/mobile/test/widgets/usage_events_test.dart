@@ -12,12 +12,15 @@ import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/core/widgets/common.dart';
 import 'package:recallfarm/features/economy/sales_screen.dart';
+import 'package:recallfarm/features/genealogy/genealogy_screen.dart';
+import 'package:recallfarm/features/health/certificate_screen.dart';
 import 'package:recallfarm/features/health/health_event_form_screen.dart';
 import 'package:recallfarm/features/livestock/subject_form_screen.dart';
 import 'package:recallfarm/features/usage_events.dart';
 
 import '../features/support.dart';
 import 'access_read_only_test.dart' show kReminderKey, rigWith;
+import 'trial_start_test.dart' show kNoRightsState;
 import 'harness.dart';
 import 'screens_golden_test.dart' show kBatchId, richRig;
 import 'synthetic_packs.dart';
@@ -81,6 +84,15 @@ void main() {
       final rig = optedIn(richRig());
       await pumpRouted(t, const HealthEventFormScreen(subjectRef: 'batch:$kBatchId'), rig, size: _tall);
       expect(recorded(rig).first, 'screen_view {"screen":"E22"}');
+    });
+
+    testWidgets('locked screens (genealogy, certificate) report their code too', (t) async {
+      final rig = optedIn(Rig(entitlements: kNoRightsState));
+      await pumpRouted(t, const GenealogyScreen(), rig);
+      expect(recorded(rig), ['screen_view {"screen":"E16"}']);
+      final rig2 = optedIn(Rig(entitlements: kNoRightsState));
+      await pumpRouted(t, const CertificateScreen(eventId: 'e1'), rig2);
+      expect(recorded(rig2), ['screen_view {"screen":"E23"}']);
     });
 
     testWidgets('opted out (default): nothing recorded, nothing sent', (t) async {

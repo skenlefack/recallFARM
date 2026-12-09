@@ -11,19 +11,17 @@ import '../core/data/providers.dart';
 class UsageEvents {
   const UsageEvents._();
 
-  /// Records [event]; failures are logged, never thrown (measurement must not break a farmer's action).
+  /// Records [event]; failures are logged, never thrown (measurement must not break a farmer's action). Everything
+  /// that reads [ref] (connectivity included) happens inside the `try`: a disposed screen never throws.
   static Future<void> emit(WidgetRef ref, AnalyticsEvent event,
-      [Map<String, Object?> props = const {}]) async {
+      [Map<String, Object?> props = const {}, bool withOffline = false]) async {
     try {
-      await ref.read(analyticsProvider).track(event, props);
+      final all = withOffline ? {...props, 'offline': !ref.read(connectivityProvider).online} : props;
+      await ref.read(analyticsProvider).track(event, all);
     } catch (e, st) {
       debugPrint('UsageEvents: ${event.wireName} not recorded: $e\n$st');
     }
   }
-
-  /// `offline: true` when the phone had no network when the entry was made.
-  static Map<String, Object?> _offline(WidgetRef ref) =>
-      {'offline': !ref.read(connectivityProvider).online};
 
   static Future<void> screenView(WidgetRef ref, String screen) =>
       emit(ref, AnalyticsEvent.screenView, {'screen': screen});
@@ -31,19 +29,19 @@ class UsageEvents {
   static Future<void> reminderConfirmed(WidgetRef ref,
           {String channel = 'app'}) =>
       emit(ref, AnalyticsEvent.reminderConfirmed,
-          {'channel': channel, ..._offline(ref)});
+          {'channel': channel}, true);
 
   static Future<void> reminderSnoozed(WidgetRef ref, {required int days}) =>
       emit(ref, AnalyticsEvent.reminderSnoozed, {'days': days.clamp(0, 60)});
 
   static Future<void> animalAdded(WidgetRef ref) =>
-      emit(ref, AnalyticsEvent.animalAdded, _offline(ref));
+      emit(ref, AnalyticsEvent.animalAdded, const {}, true);
   static Future<void> batchCreated(WidgetRef ref) =>
-      emit(ref, AnalyticsEvent.batchCreated, _offline(ref));
+      emit(ref, AnalyticsEvent.batchCreated, const {}, true);
   static Future<void> healthEventCreated(WidgetRef ref) =>
-      emit(ref, AnalyticsEvent.healthEventCreated, _offline(ref));
+      emit(ref, AnalyticsEvent.healthEventCreated, const {}, true);
   static Future<void> saleRecorded(WidgetRef ref) =>
-      emit(ref, AnalyticsEvent.saleRecorded, _offline(ref));
+      emit(ref, AnalyticsEvent.saleRecorded, const {}, true);
   static Future<void> subscriptionStarted(WidgetRef ref,
           {bool trial = false}) =>
       emit(ref, AnalyticsEvent.subscriptionStarted, {'trial': trial});

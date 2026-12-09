@@ -93,14 +93,14 @@ class _GenealogyScreenState extends ConsumerState<GenealogyScreen> {
     final dogsAsync = ref.watch(dogsProvider);
     final lang = context.lang;
     if (!ent.has('genealogie')) {
-      return Scaffold(
+      return TrackedScreen('E16', Scaffold(
         body: SafeArea(
           child: Column(children: [
             ScreenHeader(title: context.tr('simulate_mating')),
             LockedFeature(feature: 'genealogie', onUpgrade: () => context.push('/subscription')),
           ]),
         ),
-      );
+      ));
     }
     return TrackedScreen('E16', Scaffold(
       body: SafeArea(
