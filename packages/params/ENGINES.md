@@ -838,5 +838,11 @@ affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
   `{{code}}`, `{{minutes}}`), `signup_existing_sms` (SMS, sans variable), `trial_notice` (app et e-mail,
   `{{last_day}}`), `read_only_notice` (app et e-mail, sans variable). SMS sans accent (GSM-7). Libellé `trial.label`
   (i18n, `{{duration_days}}`). Un pack pays peut les surcharger (même code, canal et langue).
+- Gabarits de `global.core` 1.3.0 (MP-05, D-11 point 10, Q-D14-02, `purge-decouverte.criteria.json` 1.3.0) :
+  `purge_notice_email` (e-mail avec `subject`, fr et en) et `purge_notice_sms` (SMS, fr et en), variables `{{date}}`
+  (date du préavis, JJ/MM/AAAA pour le SMS) et `{{link}}` (URL fixe de l'espace de connexion, sans jeton, 40 caractères
+  au plus) ; aucune donnée du compte. Avis de compte (T-01), pas un rappel. m4 : le SMS rendu tient en un segment
+  (<= 160 caractères, alphabet GSM-7 sans accent), contrôlé par `packages/params/tests/packs-schema.test.mjs`. Seuls
+  ces quatre objets s'ajoutent à 1.2.0 (publiée, fixture `packs-published/global.core@1.2.0.json`) : rien à recalculer.
 
 Contre-signature de l'architecte : à demander (requests.md, MP-04).
