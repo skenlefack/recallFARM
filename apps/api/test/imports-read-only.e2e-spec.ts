@@ -72,7 +72,7 @@ describe('DI-05 imports in read-only mode', () => {
     expect(await jobs(orgId)).toBe(0);
   });
 
-  it('ended trial after validation: commit refused, nothing imported; cancel refused too', async () => {
+  it('ended trial after validation: commit refused, nothing imported', async () => {
     const { w, orgId } = await org();
     await setOrgSub(orgId, { trial: true, expires: iso(DAY) });
     enforce('on');
@@ -81,7 +81,6 @@ describe('DI-05 imports in read-only mode', () => {
     await setOrgSub(orgId, { trial: true, expires: iso(-DAY) });
     ent.invalidateAll();
     refused(await s.http.post(`/v1/imports/${up.body.job_id}/commit`).set(as(w)));
-    refused(await s.http.post(`/v1/imports/${up.body.job_id}/cancel`).set(as(w)));
     expect((await s.db.query(`SELECT status FROM import_jobs WHERE id = $1`, [up.body.job_id])).rows[0].status).toBe('valide');
     expect(Number((await s.db.query(`SELECT count(*) FROM farms WHERE organisation_id = $1`, [orgId])).rows[0].count)).toBe(0);
   });
@@ -96,6 +95,28 @@ describe('DI-05 imports in read-only mode', () => {
       const c = await s.http.post(`/v1/imports/${up.body.job_id}/commit`).set(as(w));
       expect([c.status, c.body.created_farms]).toEqual([200, 1]);
     }
+  });
+
+  it('read-only: cancelling a committed import is allowed and removes only what it created; upload and commit stay refused', async () => {
+    const { w, orgId } = await org();
+    await setOrgSub(orgId, { trial: true, expires: iso(DAY) });
+    enforce('on');
+    const up = await upload(w, orgId);
+    const c = await s.http.post(`/v1/imports/${up.body.job_id}/commit`).set(as(w));
+    expect([c.status, c.body.created_farms]).toEqual([200, 1]);
+    // a farm of the organisation that the import did not create must survive the cancellation
+    const other = await s.login(phone());
+    const keep = randomUUID();
+    await s.db.query(`INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency) VALUES ($1, $2, $3, 'Existante', '{volaille}', 'CM', 'XAF')`, [keep, other.id, orgId]);
+    await setOrgSub(orgId, { trial: true, expires: iso(-DAY) });
+    ent.invalidateAll();
+    const r = await s.http.post(`/v1/imports/${up.body.job_id}/cancel`).set(as(w));
+    expect([r.status, r.body.status]).toEqual([200, 'annule']);
+    const farms = (await s.db.query(`SELECT id, name FROM farms WHERE organisation_id = $1 AND deleted_at IS NULL`, [orgId])).rows;
+    expect(farms.map((f: { id: string }) => f.id)).toEqual([keep]);
+    refused(await upload(w, orgId));
+    const up2 = await s.http.post('/v1/imports').set(as(w)).send({ kind: 'farmers', organisation_id: orgId, csv: csv() });
+    refused(up2);
   });
 
   it('enforcement off: an ended trial still imports', async () => {

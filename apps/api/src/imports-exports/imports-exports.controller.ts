@@ -197,7 +197,7 @@ export class ImportsExportsController {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
     const actor = await this.access.assertOrgManager(user, job.organisation_id!);
-    await this.assertOrgWritable(job.organisation_id!);
+    // Cancelling a wrong import within 24 h stays allowed in read-only mode: it only removes what the import created (Q-V3-18, ADR-018).
     if (job.status !== 'importe') throw Errors.validation({ status: 'import non encore commite ou deja annule' });
     const committedAt = job.committed_at ?? job.created_at;
     const hoursElapsed = (Date.now() - new Date(committedAt).getTime()) / (1000 * 60 * 60);
