@@ -41,7 +41,7 @@ Prévoir 8 Go de RAM au-delà de 5 000 utilisateurs, puis séparer la base (doss
 ```bash
 # Ubuntu 24.04, Docker Engine ≥ 24 et le plugin compose
 git clone <dépôt> recallfarm && cd recallfarm
-make env          # crée .env avec des secrets aléatoires
+make env          # crée .env avec des secrets aléatoires et le poivre des essais (§6.8, à sauvegarder au coffre)
 nano .env         # CORS_ORIGINS, SEED_ON_START=false et OTP_DEV_ECHO=false en production, fournisseurs SMS/paiement
 make up           # construit et démarre ; l'API applique les migrations puis démarre
 make ps           # tous les services doivent être "healthy"
@@ -636,6 +636,32 @@ que le up suivant reprend. Pendant ce retour, ce schéma garde des **adresses e-
 inaccessible au rôle applicatif (`rf_app`), mais il doit être **vidé après la reprise** (une fois le up rejoué et vérifié) et ne doit pas rester dans une
 sauvegarde longue durée sans que le propriétaire du produit le sache. Vérifier après reprise : `\dt rf_backup_trial.*` puis supprimer le schéma avec le compte propriétaire
 (`rf_owner`) selon la décision du propriétaire du produit.
+
+### 6.8 Poivre des empreintes d'essai : avant le premier déploiement de la vague 2 (ADR-018, OPS-V2-01)
+
+L'API refuse de démarrer en production sans `TRIAL_HASH_PEPPER` valide (base64 strict, 32 octets au moins, pas une valeur d'exemple) : c'est lui qui rend
+les empreintes d'essai (un essai par numéro et par adresse) illisibles sans lui. `check-env.sh` applique les mêmes règles **avant** tout arrêt de l'API
+et nomme la variable et la raison, jamais la valeur. `deploy.sh` ne génère **pas** le poivre : c'est une étape manuelle, une seule fois par serveur.
+Les deux scripts lisent `.env` comme docker compose : une définition indentée, `export TRIAL_HASH_PEPPER=...`, des espaces autour du `=`, des guillemets ou
+une fin de ligne CRLF sont vus. Une variable `TRIAL_HASH_*` définie **deux fois** est refusée (compose prendrait la dernière) : n'en garder qu'une, celle du
+coffre. Seul `NODE_ENV` égal à `development` ou `test` (espaces retirés, casse ignorée) dispense du poivre, comme l'API (`common/env.ts`) ; `prod`, `staging`,
+`Production`, vide ou absent = production.
+
+1. **Sur le serveur, une fois, avant de lancer `deploy.sh`** : `cd ~/recallfarm && bash infra/deploy/infomaniak/ensure-trial-pepper.sh .env`.
+   Il crée `TRIAL_HASH_PEPPER` (48 octets aléatoires) et `TRIAL_HASH_KEY_ID=k1` s'ils manquent, après une copie `.env.bak-<date>` (0600), et n'affiche
+   qu'une **empreinte** de 12 caractères. Relancé, il ne change rien.
+2. **Copier le poivre dans le coffre de l'équipe, hors du serveur** (`grep '^TRIAL_HASH_PEPPER=' .env` sur le serveur, puis effacer l'historique de terminal), et noter
+   l'empreinte affichée. Le poivre n'est **pas** dans les sauvegardes de la base (c'est voulu) : un serveur perdu sans copie au coffre = toutes les empreintes d'essai perdues.
+3. **Ne jamais le changer** : remplacer la valeur rend illisibles toutes les empreintes déjà enregistrées, et les personnes qui ont déjà eu leur essai pourraient en reprendre un.
+   Le script refuse d'écraser une valeur existante.
+4. **Rotation voulue** (compromission, politique de sécurité) : à la main dans `.env`, générer la nouvelle valeur (`openssl rand -base64 48`), puis
+   `TRIAL_HASH_PEPPERS_PREVIOUS=k1:<ancienne valeur>` (plusieurs : `k1:...,k2:...`), `TRIAL_HASH_PEPPER=<nouvelle>` et `TRIAL_HASH_KEY_ID=k2` (identifiant jamais déjà utilisé).
+   L'ancienne clé reste **lue** (un essai donné sous k1 reste refusé), la nouvelle est seule **écrite**. Contrôler avec `bash infra/deploy/infomaniak/check-env.sh .env`, redéployer, et garder
+   toutes les clés au coffre.
+5. **Recette et développement local** : `make env` (appelé par `make up`) lance le même script sur le `.env` local, ignoré par git (`.env` et `.env.bak-*`) ; aucune valeur n'est dans le dépôt.
+   Sans poivre, la pile (`NODE_ENV=production` par défaut du compose) ne démarre pas : l'API s'arrête avec « TRIAL_HASH_PEPPER absent ». Pour un `.env` créé avant la vague 2 : `make env`.
+
+Tests : `bash infra/deploy/infomaniak/test-check-env.sh` et `bash infra/deploy/infomaniak/test-ensure-trial-pepper.sh` (job CI `deploy-scripts`).
 
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`

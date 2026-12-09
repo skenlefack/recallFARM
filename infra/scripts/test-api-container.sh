@@ -11,6 +11,8 @@ rnd() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 P=rfmigtest; REG=rfmigtest; TAG=t$$
 T="$(mktemp -d)"
 SUPW=$(rnd); OWNW=$(rnd); APPW=$(rnd); REDW=$(rnd); GRAW=$(rnd); MONW=$(rnd); SMTW=$(rnd)
+# Poivre des empreintes d'essai (ADR-018, OPS-V2-01) : obligatoire en production, aleatoire a chaque passage ; doit arriver a l'API
+PEPPER=$(head -c 48 /dev/urandom | base64 | tr -d '[:space:]')
 cat > "$T/env" <<EOF
 REGISTRY=$REG
 PGDATA_VOLUME=${P}_pgdata
@@ -31,6 +33,8 @@ JWT_ACCESS_SECRET=$(rnd)$(rnd)
 JWT_REFRESH_SECRET=$(rnd)$(rnd)
 PAYMENT_WEBHOOK_SECRET=$(rnd)$(rnd)
 METRICS_TOKEN=$(rnd)
+TRIAL_HASH_PEPPER=$PEPPER
+TRIAL_HASH_KEY_ID=k1
 OTP_DEV_ECHO=false
 SEED_ON_START=false
 CORS_ORIGINS=https://exemple.org
@@ -74,6 +78,11 @@ for secret in "$SUPW" "$OWNW" "$MONW" "$GRAW" "$SMTW" "$REDW"; do
 done
 grep -qE 'rf_owner|POSTGRES_PASSWORD|MIGRATION_DATABASE_URL|RF_OWNER_PASSWORD|DB_APP_ROLE|GRAFANA_|SMTP_|PITR_|BACKUP_' "$T/procs.env" "$T/inspect.env" && ko "nom de variable d'exploitation ou rf_owner present dans l'environnement de l'API"
 grep -q 'rf_app' "$T/procs.env" || ko "DATABASE_URL (role applicatif) attendu dans l'API"
+# le poivre des essais arrive a l'API (config du conteneur ET environnement du processus), sans etre affiche
+grep -qxF "TRIAL_HASH_PEPPER=$PEPPER" "$T/inspect.env" || ko "TRIAL_HASH_PEPPER absent de la config du conteneur api"
+grep -qxF "TRIAL_HASH_PEPPER=$PEPPER" "$T/procs.env" || ko "TRIAL_HASH_PEPPER absent de l'environnement des processus de l'API"
+grep -qxF "TRIAL_HASH_KEY_ID=k1" "$T/inspect.env" || ko "TRIAL_HASH_KEY_ID absent de la config du conteneur api"
+ok "TRIAL_HASH_PEPPER (aleatoire) et TRIAL_HASH_KEY_ID transmis a l'API (config et /proc/*/environ)"
 # le mot de passe Redis n'apparait QUE dans REDIS_URL (dont l'API a besoin), jamais comme REDIS_PASSWORD
 grep -q '^REDIS_PASSWORD=' "$T/procs.env" "$T/inspect.env" && ko "REDIS_PASSWORD present"
 ok "/proc/1/environ, /proc/self/environ et les $NPROC processus du conteneur API, ainsi que sa config : ni rf_owner, ni POSTGRES_PASSWORD, ni MIGRATION_*, ni mot de passe d'exploitation (Grafana, SMTP, monitor)"

@@ -7,10 +7,9 @@ COMPOSE := docker compose
 help: ## Afficher cette aide
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-env: ## Créer .env à partir du modèle avec des secrets aléatoires
-	@test -f .env && echo ".env existe déjà" || ( cp .env.example .env && \
-	  for k in POSTGRES_PASSWORD RF_OWNER_PASSWORD RF_APP_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do \
-	    v=$$(openssl rand -hex 24); sed -i "s|^$$k=.*|$$k=$$v|" .env; done && echo ".env créé" )
+env: ## Créer .env (secrets aléatoires) et garantir le poivre des essais TRIAL_HASH_PEPPER (jamais remplacé, hors dépôt)
+	@test -f .env && echo ".env existe déjà" || ( cp .env.example .env && 	  for k in POSTGRES_PASSWORD RF_OWNER_PASSWORD RF_APP_PASSWORD REDIS_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET PAYMENT_WEBHOOK_SECRET INBOUND_SECRET METRICS_TOKEN; do 	    v=$$(openssl rand -hex 24); sed -i "s|^$$k=.*|$$k=$$v|" .env; done && echo ".env créé" )
+	@bash infra/deploy/infomaniak/ensure-trial-pepper.sh .env
 
 up: env ## Construire et démarrer la pile
 	$(COMPOSE) up -d --build

@@ -127,5 +127,51 @@ if [ -n "$h" ] && printf '%s' "$h" | tr ',' '
   echo "ATTENTION : PAYMENT_ALLOWED_HOSTS contient un litteral IP : une garde sur nom d'hote n'a pas de sens pour une adresse (utiliser le nom DNS de l'agregateur)" >&2
 fi
 [ "$(val NODE_ENV)" != production ] || [ -z "$(val PAYMENT_ALLOWED_HOSTS)" ] || [ -n "$k" ] || echo "NOTE : PAYMENT_ALLOWED_HOSTS defini sans PAYMENT_KEYRING_HOST_FILE : les agregateurs en base resteront indisponibles (PAY-SUSPENDED)" >&2
+# Poivre des empreintes d'essai (ADR-018) : memes regles que l'API au demarrage (apps/api/src/billing/trial-fingerprints.ts, trialPepperConfigProblem).
+# Obligatoire sauf NODE_ENV development ou test (voir plus bas). La valeur n'est JAMAIS affichee.
+TRIAL_EXAMPLE='change[-_]?me|dev-only|example|exemple|placeholder|secret123|password|votre|your[-_]'
+trial_b64_problem() { # valeur -> raison sur stdout, vide si utilisable (jamais la valeur)
+  local v="$1" n
+  if ! printf '%s' "$v" | grep -Eq '^[A-Za-z0-9+/]+={0,2}$' || [ $(( ${#v} % 4 )) -ne 0 ]; then echo "pas du base64 strict (alphabet standard, rembourrage =, sans espace)"; return; fi
+  if [ "$(printf '%s' "$v" | base64 -d 2>/dev/null | base64 | tr -d '\n')" != "$v" ]; then echo "base64 non canonique"; return; fi
+  n=$(printf '%s' "$v" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+  if [ "$n" -lt 32 ]; then echo "$n octets, 32 au moins"; return; fi
+  if printf '%s' "$v" | grep -Eqi "$TRIAL_EXAMPLE" || printf '%s' "$v" | base64 -d 2>/dev/null | grep -aEqi "$TRIAL_EXAMPLE"; then echo "valeur d'exemple"; return; fi
+}
+# Lecture comme docker compose : toute definition `[espaces][export ]NOM[espaces]=` (la derniere gagne), CR final, espaces et guillemets autour retires.
+TRIAL_CR=$(printf '\015')
+env_re() { printf '^[[:space:]]*(export[[:space:]]+)?%s[[:space:]]*=' "$1"; }
+env_count() { LC_ALL=C grep -acE "$(env_re "$1")" "$ENV" || true; }
+env_get() { { LC_ALL=C grep -aE "$(env_re "$1")" "$ENV" || true; } | tail -1 | LC_ALL=C sed -E "s/$(env_re "$1")//" | tr -d "$TRIAL_CR" | LC_ALL=C sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'; }
+LC_ALL=C tr -d '\000' < "$ENV" | cmp -s - "$ENV" || err "$ENV contient un octet NUL (fichier UTF-16 ou abime ?) : docker compose le lirait mal"
+# Fail-closed comme apps/api/src/common/env.ts : seul NODE_ENV (espaces retires, minuscules) = development ou test dispense du poivre ;
+# absent, vide, `prod`, `staging`, `Production`... = production.
+trial_env=$(env_get NODE_ENV | tr 'A-Z' 'a-z')
+if [ "$trial_env" != development ] && [ "$trial_env" != test ]; then
+  for k in TRIAL_HASH_PEPPER TRIAL_HASH_KEY_ID TRIAL_HASH_PEPPERS_PREVIOUS; do
+    c=$(env_count "$k"); [ "$c" -le 1 ] || err "$k est defini $c fois (docker compose prendrait la derniere) : n'en garder qu'une definition"
+  done
+  tp=$(env_get TRIAL_HASH_PEPPER); tid=$(env_get TRIAL_HASH_KEY_ID); tid="${tid:-k1}"
+  hint="generer avec : bash infra/deploy/infomaniak/ensure-trial-pepper.sh .env (etape manuelle, DEPLOIEMENT 6.8)"
+  if [ -z "$tp" ]; then err "TRIAL_HASH_PEPPER absent : l'API refuserait de demarrer ; $hint"
+  else why=$(trial_b64_problem "$tp"); [ -z "$why" ] || err "TRIAL_HASH_PEPPER invalide : $why ; $hint"; fi
+  printf '%s' "$tid" | grep -Eq '^[A-Za-z0-9._-]{1,32}$' || err "TRIAL_HASH_KEY_ID invalide (1 a 32 caracteres : lettres, chiffres, . _ -)"
+  prev=$(env_get TRIAL_HASH_PEPPERS_PREVIOUS); accepted=""
+  if [ -n "$prev" ]; then
+    IFS=',' read -r -a parts <<< "$prev"
+    for part in "${parts[@]}"; do
+      part=$(printf '%s' "$part" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'); [ -n "$part" ] || continue
+      pid="${part%%:*}"; rest="${part#*:}"; [ "$rest" != "$part" ] || rest=""
+      pval="${rest%%:*}"; extra=""; [ "$pval" = "$rest" ] || extra=1
+      lbl="$pid"; printf '%s' "$pid" | grep -Eq '^[A-Za-z0-9._-]{1,32}$' || lbl='?'
+      why=""
+      if [ "$lbl" = '?' ]; then why="identifiant invalide"
+      elif [ -z "$pval" ] || [ -n "$extra" ]; then why="forme id:base64 attendue"
+      elif [ "$pid" = "$tid" ] || case ",$accepted," in *",$pid,"*) true ;; *) false ;; esac; then why="identifiant deja pris"
+      else why=$(trial_b64_problem "$pval"); fi
+      if [ -n "$why" ]; then err "TRIAL_HASH_PEPPERS_PREVIOUS invalide : cle $lbl ($why)"; else accepted="$accepted,$pid"; fi
+    done
+  fi
+fi
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

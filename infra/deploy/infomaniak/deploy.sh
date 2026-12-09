@@ -84,7 +84,7 @@ have=0
 if cd "$REMOTE_DIR" 2>/dev/null && [ -f .env ] && [ -f docker-compose.yml ] && [ -f infra/deploy/infomaniak/docker-compose.infomaniak.yml ]; then have=1; fi
 # Volume nomme par PGDATA_VOLUME du .env (CR, guillemets et commentaire de fin de ligne retires) ; a defaut le volume par defaut du compose. Inspecte meme sans
 # fichiers et sans labels : un volume recree a la main (restauration) doit etre vu.
-V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"" | sed 's/[[:space:]]*#.*$//')"
+V="$(sed -n 's/^PGDATA_VOLUME=//p' "$REMOTE_DIR/.env" 2>/dev/null | tail -1 | tr -d "'\"" | tr -d $'\r' | sed 's/[[:space:]]*#.*$//')"
 V="${V:-${P}_pgdata}"
 if docker volume inspect "$V" >/dev/null 2>&1; then vols="$vols $V"; fi
 vols="$(echo $vols)"
@@ -190,6 +190,9 @@ else
 fi
 # Garde-fou (revue securite M8) : secrets absents generes (jamais ecrases), puis REFUS du deploiement si le .env contient une valeur
 # d'exemple, un secret court ou identique a un autre, OTP_DEV_ECHO=true, ou SEED_ON_START=true sans ALLOW_DEMO_SEED=1.
+# Poivre des essais (OPS-V2-01, ADR-018) : controle ici (avant tout arret de l'API) MAIS jamais genere ici : etape manuelle, une fois par serveur,
+# `bash infra/deploy/infomaniak/ensure-trial-pepper.sh .env` puis copie au coffre (DEPLOIEMENT 6.8). Premiere installation : le .env est cree par ce
+# script, le controle refuse, on lance ensure-trial-pepper.sh sur le serveur puis on relance deploy.sh.
 bash infra/deploy/infomaniak/check-env.sh .env --fix-missing
 mkdir -p /home/ubuntu/backups/recallfarm
 chmod 700 /home/ubuntu/backups/recallfarm
