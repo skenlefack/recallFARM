@@ -2,9 +2,10 @@ export const DATA_REGISTRY = [
   {
     id: 'T-01', purpose: 'Gestion du compte utilisateur',
     legal_basis: 'Execution contractuelle (Loi 2024/017 art. 6)',
-    data_categories: ['identite', 'telephone', 'langue'],
-    recipients: ['RecallFarm'],
-    retention: 'Jusqu a la suppression demandee, plus 30 jours de retractation ; puis anonymisation (telephone, nom, tokens, OTP, evenements) et fichiers d export effaces',
+    data_categories: ['identite', 'telephone', 'adresse e-mail', 'mot de passe hache (scrypt, jamais lisible)', 'langue', 'origine du compte (site ou hors site)'],
+    recipients: ['RecallFarm', 'Postmark (Etats-Unis, transfert hors d Afrique) : envoi des e-mails de confirmation, de lien de mot de passe et d avis'],
+    retention:
+      'Jusqu a la suppression demandee, plus 30 jours de retractation ; puis anonymisation (telephone, nom, adresse e-mail, mot de passe hache, tokens, OTP, evenements) et fichiers d export effaces. Liens a usage unique (confirmation, mot de passe) : effaces 7 jours apres leur expiration',
   },
   {
     id: 'T-02', purpose: 'Suivi sanitaire du cheptel',
@@ -40,8 +41,8 @@ export const DATA_REGISTRY = [
   {
     id: 'T-07', purpose: 'Analytique produit',
     legal_basis: 'Interet legitime',
-    data_categories: ['evenements anonymises'],
-    recipients: ['RecallFarm'], retention: '24 mois (purge nocturne)',
+    data_categories: ['evenements pseudonymises : identifiant du compte, nom d evenement d un catalogue ferme, valeurs courtes (aucune donnee saisie)'],
+    recipients: ['RecallFarm'], retention: '24 mois (purge nocturne) ; effaces a la suppression du compte ; aucun enregistrement apres desinscription (analytics_opt_out)',
   },
   {
     id: 'T-08', purpose: 'Sauvegarde et securite',
@@ -72,5 +73,34 @@ export const DATA_REGISTRY = [
     legal_basis: 'Interet legitime (cesser un partage retire) et obligation de moyens (loi 2024/017)',
     data_categories: ['identifiants (compte, ferme, organisation, premiere adhesion)', 'premier role', 'date de premiere visibilite'], recipients: ['RecallFarm'],
     retention: 'Jusqu a 35 jours apres la cloture et l anonymisation du compte (au-dela des sauvegardes) ; lignes d une ferme supprimee depuis plus de 5 ans ; dates observees chaque nuit par la purge du compte proprietaire (table scope_history_retention_proofs), chaque couple purge journalise ; ajout seul, sans telephone ni nom (PROVISOIRE, Q-RET-02)',
+  },
+  {
+    id: 'T-13', purpose: 'Empreintes d essai : empecher un deuxieme essai gratuit avec le meme numero ou la meme adresse (ADR-018)',
+    legal_basis: 'Interet legitime (prevention des abus de l essai gratuit)',
+    data_categories: ['empreinte HMAC du numero prouve et de l adresse prouvee (illisible sans la cle gardee hors de la base)', 'identifiant du compte', 'date de l essai'],
+    recipients: ['RecallFarm'],
+    retention: '24 mois apres la suppression du compte (TRIAL_GRANT_RETENTION_MONTHS, purge nocturne) ; gardees tant que le compte existe',
+  },
+  {
+    id: 'T-14', purpose: 'Journal des e-mails envoyes (confirmation, mot de passe, essai, avis sur le compte, rappels et alertes par e-mail, preavis de suppression)',
+    legal_basis: 'Execution contractuelle et interet legitime (preuve d envoi, rebonds)',
+    data_categories: ['identifiant du compte', 'gabarit', 'statut et dates d envoi', 'texte du message (sauf messages sensibles : jamais garde)'],
+    recipients: ['RecallFarm', 'Postmark (Etats-Unis, transfert hors d Afrique) : adresse et texte, pour l envoi seulement'],
+    retention:
+      '90 jours (EMAIL_LOG_RETENTION_DAYS), puis texte, numero et lien au compte effaces ; avis d essai et de lecture seule : texte et numero effaces a 90 jours, lien au compte garde (un avis n est jamais renvoye) jusqu a la suppression du compte ; avis de preavis de suppression : 12 mois (PURGE_NOTICE_EMAIL_RETENTION_MONTHS)',
+  },
+  {
+    id: 'T-15', purpose: 'Passes de suppression des comptes gratuits inactifs (preavis, attente, execution)',
+    legal_basis: 'Interet legitime (minimisation des donnees) ; accord ecrit du proprietaire du produit avant toute execution',
+    data_categories: ['identifiant du compte', 'statut et motif d exclusion', 'dates d envoi du preavis par canal', 'rapport chiffre de la passe'],
+    recipients: ['RecallFarm'],
+    retention: 'Aucune purge automatique a ce jour : passes et items gardes comme preuve de la procedure (sans telephone, nom ni adresse) ; duree a fixer (question ouverte)',
+  },
+  {
+    id: 'T-16', purpose: 'Demandes d inscription du site (avant confirmation de l adresse)',
+    legal_basis: 'Mesures precontractuelles a la demande de la personne',
+    data_categories: ['telephone saisi (non prouve)', 'adresse e-mail', 'nom', 'choix de consentement', 'mot de passe hache'],
+    recipients: ['RecallFarm', 'Postmark (Etats-Unis, transfert hors d Afrique) : envoi du lien de confirmation'],
+    retention: '24 heures (expires_at), purge chaque heure, meme si le compte est cree ; liens de confirmation et numero dans le journal des e-mails effaces avec la demande',
   },
 ];

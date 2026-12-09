@@ -10,6 +10,10 @@
   au-dela aucun SMS, compteur `rf_auth_notice_capped_total{template}`, le changement de mot de passe et l'e-mail d'avis ne changent pas.
 - **BE-MDP-04ter-bis** (auth-mot-de-passe 0.4.2, F-3) : le SMS `auth_password_changed` part a tout compte qui n'est pas un compte du site
   (`!isSiteAccount`), donc aussi a un compte du site dont le numero a ete prouve depuis ; l'audit `email_proven_by_reset` reste limite a `hors_site`.
+- **M-3 securite** : registre public des traitements (`GET /v1/data-registry`, `users/data-registry.ts`) : T-01 cite l'adresse e-mail, le mot de
+  passe hache et Postmark (Etats-Unis) ; T-07 « evenements pseudonymises » ; nouveaux T-13 (empreintes d'essai, 24 mois apres suppression), T-14
+  (journal des e-mails : 90 jours, avis de preavis 12 mois, lien des avis de compte garde), T-15 (passes de purge : aucune purge automatique, duree
+  a fixer), T-16 (demandes d'inscription, 24 heures). Spec : durees liees aux constantes de `retention.service.ts`.
 
 ## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
 
