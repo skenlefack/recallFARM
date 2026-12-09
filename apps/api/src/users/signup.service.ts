@@ -18,7 +18,7 @@ import { AppError, Errors } from '../common/errors';
 import { ipRateKeys, normaliseEmail, phoneRangeKey, SIGNUP_LIMITS, trialEmailKey } from '../common/security/signup-identity';
 import { E164, isEmailAddress, isNationalNumber, maskEmail, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
-import { MessagingService } from '../notifications/messaging.service';
+import { MessagingService, NO_RECIPIENT_PHONE } from '../notifications/messaging.service';
 import { ParamsService } from '../params/params.service';
 import { AUTH_EMAILS, AuthEmailCode, LOGIN_PATH, MailLang } from './auth-emails';
 import { AuthLimits, subjectKey } from './auth-limits';
@@ -151,17 +151,21 @@ export class SignupService {
     return !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
   }
 
-  private async deliver(code: AuthEmailCode, to: { phone: string; email: string; lang: MailLang; userId?: string | null }, vars: Record<string, string>): Promise<void> {
+  /**
+   * E-mail d'une demande d'inscription (aucun compte). SIG-L28 : le numero saisi n'est jamais prouve et la demande vit 24 h ; il n'est donc PAS
+   * journalise dans outbound_messages (conserve 24 mois) : la colonne recoit le marqueur NO_RECIPIENT_PHONE (l'adresse n'y est jamais ecrite).
+   */
+  private async deliver(code: AuthEmailCode, to: { email: string; lang: MailLang }, vars: Record<string, string>): Promise<void> {
     const mail = AUTH_EMAILS[code][to.lang];
     await this.messaging.send({
       channel: 'email',
-      phone: to.phone,
+      phone: NO_RECIPIENT_PHONE,
       email: to.email,
       subject: mail.subject,
       text: renderTemplate(mail.text, vars),
       template_code: code,
       lang: to.lang,
-      user_id: to.userId ?? null,
+      user_id: null,
       sensitive: true,
     });
   }
@@ -246,7 +250,7 @@ export class SignupService {
       this.logger.log('inscription : aucun e-mail envoye (limite par identifiant, canal e-mail non branche ou budget)');
       return this.accepted(input.id);
     }
-    const target = { phone: input.phone, email: input.email, lang: input.locale };
+    const target = { email: input.email, lang: input.locale };
     if (exists) {
       const base = publicAppBase() as string; // non nul : deliverable()
       setImmediate(() => {
@@ -567,7 +571,7 @@ export class SignupService {
       const link = linkUrl('email_verify', p.token) as string;
       const lang: MailLang = pending.locale === 'en' ? 'en' : 'fr';
       setImmediate(() => {
-        this.deliver('auth_email_verify', { phone: pending.phone, email: pending.email, lang }, { link }).catch((e: Error) => this.logger.error(`renvoi du lien a ${maskEmail(pending.email)} en echec : ${e.message}`));
+        this.deliver('auth_email_verify', { email: pending.email, lang }, { link }).catch((e: Error) => this.logger.error(`renvoi du lien a ${maskEmail(pending.email)} en echec : ${e.message}`));
       });
     }
     return config().authDevEchoLinks ? { ...answer, dev_link: linkUrl('email_verify', sent[0].token) as string } : answer;

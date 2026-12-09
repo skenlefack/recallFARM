@@ -187,3 +187,48 @@ describe('SignupService.verifyEmail confirmer : reservation de l essai du mot de
     expect(t.sqls.some((q) => q.includes("step = 'expiree'"))).toBe(true);
   });
 });
+
+/** register() avec dependances simulees : ordre des controles (SEC-01, revue globale P1.4-v2) et journal des e-mails d'inscription (SIG-L28). */
+describe('SignupService.register : journal des e-mails et ordre des controles', () => {
+  afterEach(() => jest.restoreAllMocks());
+  const PHONE = '+237690000001';
+  const make = (opts: { holder?: boolean; replayRow?: boolean; sourceError?: Error } = {}) => {
+    const calls: string[] = [];
+    const ds = {
+      query: jest.fn(async (q: string) => {
+        calls.push('query');
+        if (q.includes('FROM signup_requests WHERE id = $1')) return opts.replayRow ? [{ body_hash: registrationBodyHash({ id: dto().id, phone: PHONE, email: 'awa@exemple-ferme.cm', fullName: null, locale: 'fr', consents }), expired: false }] : [];
+        if (q.includes('FROM users WHERE lower(email)')) return opts.holder ? [{ id: 'u-1' }] : [];
+        return [];
+      }),
+      transaction: jest.fn(async (fn: (em: { query: (q: string) => Promise<unknown> }) => Promise<unknown>) => fn({ query: async (q: string) => (q.includes('RETURNING id') ? [{ id: dto().id }] : []) })),
+    };
+    const signupLimits = {
+      assertSource: jest.fn(async () => {
+        calls.push('assertSource');
+        if (opts.sourceError) throw opts.sourceError;
+      }),
+      takeIdentifier: jest.fn(async () => true),
+    };
+    const limits = { takeEmailBudgetDetailed: jest.fn(async () => ({ ok: true, retryAfterS: 0 })) };
+    const hasher = { hash: jest.fn(async () => '$scrypt$x') };
+    const sent: Array<Record<string, unknown>> = [];
+    const messaging = { send: jest.fn(async (m: Record<string, unknown>) => { sent.push(m); return {}; }) };
+    jest.spyOn(configModule, 'config').mockReturnValue({ production: false, emailProvider: 'connector', publicAppUrl: 'http://localhost:5173', authDevEchoLinks: false, jwtAccessSecret: 'secret-de-test-unitaire' } as never);
+    const svc = new SignupService(ds as never, hasher as never, limits as never, signupLimits as never, messaging as never, params, null as never);
+    return { svc, calls, sent, signupLimits };
+  };
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it.each([[false, 'auth_email_verify'], [true, 'auth_account_exists']] as const)(
+    'SIG-L28 : l e-mail d inscription (adresse deja inscrite : %s) est journalise SANS le numero saisi (marqueur, aucun user_id)',
+    async (holder, code) => {
+      const t = make({ holder });
+      await t.svc.register(dto(), '198.51.100.1');
+      await flush();
+      expect(t.sent).toHaveLength(1);
+      expect(t.sent[0]).toMatchObject({ channel: 'email', template_code: code, phone: '-', user_id: null });
+      expect(JSON.stringify(t.sent[0])).not.toContain('690000001');
+    },
+  );
+});

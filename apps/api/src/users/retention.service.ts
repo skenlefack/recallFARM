@@ -43,10 +43,22 @@ export class RetentionService {
    */
   @Cron('7 * * * *')
   async purgeSignupRequests(): Promise<number> {
-    // Les jetons email_verify des demandes echues portent l'adresse en clair (`auth_link_tokens.email`) : ils partent avec elles (aucune adresse au-dela de 24 h).
-    await this.ds.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE expires_at < now())`);
-    const count = affected(await this.ds.query(`DELETE FROM signup_requests WHERE expires_at < now()`));
-    this.logger.log(`purgeSignupRequests: ${count} demande(s) d'inscription supprimee(s)`);
+    const { count, anonymized } = await this.ds.transaction(async (em) => {
+      // Le numero saisi (jamais prouve) ne survit pas a la demande (revue globale P1.4-v2) : les e-mails d'inscription sont journalises sans lui
+      // (marqueur, SignupService.deliver) ; une ligne qui le porterait encore (ecrite avant ce correctif) est anonymisee ici, avant la suppression
+      // des demandes qui donnent ces numeros (index outbound_recipient_idx). Seuls les e-mails d'inscription sans compte sont touches.
+      const anonymized = affected(
+        await em.query(
+          `UPDATE outbound_messages SET recipient_phone = '***'
+            WHERE recipient_phone IN (SELECT phone FROM signup_requests WHERE expires_at < now())
+              AND recipient_user_id IS NULL AND channel = 'email' AND template_code IN ('auth_email_verify', 'auth_account_exists')`,
+        ),
+      );
+      // Les jetons email_verify des demandes echues portent l'adresse en clair (`auth_link_tokens.email`) : ils partent avec elles (aucune adresse au-dela de 24 h).
+      await em.query(`DELETE FROM auth_link_tokens WHERE purpose = 'email_verify' AND signup_request_id IN (SELECT id FROM signup_requests WHERE expires_at < now())`);
+      return { count: affected(await em.query(`DELETE FROM signup_requests WHERE expires_at < now()`)), anonymized };
+    });
+    this.logger.log(`purgeSignupRequests: ${count} demande(s) d'inscription supprimee(s), ${anonymized} e-mail(s) d'inscription anonymise(s)`);
     return count;
   }
 
