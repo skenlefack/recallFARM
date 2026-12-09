@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
+import { LogoMark } from '../../components/Logo';
 import { ApiError } from '../../api/client';
 import { memorySession, signupApi } from '../../api/signup';
 import { tl, waitText, type LoginKey } from '../../lib/authI18n';
@@ -35,10 +36,7 @@ function BrandPanel() {
   return (
     <aside className="lg-brand" aria-label={t('site.login.brand.label')}>
       <p className="lg-logo">
-        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
-          <circle cx="12" cy="12" r="12" fill="#C8F169" />
-          <path d="M7 12.5l3.2 3.2L17 8.8" fill="none" stroke="#062B4F" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <LogoMark />
         <span>RecallFarm</span>
       </p>
       <p className="lg-tag">{t('site.login.brand.tag')}</p>
