@@ -29,3 +29,9 @@
 - Ordonnanceur des rappels et alertes : choix du canal a l'envoi selon l'adresse verifiee et l'issue de l'e-mail
   (echoue / rebondi -> SMS si permis), gabarits `rappel_email` (fr, en) dans les packs, journal `outbound_messages`.
 - Autres notifications (avis de fin d'essai, preavis de purge) : meme priorite si le contrat le permet.
+
+## Complement (PO, 2026-12-08, Q-SEC-EM-01)
+Le feu vert du transfert vers Postmark (point 5) couvre aussi les e-mails d'alerte grave et les avis de fin d'essai.
+
+## Complement (PO, 2026-12-08, Q-D14-02)
+Le preavis de suppression des comptes Decouverte (D-11 point 10) part par SMS ET par e-mail, en plus du message dans l'application.

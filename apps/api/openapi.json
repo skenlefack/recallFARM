@@ -13438,7 +13438,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception en GET (parametres d’URL)",
+        "summary": "Accuse de reception en GET (parametres d’URL) ; jamais pour l’e-mail (POST seulement)",
         "tags": [
           "connectors"
         ]
@@ -13461,7 +13461,8 @@
             "schema": {
               "enum": [
                 "sms",
-                "whatsapp"
+                "whatsapp",
+                "email"
               ],
               "type": "string"
             }
@@ -13483,7 +13484,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception d’un SMS ou d’un message WhatsApp (?channel=whatsapp)",
+        "summary": "Accuse de reception d’un SMS, d’un message WhatsApp (?channel=whatsapp) ou d’un e-mail (?channel=email : remis, rebondi, echoue)",
         "tags": [
           "connectors"
         ]

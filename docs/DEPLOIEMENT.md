@@ -662,6 +662,38 @@ coffre. Seul `NODE_ENV` égal à `development` ou `test` (espaces retirés, cass
    Sans poivre, la pile (`NODE_ENV=production` par défaut du compose) ne démarre pas : l'API s'arrête avec « TRIAL_HASH_PEPPER absent ». Pour un `.env` créé avant la vague 2 : `make env`.
 
 Tests : `bash infra/deploy/infomaniak/test-check-env.sh` et `bash infra/deploy/infomaniak/test-ensure-trial-pepper.sh` (job CI `deploy-scripts`).
+### 6.9 Déploiement de P1.4-email : migrations 029 et 030 (D-14, DI-EM-01, DI-EM-03)
+
+- **029** (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, `CREATE INDEX` simple (quelques centaines de lignes en production :
+  quelques millisecondes). Elle refuse (message nommant l'index) si un index de même nom est invalide ou de définition différente : `DROP INDEX <nom>` puis relancer.
+- **030** (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` devient nullable, avec le CHECK `outbound_messages_phone_chk`
+  (`channel = 'email' OR recipient_phone IS NOT NULL`). Aucune ligne n'est modifiée.
+- **Mise en production en DEUX images** : **A** = migration 030 sans IN-EM-01bis (le code d'avant continue d'écrire le numéro : colonne nullable, rien ne casse),
+  puis **B** = IN-EM-01bis (écrit `recipient_phone` NULL pour les e-mails). Jamais 030 et IN-EM-01bis dans la même image : le retour ci-dessous deviendrait impossible.
+- **Retour de 030** (après B ou A) : le down de 030 ne peut être lancé que par une image qui **contient 030** (`undoLastMigration` échoue sur une migration inconnue) ; il
+  faut aussi que plus aucun code n'écrive NULL pour un e-mail. Dans cet ordre :
+  1. **arrêter `api` et le planificateur** (`docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml stop api`) : aucun envoi pendant le retour ;
+  2. vérifier la dernière migration : `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1` doit rendre `OutboundMessagesEmailRecipient1761500000030` (sinon on défairait autre chose) ;
+  3. lancer le revert **avec l'image courante (qui contient 030)**, par le service `migrate` (seul à porter `MIGRATION_DATABASE_URL`, compte `rf_owner`). L'entrypoint n'a pas de mode
+     `revert` (il refuserait les variables du propriétaire) et `revert.js` lit `DATABASE_URL` (rôle `rf_app`, sans DDL) : on contourne l'entrypoint et on donne l'URL du propriétaire :
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml run --rm --entrypoint sh migrate -c 'DATABASE_URL="$MIGRATION_DATABASE_URL" node dist/scripts/revert.js'
+```
+     (sortie attendue : `Reverted last migration`) ;
+  4. **puis** démarrer l'image précédente, sans la reconstruire : `TAG=<etiquette precedente> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`.
+     Attention : `up` relance `migrate` avec l'image précédente (qui ne connaît pas 030 : sans effet, 030 est déjà défaite).
+  Dans un autre ordre (revert après avoir démarré l'image d'avant, ou code B encore actif), le code écrirait NULL dans une colonne redevenue NOT NULL : chaque envoi d'e-mail échouerait.
+- Table volumineuse (au-delà de quelques millions de lignes, pas le cas aujourd'hui : quelques centaines) : le `ADD CONSTRAINT` de 030 verrouille la table le temps de la vérification ;
+  on le ferait alors à la main en deux temps, `ADD CONSTRAINT outbound_messages_phone_chk CHECK (...) NOT VALID` puis `VALIDATE CONSTRAINT outbound_messages_phone_chk` (verrou léger).
+- Le down de 030 copie les `id` des lignes sans numéro vers `rf_backup_outbound.email_phone_filled`, y écrit `'***'` (marqueur d'anonymisation de la conservation ;
+  aucun numéro n'est recopié depuis `users`), supprime le CHECK et remet NOT NULL. Il **refuse** (rien n'est modifié) si cette copie existe déjà. Le up suivant remet
+  NULL pour les `id` de la copie qui valent encore `'***'` sur le canal e-mail, puis supprime la copie et le schéma. Contrôle avant un retour :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT to_regclass('"'"'rf_backup_outbound.email_phone_filled'"'"')"'
+```
+
+(vide : le retour peut se faire ; non vide : une copie d'un retour précédent est restée, voir le message du down.)
 
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
@@ -752,6 +784,61 @@ considérer son adresse comme fiable.
 
 **Retour arrière** : `EMAIL_PROVIDER=simulator` (ou retirer la variable) puis `docker compose up -d api` ; les adresses données restent en
 base sans effet tant que personne ne demande `channel: email`.
+
+#### 8.1.1 Flux Postmark des rappels et webhook des accusés (D-14, IN-EM-01) — à faire par l'exploitant
+Les rappels et les alertes partent sur un **flux Postmark à part** (`POSTMARK_REMINDER_STREAM`) ; les codes et liens de connexion restent
+sur `outbound` : un pic ou des rebonds de rappels ne dégradent jamais la délivrabilité des liens de connexion. Postmark nous dit par webhook
+si un e-mail est remis, rebondi ou refusé : la ligne `outbound_messages` passe à `delivre`, `rebondi` ou `echoue` (`rebondi` = adresse morte
+ou plainte : plus d'e-mail de rappel vers ce compte pendant 30 jours). Cette configuration n'envoie aucun rappel par elle-même (ordonnanceur :
+IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la décision Q-D14-04).
+
+1. **Flux chez Postmark** : Servers > (serveur RecallFarm) > Message Streams > Create message stream, type **Transactional**
+   (pas Broadcasts), ID `rappels` (l'ID ne se change plus après création ; 10 flux au plus par serveur).
+2. **Variables** dans `infra/providers/connectors.env` (`chmod 600`, jamais dans `.env`) :
+   ```bash
+   POSTMARK_REMINDER_STREAM=rappels                    # l'ID du flux de l'étape 1 (pas un secret)
+   POSTMARK_WEBHOOK_TOKEN=<sortie de : openssl rand -hex 32>   # secret, 64 caractères
+   ```
+3. **Connecteur** : remplacer le bloc `connectors.postmark` de `providers.json` par le `descriptor` de `infra/providers/modeles/postmark.json`
+   **1.1.0** (il ajoute `inbound_auth`, `email.streams`, `email.dlr` et `MessageStream: "{{stream}}"`). L'API refuse de démarrer si
+   `POSTMARK_REMINDER_STREAM` ou `POSTMARK_WEBHOOK_TOKEN` manque (message en français, nom de la variable seulement).
+4. **Redémarrer** : `docker compose up -d api`.
+5. **Webhooks chez Postmark**, une fois **pour chaque flux** (`outbound` ET `rappels` : un webhook appartient à un seul flux) :
+   Message Streams > (flux) > Webhooks > Add webhook :
+   - URL : `https://<domaine de l'API>/v1/connectors/postmark/dlr?channel=email` (HTTPS seulement) ;
+   - « Add custom header » : nom `X-RecallFarm-Webhook-Token`, valeur = `POSTMARK_WEBHOOK_TOKEN` (Postmark ne signe pas ses
+     webhooks : ce jeton, comparé en temps constant, est la seule preuve que l'appel vient de Postmark) ;
+   - événements : **Delivery**, **Bounce**, **Spam Complaint** seulement (pas Open, Click, Subscription Change) ;
+   - **décocher « Include bounce content »** (et le contenu des plaintes) : `IncludeContent: false`. Le contenu brut du rebond
+     (message d'origine, en-têtes, adresses) ne doit pas nous parvenir : nous ne lisons que `RecordType`, `Type` et `MessageID`.
+   - ne jamais mettre le jeton dans l'URL (pas d'authentification par paramètre d'URL) : les accusés e-mail en GET sont refusés (404).
+6. **Vérifier** : bouton « Send test » du webhook (le message d'essai n'existe pas chez nous : réponse 200 `applied: false`, rien écrit) ;
+   `docker compose logs api | grep "appel entrant refuse"` ne doit rien montrer (sinon le jeton diffère : un 401 n'est **jamais** retenté
+   par Postmark, les accusés seraient perdus). Après les premiers vrais envois, en lecture seule :
+   ```sql
+   SELECT template_code, status, error_code, count(*) FROM outbound_messages
+    WHERE channel = 'email' AND queued_at > now() - interval '24 hours' GROUP BY 1, 2, 3 ORDER BY 1, 2;
+   ```
+   Dans l'activité Postmark, un rappel apparaît sous le flux `rappels`, un code de connexion sous `outbound`.
+7. **Rotation du jeton de webhook, sans perdre d'accusé** (les deux valeurs sont acceptées pendant la bascule) :
+   1. `connectors.env` : `POSTMARK_WEBHOOK_TOKEN_PRECEDENT=<valeur actuelle>` puis `POSTMARK_WEBHOOK_TOKEN=<nouvelle valeur, openssl rand -hex 32>` ;
+   2. `providers.json`, bloc `connectors.postmark.inbound_auth` : ajouter `"previous_value": "${env:POSTMARK_WEBHOOK_TOKEN_PRECEDENT}"` ;
+      `docker compose up -d api` (l'ancienne et la nouvelle valeur passent) ;
+   3. chez Postmark, mettre la nouvelle valeur dans l'en-tête des deux webhooks (outbound et rappels) ;
+   4. retirer `previous_value` de `providers.json` et la variable `POSTMARK_WEBHOOK_TOKEN_PRECEDENT`, puis `docker compose up -d api`.
+   En production, chaque jeton entrant (valeur, valeur précédente) doit faire 32 caractères au moins : sinon l'API refuse de démarrer
+   (« secret entrant trop court », avec l'emplacement, jamais la valeur).
+
+**Avant toute mise à jour de l'API (règle des 32 caractères, contre-revue IN-EM-01)** : une API qui refuse de démarrer après une mise à
+jour est un incident. Vérifier d'abord, sur le serveur, la longueur de chaque jeton `inbound_auth` de type `header` ou `query` de
+`providers.json` (valeur ou variable `${env:}` de `connectors.env`, avec `previous_value`) : 32 caractères au moins, sinon le remplacer
+(`openssl rand -hex 32`) chez le fournisseur ET dans `connectors.env` avant la mise à jour. Une clé HMAC (`secret`) plus courte ne bloque
+pas : avertissement « clé HMAC entrante courte » dans `docker compose logs api`. Si l'API refuse quand même de démarrer : revenir à l'image
+précédente (§ retour arrière), corriger le jeton, redéployer. Vérifié en production le 2026-12-09 : aucun connecteur n'y a d'`inbound_auth`.
+
+**Retour arrière** : remettre le bloc `connectors.postmark` du modèle 1.0.0 (`git show <tag précédent>:infra/providers/modeles/postmark.json`)
+puis `docker compose up -d api` : tout repart sur `outbound`, les accusés reçoivent 404 (Postmark ne les retente pas) ; supprimer les webhooks
+chez Postmark. Les statuts déjà écrits restent dans `outbound_messages`.
 
 ### 8.2 Mot de passe des administrateurs (D-13, ADR-020) : lien d'exploitation puis coupure du code par e-mail
 La console se connecte par **numéro ou adresse + mot de passe** (`POST /v1/auth/login`). Les deux comptes `platform_admin` n'ont pas encore de

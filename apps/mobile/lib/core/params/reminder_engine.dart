@@ -66,12 +66,54 @@ class HealthEventInput {
 }
 
 class NotificationSlot {
-  const NotificationSlot({required this.offset, required this.sendDate, required this.channels});
+  const NotificationSlot({
+    required this.offset,
+    required this.sendDate,
+    required this.channels,
+    this.fallback = const <String>[],
+  });
   final int offset;
   final String sendDate;
+
+  /// What leaves first: `app` always at the head, then the allowed channels (rule 6.e).
   final List<String> channels;
 
-  Map<String, dynamic> toJson() => {'offset': offset, 'send_date': sendDate, 'channels': channels};
+  /// Fallback channels in order, tried by the scheduler only after a failure or bounce (rule 6.e).
+  final List<String> fallback;
+
+  /// `fallback` only when not empty (rule 6.f).
+  Map<String, dynamic> toJson() => {
+        'offset': offset,
+        'send_date': sendDate,
+        'channels': channels,
+        if (fallback.isNotEmpty) 'fallback': fallback,
+      };
+}
+
+/// Contact of the recipient (rule 6.c): [emailVerified] = the address is usable (verified, no recent bounce).
+class ReminderContact {
+  const ReminderContact({this.emailVerified = false});
+
+  /// Only a JSON `true` allows the e-mail (`contact.email_verified === true` in TS).
+  factory ReminderContact.fromJson(Map<String, dynamic> json) =>
+      ReminderContact(emailVerified: json['email_verified'] == true);
+
+  final bool emailVerified;
+}
+
+/// Channels read by rule 6.b; any other value is ignored.
+const List<String> _kKnownChannels = ['app', 'email', 'sms', 'whatsapp'];
+
+/// Channels that may appear in `channel_priority` (rule 6.d).
+const List<String> _kExternalChannels = ['email', 'sms', 'whatsapp'];
+
+/// Keeps the first copy of each value, in order.
+List<T> _uniq<T>(Iterable<T> xs) {
+  final out = <T>[];
+  for (final x in xs) {
+    if (!out.contains(x)) out.add(x);
+  }
+  return out;
 }
 
 /// Bound of `offset_days` (absolute) and of `every_days` (rule 8, ENGINES.md §2).
@@ -260,31 +302,60 @@ class ReminderEngine {
     return [for (final e in indexed) e.value];
   }
 
-  /// Notification plan for one open reminder (ENGINES.md §2.6).
+  /// Rule 6 revised (ENGINES.md §2, D-14): notification plan of an open reminder. Pure; twin of `notificationPlan`
+  /// (apps/api/src/params/engine/reminders.ts), vectors `reminders.json` groups `notification_plan` and `delivery_plan`.
+  /// `email` needs [contact] with a verified address (no entitlement), `sms` needs `rappels_sms`, `whatsapp` needs
+  /// `rappels_whatsapp` (`*` grants both, never the e-mail). Without `channel_priority` every allowed channel leaves
+  /// together; with it, `channels` carries the first allowed channel of the priority and `fallback` the rest.
   static List<NotificationSlot> notificationPlan({
     required String dueDate,
     required Map<String, dynamic> reminderPlan,
     required Iterable<String> entitlements,
+    ReminderContact? contact,
   }) {
     final features = entitlements.toSet();
     final allowAll = features.contains('*');
-    final offsets = (reminderPlan['offsets_days'] as List? ?? const [-7, -1, 0, 3])
-        .map((e) => (e as num).toInt())
-        .toList();
-    final channelsByOffset = reminderPlan['channels'];
+    bool allowed(String c) =>
+        c == 'app' ||
+        (c == 'email' && contact != null && contact.emailVerified) ||
+        (c == 'sms' && (allowAll || features.contains('rappels_sms'))) ||
+        (c == 'whatsapp' && (allowAll || features.contains('rappels_whatsapp')));
+    final rawOffsets = reminderPlan['offsets_days'];
+    final offsets = _uniq([
+      if (rawOffsets is List)
+        for (final o in rawOffsets)
+          if (isIntegral(o)) (o as num).toInt(),
+    ])
+      ..sort();
+    final rawPrio = reminderPlan['channel_priority'];
+    final priority = _uniq<String>([
+      if (rawPrio is List)
+        for (final c in rawPrio)
+          if (c is String && _kExternalChannels.contains(c)) c,
+    ]);
+    final byOffset = reminderPlan['channels'];
     final due = _d(dueDate);
     final out = <NotificationSlot>[];
     for (final off in offsets) {
-      final raw = channelsByOffset is Map ? channelsByOffset[off.toString()] : null;
-      final declared = raw is List ? raw.map((e) => e.toString()).toList() : <String>['app'];
-      final channels = <String>[];
-      for (final c in declared) {
-        if (c == 'sms' && !(allowAll || features.contains('rappels_sms'))) continue;
-        if (c == 'whatsapp' && !(allowAll || features.contains('rappels_whatsapp'))) continue;
-        if (!channels.contains(c)) channels.add(c);
+      final raw = byOffset is Map ? byOffset[off.toString()] : null;
+      final declared = _uniq<String>([
+        for (final c in (raw is List ? raw : const ['app']))
+          if (c is String && _kKnownChannels.contains(c)) c,
+      ]);
+      final ok = [for (final c in declared) if (c != 'app' && allowed(c)) c];
+      final sendDate = formatDate(_add(due, off));
+      if (priority.isEmpty) {
+        out.add(NotificationSlot(offset: off, sendDate: sendDate, channels: ['app', ...ok]));
+        continue;
       }
-      if (!channels.contains('app')) channels.insert(0, 'app');
-      out.add(NotificationSlot(offset: off, sendDate: formatDate(_add(due, off)), channels: channels));
+      // Chain = allowed declared channels of the priority, in the order of the priority (values are distinct).
+      final chain = [for (final c in priority) if (ok.contains(c)) c];
+      out.add(NotificationSlot(
+        offset: off,
+        sendDate: sendDate,
+        channels: ['app', for (final c in ok) if (!priority.contains(c)) c, ...chain.take(1)],
+        fallback: chain.skip(1).toList(),
+      ));
     }
     return out;
   }

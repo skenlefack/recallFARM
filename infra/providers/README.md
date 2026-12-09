@@ -26,7 +26,7 @@ Exemple complet et valide : `providers.example.json` (les fournisseurs y sont fi
 | Canal | Variables |
 |---|---|
 | SMS / WhatsApp | `to` (au format `phone_format`), `to_e164`, `text`, `sender`, `segments`, `encoding` (gsm7/ucs2), `message_id` |
-| E-mail (`email.send`) | `to` (adresse du destinataire), `subject`, `text` (texte brut), `from` (`email.from` du connecteur, sinon `EMAIL_FROM`), `message_id` |
+| E-mail (`email.send`) | `to` (adresse du destinataire), `subject`, `text` (texte brut), `from` (`email.from` du connecteur, sinon `EMAIL_FROM`), `message_id`, `stream` (flux du message selon son code de gabarit, `email.streams`) |
 | Paiement | `payment_id`, `reference` (= payment_id), `amount_minor` (entier), `amount` (unite principale, texte), `currency`, `phone`, `phone_e164`, `method`, `description`, `callback_url`, `return_url` |
 | Reponse USSD (`text` ou `json`, et `headers`) | `message`, `continue` (valeur de `continue_values`, par defaut `true`/`false` en JSON, `CON`/`END` en texte), `session_id` |
 | Statut de paiement (`payment.status`) | `payment_id`, `reference`, `provider_ref`, `amount_minor`, `amount`, `currency`, `phone`, `phone_e164`, `method` |
@@ -90,8 +90,19 @@ typographique est remplacee par l'apostrophe droite (GSM-7).
   accuses restent sans effet (idempotents).
 - Un connecteur inconnu recoit le meme 401 qu'un mauvais secret.
 - `/sms` et `/dlr` acceptent aussi GET (parametres d'URL). Les corps JSON et formulaire sont lus,
-  pas `text/plain`. Accuses WhatsApp : `/dlr?channel=whatsapp` (format `whatsapp.dlr`).
+  pas `text/plain`. Accuses WhatsApp : `/dlr?channel=whatsapp` (format `whatsapp.dlr`) ; accuses e-mail :
+  `/dlr?channel=email` (format `email.dlr`, voir la section E-mail), en **POST seulement** (GET : 404).
+- `dlr.status` : un chemin, ou une liste de chemins lus dans l'ordre (la premiere valeur non vide compte, ex.
+  `["Type", "RecordType"]`). Valeurs absentes de `status_map` : accuse recu (200), rien ecrit.
 - Eviter `inbound_auth.type = "query"` : le secret finit dans les journaux du proxy.
+- Production : nos jetons entrants (`inbound_auth.value` et `previous_value` des types `header` et `query`), une fois `${env:}` resolu,
+  doivent faire 32 caracteres au moins, sinon l'API refuse de demarrer (message avec l'emplacement, jamais la valeur). Une cle HMAC
+  (`secret`) plus courte, souvent imposee par le fournisseur, ne bloque pas : avertissement au demarrage
+  (`cle HMAC entrante courte ... : connectors.<nom>.inbound_auth.secret`).
+- Rotation d'un secret partage (`header` ou `query`) : `previous_value` (ex. `${env:NOM_PRECEDENT}`) est accepte en plus de `value`
+  pendant la bascule, compare en temps constant ; le retirer une fois le fournisseur passe a la nouvelle valeur. Refuse pour HMAC.
+- Accuse sans message correspondant (reference inconnue du connecteur et du canal) : 200 `applied: false` et une ligne
+  `<connecteur>: accuse <canal> sans message correspondant (ref ..., statut ...)` dans les journaux.
 
 ## Modeles d'agregateurs (`modeles/`, ADR-017)
 Pour les agregateurs de paiement configures dans l'administration (et non dans `providers.json`), un **modele** est un fichier JSON
@@ -238,7 +249,7 @@ Limites a connaitre :
   autres que francais sont ramenes a la lettre de base.
 - Limites MboaSMS : 50 requetes/s (partagees avec l'OTP), 150 SMS/s.
 
-## E-mail (`email.send`, codes de connexion)
+## E-mail (`email.send`, codes de connexion, rappels)
 Decision du PO du 2026-12-06 : tant que le SMS est bloque (nom d'expediteur non valide), les codes de
 connexion peuvent partir par e-mail (`POST /v1/auth/otp/request {"phone": "+237...", "channel": "email"}`),
 vers l'adresse `users.email` du compte de ce numero (donnee par `accounts:set-email`, voir
@@ -258,20 +269,56 @@ docs/DEPLOIEMENT.md). Le code ne connait que le canal « email », jamais un fou
 - Journal : `outbound_messages` (canal `email`, `recipient_phone` = numero du compte ; l'adresse n'est
   jamais stockee ; corps d'un code jamais stocke hors simulateur). Journaux : adresse masquee
   (`s***@g***.com`), y compris dans le motif d'un refus. Metrique `rf_email_sent_total{provider,status}`.
+- `connectors.<nom>.email.streams` (D-14, IN-EM-01) : flux du message selon son code de gabarit, envoye en `{{stream}}`.
+  `default` (obligatoire) et `by_template` (`{ "<code de gabarit>": "<flux>" }`) ; valeur litterale ou `${env:NOM}` (1 a 100
+  caracteres). Un code non liste prend `default`. `{{stream}}` sans `streams`, ou `streams` sans `{{stream}}` dans ce qui est
+  envoye : refus au demarrage. Variable absente au moment d'un envoi : rien ne part, ligne `echoue` (`template`). Les codes sont
+  des codes de message generiques (`rappel_email`, `alerte`, `otp_email`, `auth_password_reset`...), jamais un pays.
+- `connectors.<nom>.email.bounce_codes` (Q-D14-IN-02) : codes de refus a l'envoi, tels que journalises (`http_<statut>` ou
+  `http_<statut>:<code>`), qui veulent dire « adresse morte ou desactivee » : la ligne est `rebondi` (pas `echoue`), jamais reprise.
+- `connectors.<nom>.email.dlr` (D-14, IN-EM-01) : accuses e-mail sur `POST /v1/connectors/<nom>/dlr?channel=email` (`ref`,
+  `status` chemin ou liste, `status_map`, `error`). Statuts : `delivre`, `echoue`, `envoye` et **`rebondi`** (rebond definitif ou
+  plainte : l'adresse cesse d'etre utilisable 30 jours, `docs/contracts/rappels-email.spec.json` `contact.usable_email`) ;
+  `rebondi` est refuse pour les SMS et WhatsApp. `inbound_auth` obligatoire. Statut ecrit sur la ligne du meme connecteur, du canal
+  `email`, dont `provider_ref` (ou notre identifiant) vaut `ref` ; jamais de recul : `rebondi` est final et peut suivre `delivre`
+  (un rebond ou une plainte arrive parfois apres la remise), `delivre` est final sinon, un accuse identique est sans effet.
+  `error_code` d'un echec ou d'un rebond : valeur lue a `error` (ex. `HardBounce`), sinon `non_delivre` / `rebond`.
 
 ### Postmark
-Modele : `modeles/postmark.json` (bloc `descriptor` a copier sous `connectors.postmark`, puis
-`"routing": {"email": "postmark"}`). Documentation officielle lue le 2026-12-06 :
-https://postmarkapp.com/developer/api/email-api et https://postmarkapp.com/developer/api/overview.
+Modele : `modeles/postmark.json` 1.1.0 (bloc `descriptor` a copier sous `connectors.postmark`, puis
+`"routing": {"email": "postmark"}` ; `providers.example.json` porte le meme bloc, un test le verifie). Documentation officielle lue
+le 2026-12-06 : https://postmarkapp.com/developer/api/email-api et https://postmarkapp.com/developer/api/overview ; le 2026-12-08
+(IN-EM-01) : https://postmarkapp.com/developer/webhooks/webhooks-overview, .../webhooks/delivery-webhook, .../webhooks/bounce-webhook,
+.../webhooks/spam-complaint-webhook, https://postmarkapp.com/developer/api/bounce-api, .../api/webhooks-api, .../api/message-streams-api.
 
+- Variables (toutes dans `connectors.env`, jamais dans `.env` ni dans le depot) : `POSTMARK_SERVER_TOKEN` (jeton de serveur),
+  `POSTMARK_WEBHOOK_TOKEN` (jeton des webhooks, `openssl rand -hex 32`), `POSTMARK_REMINDER_STREAM` (ID du flux des rappels, ex.
+  `rappels` ; pas un secret). L'API refuse de demarrer si l'une manque (nom de la variable seulement).
 - `POST https://api.postmarkapp.com/email`, en-tetes `Accept: application/json` et
   `X-Postmark-Server-Token: ${env:POSTMARK_SERVER_TOKEN}` (jeton dans `connectors.env`, jamais ici).
-- Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "outbound"`, `TrackLinks: "None"` (liens non reecrits : les liens de mot de passe portent leur jeton dans le fragment), `Metadata.message_id`
-  (notre identifiant de message, pour retrouver un envoi dans l'activite Postmark).
+- Corps : `From`, `To`, `Subject`, `TextBody`, `MessageStream: "{{stream}}"`, `TrackLinks: "None"` (liens non reecrits : les liens de mot de passe portent leur jeton dans le fragment), `Metadata.message_id`
+  (notre identifiant de message, pour retrouver un envoi dans l'activite Postmark et dans les webhooks).
+- **Flux separes** (revue M-3) : `streams.default` = `outbound` (codes et liens de connexion, ADR-020) ; `rappel_email` et
+  `alerte` partent sur `${env:POSTMARK_REMINDER_STREAM}`. Un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite
+  des liens de connexion. Le flux des rappels doit exister chez Postmark (type **Transactional**) avant le premier rappel, sinon
+  Postmark refuse l'envoi (ligne `echoue`, code `http_422:...`). Un nouveau gabarit de rappel ou d'alerte s'ajoute dans
+  `by_template` (sinon il part sur `outbound`).
+- **Webhooks** : Postmark ne signe pas ses appels (ni HMAC ni horodatage). Chaque webhook porte un en-tete personnalise
+  `X-RecallFarm-Webhook-Token: <POSTMARK_WEBHOOK_TOKEN>`, compare en temps constant (`inbound_auth` `header`) ; HTTPS seulement.
+  Un webhook par flux : declarer la meme URL `https://<api>/v1/connectors/postmark/dlr?channel=email` sur le flux des rappels
+  ET sur `outbound`, declencheurs `Delivery`, `Bounce`, `SpamComplaint` (pas `Open`, `Click`, `SubscriptionChange`). Un rejeu ne
+  change rien (statut jamais en recul). Postmark retente apres 5xx, 408, 429 ou erreur reseau (1, 5, 10, 10, 10, 15 min) ; un 401
+  (mauvais jeton) n'est jamais retente : surveiller `appel entrant refuse (secret)` dans les journaux apres une rotation du jeton.
+- Correspondance des statuts (`status` = `Type` puis `RecordType`, `error` = `Type`, `ref` = `MessageID`) :
+  `Delivery` -> `delivre` ; `HardBounce`, `BadEmailAddress`, `SpamComplaint`, `ManuallyDeactivated` -> `rebondi` ;
+  `SoftBounce`, `Blocked`, `DMARCPolicy`, `SMTPApiError`, `TemplateRenderingFailed` -> `echoue` (repli SMS du meme jour permis par
+  l'ordonnanceur). Non listes, donc ignores (accuse 200, rien ecrit, aucun repli) : `Transient` et `DnsError` (temporaires :
+  Postmark peut encore remettre le message, un SMS de repli ferait doublon), `AutoResponder`, `Unknown`, `Unsubscribe`,
+  `Subscribe` et les autres types de la table des rebonds.
 - Succes : HTTP 200 **et** `ErrorCode` = 0 ; reference `MessageID`. Refus : `http_<code>:<ErrorCode>`
   (`http_422:300` adresse ou contenu invalide, `http_422:406` destinataire desactive, `http_422:412`
   compte en attente d'approbation : seuls les destinataires du domaine de l'expediteur passent,
-  `http_401:10` jeton invalide) ; motif `Message`, masque, dans les journaux.
+  `http_401:10` jeton invalide) ; motif `Message`, masque, dans les journaux. `http_422:406` est un rebond (`bounce_codes`) : ligne `rebondi`.
 - Postmark ne documente **aucune cle d'idempotence** : pas de `retry` (un 429 ou un 5xx est un echec
   temporaire, l'utilisateur redemande un code). 10 s par envoi.
 - Expediteur `no-reply@recallfarm.com` : signature d'expediteur ou domaine a confirmer chez Postmark.

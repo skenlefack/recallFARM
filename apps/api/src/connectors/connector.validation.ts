@@ -1,7 +1,7 @@
 import { AuthSpec, ConnectorSpec, InboundAuthSpec, ProvidersConfig, RequestSpec, SmsSendSpec } from './connector.types';
 import { DEFAULT_RETRY_BASE_MS, DEFAULT_TIMEOUT_MS, DEFAULT_TOKEN_TIMEOUT_MS, emitsVar, SEND_BUDGET_MS, sendBudgetMs } from './send-policy';
 import { isEmailAddress } from '../common/text';
-import { envRefs, usesVar } from './template';
+import { envRefs, resolveEnv, usesVar } from './template';
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,40}$/;
 const CODE = /^[a-z0-9_]{2,30}$/;
@@ -42,10 +42,13 @@ function checkInboundAuth(a: InboundAuthSpec | undefined, where: string, errs: s
   if (a === undefined) return;
   if (!isObj(a)) return void errs.push(`${where}: objet attendu`);
   if (a.type === 'none') return;
+  const prev = (a as { previous_value?: unknown }).previous_value;
   if (a.type === 'header' || a.type === 'query') {
     if (typeof a.name !== 'string' || typeof a.value !== 'string') errs.push(`${where}: name et value requis`);
+    if (prev !== undefined && typeof prev !== 'string') errs.push(`${where}.previous_value: texte attendu`);
     return;
   }
+  if (prev !== undefined) errs.push(`${where}.previous_value: seulement pour header ou query`);
   if (a.type === 'hmac_sha256' || a.type === 'hmac_sha512') {
     if (typeof a.header !== 'string' || typeof a.secret !== 'string') errs.push(`${where}: header et secret requis`);
     if (a.encoding && !['hex', 'base64'].includes(a.encoding)) errs.push(`${where}.encoding: "hex" ou "base64"`);
@@ -129,9 +132,43 @@ function checkMessaging(s: ConnectorSpec['sms'], where: string, c: ConnectorSpec
     if (!ISO4217.test(s.cost.currency ?? '')) errs.push(`${where}.cost.currency: code ISO 4217`);
   }
   if (s.inbound && (typeof s.inbound.from !== 'string' || typeof s.inbound.text !== 'string')) errs.push(`${where}.inbound: from et text requis`);
-  if (s.dlr) {
-    if (typeof s.dlr.ref !== 'string' || typeof s.dlr.status !== 'string') errs.push(`${where}.dlr: ref et status requis`);
-    checkStatusMap(s.dlr.status_map, ['delivre', 'echoue', 'envoye'], `${where}.dlr.status_map`, errs);
+  if (s.dlr !== undefined) checkDlr(s.dlr, PHONE_DLR_STATUSES, `${where}.dlr`, errs);
+}
+
+/** Statuses a delivery report may write: SMS and WhatsApp, and the e-mail (plus `rebondi`, a definitive bounce). */
+const PHONE_DLR_STATUSES = ['delivre', 'echoue', 'envoye'];
+const EMAIL_DLR_STATUSES = [...PHONE_DLR_STATUSES, 'rebondi'];
+
+/** Delivery report mapping: reference path, status path or list of paths (first non-empty wins), status table, error path. */
+function checkDlr(d: unknown, allowed: string[], where: string, errs: string[]) {
+  if (!isObj(d)) return void errs.push(`${where}: objet attendu`);
+  const statusOk = (typeof d.status === 'string' && d.status.length > 0) || isPathList(d.status);
+  if (typeof d.ref !== 'string' || !d.ref || !statusOk) errs.push(`${where}: ref et status requis (status : chemin texte ou liste de 1 a 10 chemins texte)`);
+  if (d.error !== undefined && typeof d.error !== 'string') errs.push(`${where}.error: chemin texte attendu`);
+  checkStatusMap(d.status_map, allowed, `${where}.status_map`, errs);
+}
+
+const TEMPLATE_CODE = /^[a-z0-9_]{2,40}$/;
+/** A journaled refusal code: http_<3 digits>, optionally :<short provider code>. */
+const BOUNCE_CODE = /^http_[1-5]\d\d(:[A-Za-z0-9_.-]{1,40})?$/;
+const isStreamValue = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 100;
+
+/** Streams by template code ({{stream}}): a default, codes of templates, values of 1 to 100 characters (literal or ${env:}). */
+function checkStreams(e: NonNullable<ConnectorSpec['email']>, where: string, errs: string[]) {
+  const sends = isObj(e.send) && emitsVar(e.send, 'stream');
+  if (e.streams === undefined) {
+    if (sends) errs.push(`${where}.send: {{stream}} demande email.streams.default`);
+    return;
+  }
+  if (!isObj(e.streams)) return void errs.push(`${where}.streams: objet { default, by_template } attendu`);
+  if (!sends) errs.push(`${where}.streams: {{stream}} absent de ce qui est envoye`);
+  if (!isStreamValue(e.streams.default)) errs.push(`${where}.streams.default: texte de 1 a 100 caracteres`);
+  const by = e.streams.by_template;
+  if (by === undefined) return;
+  if (!isObj(by)) return void errs.push(`${where}.streams.by_template: objet { code: flux } attendu`);
+  for (const [code, stream] of Object.entries(by)) {
+    if (!TEMPLATE_CODE.test(code)) errs.push(`${where}.streams.by_template.${code}: code de gabarit invalide`);
+    else if (!isStreamValue(stream)) errs.push(`${where}.streams.by_template.${code}: texte de 1 a 100 caracteres`);
   }
 }
 
@@ -150,6 +187,11 @@ function checkEmail(e: ConnectorSpec['email'], where: string, c: ConnectorSpec, 
       errs.push(`${where}.send.retry: refuse sans "idempotent": true (le fournisseur doit dedoublonner sur {{message_id}}, a verifier dans sa documentation)`);
   }
   if (e.idempotent !== undefined && typeof e.idempotent !== 'boolean') errs.push(`${where}.idempotent: booleen attendu`);
+  checkStreams(e, where, errs);
+  const bc: unknown = e.bounce_codes;
+  if (bc !== undefined && (!Array.isArray(bc) || bc.length < 1 || bc.length > 20 || bc.some((c) => typeof c !== 'string' || !BOUNCE_CODE.test(c))))
+    errs.push(`${where}.bounce_codes: liste de 1 a 20 codes http_<statut>[:<code>]`);
+  if (e.dlr !== undefined) checkDlr(e.dlr, EMAIL_DLR_STATUSES, `${where}.dlr`, errs);
   if (e.from !== undefined && !isEmailAddress(e.from)) errs.push(`${where}.from: adresse e-mail simple attendue (ex. no-reply@domaine.tld)`);
 }
 
@@ -267,7 +309,7 @@ export function validateProvidersConfig(cfg: unknown): string[] {
     checkEmail(c.email, `${w}.email`, c, errs);
     if (c.ussd !== undefined) checkUssd(c.ussd, w, errs);
     if (c.payment !== undefined) checkPayment(c.payment, w, c, errs);
-    const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr);
+    const receives = !!(c.payment || c.ussd || c.sms?.inbound || c.sms?.dlr || c.whatsapp?.inbound || c.whatsapp?.dlr || (isObj(c.email) && c.email.dlr));
     if (receives && (!c.inbound_auth || c.inbound_auth.type === 'none'))
       errs.push(`${w}.inbound_auth: obligatoire des que le connecteur recoit des appels (sms, dlr, ussd, paiement)`);
   }
@@ -293,6 +335,32 @@ export function validateProvidersConfig(cfg: unknown): string[] {
       }
   }
   return errs;
+}
+
+/**
+ * Shortest inbound token accepted in production for OUR shared tokens (header and query `value`, `previous_value`): we choose them,
+ * 32 characters cost nothing. An HMAC key is often imposed by the provider: a shorter one only warns (refusing it would stop the API
+ * after an update for a value the operator cannot change).
+ */
+export const MIN_INBOUND_SECRET = 32;
+
+/**
+ * Places (`connectors.<nom>.inbound_auth.<champ>`) whose secret, once resolved, is shorter than MIN_INBOUND_SECRET: our tokens and the
+ * HMAC keys apart. Never returns a value. A value whose `${env:}` variable is missing or empty is skipped explicitly: missingEnv reports it.
+ */
+export function weakInboundSecrets(cfg: ProvidersConfig, env: NodeJS.ProcessEnv = process.env): { tokens: string[]; hmac_keys: string[] } {
+  const out = { tokens: [] as string[], hmac_keys: [] as string[] };
+  for (const [name, c] of Object.entries(cfg.connectors)) {
+    const a = c.inbound_auth;
+    if (!a || a.type === 'none') continue;
+    const shared = a.type === 'header' || a.type === 'query';
+    const fields: Array<[string, string | undefined]> = shared ? [['value', a.value], ['previous_value', a.previous_value]] : [['secret', a.secret]];
+    for (const [field, v] of fields) {
+      if (v === undefined || [...envRefs(v)].some((n) => env[n] === undefined || env[n] === '')) continue;
+      if (resolveEnv(v, env).length < MIN_INBOUND_SECRET) (shared ? out.tokens : out.hmac_keys).push(`connectors.${name}.inbound_auth.${field}`);
+    }
+  }
+  return out;
 }
 
 /** Environment variables referenced by the configuration that are not set. */

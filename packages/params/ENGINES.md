@@ -167,7 +167,8 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    **révisée D-14, 2026-12-08, texte imposé par l'architecte**). `notificationPlan(plan, due_date, entitlements, contact)`,
    pur, TS et Dart, vecteurs `reminders.json` groupes `notification_plan` (inchangé) et `delivery_plan` :
    a. Décalages : les entiers de `plan.offsets_days` (autre valeur ignorée), sans doublon, **triés par ordre croissant** ;
-      une entrée par décalage, `send_date = due_date + offset`.
+      une entrée par décalage, `send_date = due_date + offset`. Une `due_date` qui n'est pas une date `YYYY-MM-DD`
+      valide du calendrier (même test que la règle 8) donne un plan vide `[]`, jamais une exception (revue MP-EM-01).
    b. Canaux déclarés : `plan.channels[String(offset)]` s'il s'agit d'un tableau, sinon `['app']` ; seuls `app`, `email`,
       `sms`, `whatsapp` sont lus (autre valeur ignorée), premier exemplaire gardé.
    c. Canaux permis : `app` toujours ; `email` si `contact.email_verified === true` (aucune fonction exigée, D-14 points 2

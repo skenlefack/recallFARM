@@ -1,5 +1,59 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000030` (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk`. Aucune donnee modifiee.
+  **Mise en production en deux images : A = 030 seule, puis B = IN-EM-01bis** (qui ecrit NULL pour les e-mails) ; jamais les deux dans la meme image.
+
+### Retour
+- **Le down de 030 se lance avec une image qui CONTIENT 030** (l'image d'avant ne la connait pas) : arreter `api` et le planificateur, verifier la derniere migration,
+  lancer le revert par le service `migrate` (commande exacte : docs/DEPLOIEMENT.md 6.8), puis demarrer l'image precedente (`TAG=... up -d --no-build`). Le down copie les `id` des
+  lignes sans numero vers `rf_backup_outbound.email_phone_filled`, y met `'***'`, remet NOT NULL ; il refuse si la copie existe deja. Le up suivant remet NULL.
+- Entite `OutboundMessage.recipient_phone : string | null`.
+
+## Non publie — P1.4-email, DI-EM-01 migration 029 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000029` (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, aucune donnee modifiee.
+  `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` (dernier rebond d'un compte) et
+  `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` (idempotence des alertes). L'idempotence des rappels
+  `(reminder_id, plan_offset, channel)` a deja `outbound_reminder_idx` (InitSchema) : rien de neuf.
+- `CREATE INDEX` simple (pas CONCURRENTLY : impossible dans la transaction de la migration) ; la table compte quelques centaines de lignes en
+  production, la construction prend des millisecondes. Apres la creation, un index invalide ou de definition inattendue fait echouer la migration.
+
+### Retour
+- Le down supprime les deux index (`DROP INDEX IF EXISTS`), sans toucher aux lignes.
+
+## Non publie — P1.4-email IN-EM-01, accuses e-mail et flux Postmark (branche feat/P1.4-email-integrations)
+
+### Ajoute
+- Accuses de reception e-mail : `POST|GET /v1/connectors/{name}/dlr?channel=email`, format `connectors.<nom>.email.dlr` ; statut `rebondi`
+  (rebond definitif ou plainte), final, seul statut qui peut suivre `delivre` ; refuse pour les accuses SMS et WhatsApp. `dlr.status` accepte
+  une liste de chemins (premiere valeur non vide). `error_code` d'un rebond : valeur lue a `dlr.error`, sinon `rebond`.
+- `connectors.<nom>.email.streams` (`default`, `by_template`) et variable `{{stream}}` : le flux du fournisseur suit le code de gabarit du
+  message (`EmailMessage.template_code`, transmis par `MessagingService`).
+- Modele `infra/providers/modeles/postmark.json` 1.1.0 : webhooks Delivery, Bounce, SpamComplaint ; jeton d'en-tete `X-RecallFarm-Webhook-Token`
+  (`${env:POSTMARK_WEBHOOK_TOKEN}`) ; `rappel_email` et `alerte` sur `${env:POSTMARK_REMINDER_STREAM}`, le reste sur `outbound`.
+
+### Q-D14-IN-02 (TRANCHEE)
+- `email.bounce_codes` : un refus a l'envoi liste (Postmark `http_422:406`, destinataire desactive) est journalise `rebondi`, pas `echoue`
+  (`SendResult.status` peut valoir `rebondi`).
+
+### Revue IN-EM-01 (mineurs)
+- `GET /v1/connectors/{name}/dlr?channel=email` repond 404 (accuses e-mail en POST seulement).
+- Production : un jeton `inbound_auth` `header` ou `query` (valeur, `previous_value`) de moins de 32 caracteres bloque le demarrage ;
+  une cle HMAC plus courte (imposee par le fournisseur) donne seulement un avertissement au demarrage (contre-revue IN-EM-01).
+- `inbound_auth.previous_value` (header, query) : seconde valeur acceptee pendant une rotation.
+- Accuse sans message correspondant : une ligne de journal (avertissement), reponse inchangee.
+
+### A verifier avant la mise a jour
+- Production : AVANT la mise a jour, verifier que les jetons `inbound_auth` `header`/`query` de `providers.json` font 32 caracteres au moins
+  (sinon l'API refuse de demarrer : incident ; runbook docs/DEPLOIEMENT.md §8.1.1). Verifie en production le 2026-12-09 : aucun connecteur
+  n'y a d'`inbound_auth`.
+- Avec le bloc Postmark 1.1.0, l'API refuse de demarrer sans `POSTMARK_WEBHOOK_TOKEN` et `POSTMARK_REMINDER_STREAM` (`connectors.env`) ; creer
+  le flux et les webhooks chez Postmark : docs/DEPLOIEMENT.md §8.1.1. Un bloc 1.0.0 continue de marcher (tout sur `outbound`, accuses e-mail 404).
+- Aucune migration : `outbound_messages.status` n'a pas de CHECK.
 ## Non publie — P1.4 vague 2, inscription du site (D-13, branche feat/P1.4-v2-elevage)
 
 ### Ajouts

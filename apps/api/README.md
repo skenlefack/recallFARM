@@ -243,6 +243,31 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
 
+## Migration DI-EM-01 : index des e-mails de rappel (029; D-14)
+- `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` : « dernier e-mail rebondi de ce compte
+  dans les 30 jours » (`contact.usable_email` de `docs/contracts/rappels-email.spec.json`). Sans lui, seul `outbound_recipient_idx` (telephone) existe
+  et la recherche parcourt toute la table.
+- `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` : idempotence des alertes par (alerte, canal) ; l'idempotence
+  des rappels (`reminder_id, plan_offset, channel`) est couverte par `outbound_reminder_idx` depuis InitSchema. Index non UNIQUE : des doublons anciens
+  ne doivent pas faire echouer une passe ; la garde reste la lecture sous le verrou de la passe.
+- `CREATE INDEX` simple, pas `CONCURRENTLY` (interdit dans la transaction `each` de TypeORM) : quelques centaines de lignes en production, donc
+  construction en millisecondes ; ~330 000 e-mails/mois ensuite (deux index de plus a maintenir : chaque insertion d'une ligne d'e-mail ou d'alerte met a jour l'index concerne). Le cout du parcours complet sans index : 11 054 contre 17,5 avec, sur 3 M de lignes. Apres la creation, la migration verifie que l'index est valide et de la bonne definition (un objet de meme nom, invalide ou different, fait echouer le up avec le nom de l'index). Une reconstruction sur grosse table se fait a la main en
+  `CONCURRENTLY` (docs/DEPLOIEMENT.md section 5).
+- Preuve : `test/outbound-email-indexes-migration.e2e-spec.ts` (up/down/up, forme des index, EXPLAIN avant/apres sur 300 000 lignes ; `EMAIL_IDX_ROWS=3000000`
+  pour le volume du lot : parcours d'index, cout 17,5 contre 11 054 avant, parcours sequentiel parallele). Le down laisse les lignes intactes.
+
+## Migration DI-EM-03 : journal d'e-mail sans numero (030; D-14, minimisation)
+- `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk (channel = 'email' OR recipient_phone IS NOT NULL)` : une ligne d'e-mail ne
+  porte plus de numero ; tout autre canal en exige un (23514). Aucun index nouveau ; les lignes existantes ne changent pas.
+- Down : refuse si `rf_backup_outbound.email_phone_filled` existe ; copie les `id` sans numero, ecrit `'***'` (marqueur de la conservation, aucune jointure sur
+  `users.phone`), remet NOT NULL. Up suivant : NULL rendu aux `id` de la copie encore a `'***'` sur le canal e-mail, copie supprimee.
+- Ordre : mise en production en deux images (A = 030, B = IN-EM-01bis). Retour : le down de 030 se lance avec une image qui contient 030, apres arret de `api` (runbook : docs/DEPLOIEMENT.md 6.8).
+- Entite `OutboundMessage.recipient_phone : string | null`. Lecteurs a revoir (IN-EM-01bis) : `notifications/messaging.service.ts` (`record` ecrit encore le numero ;
+  l. ~274 filtre `recipient_phone = $1` sur sms/whatsapp, non touche par les NULL), `notifications/inbound.controller.ts` (lit `o.recipient_phone`, lignes sms),
+  `dev/dev.controller.ts` (filtre sur sms/whatsapp). Aucun appelant ne cesse de compiler (verifie : `tsc` sans erreur) ; la retention (`recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END`)
+  garde NULL pour une ligne d'e-mail et efface son corps (tests dans `test/audit-retention.e2e-spec.ts`).
+- Preuve : `test/outbound-email-recipient-migration.e2e-spec.ts` (deux cycles, copie preexistante refusee, 23514, `'***'` apres le down).
+
 ## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
 - Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
   ordre en production et sur une base neuve (A-02 point 10 : pas d'horodatage plus ancien que la derniere migration executee ; test « base de production

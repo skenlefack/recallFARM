@@ -84,7 +84,8 @@ function build(phones: string[]) {
   jest.spyOn(messaging, 'incrementUsage').mockResolvedValue(undefined);
   const params = {
     resolve: async () => ({}),
-    reminderPlan: () => ({ offsets_days: [0], channels: { '0': ['sms'] } }),
+    // Like the served packs, the plan declares `app`; rule 6.e (ENGINES.md §2, D-14) puts it at the head anyway.
+    reminderPlan: () => ({ offsets_days: [0], channels: { '0': ['app', 'sms'] } }),
     template: () => undefined,
     label: (_r: unknown, code: string | null) => code ?? '',
   } as unknown as ParamsService;
@@ -128,12 +129,19 @@ describe('tick -> withLock -> runOnce -> slow provider (simulated clock)', () =>
     expect(firstPass).toBe(5); // starts at 0, 9, 18, 27, 36 s; 45 s is too late
     // The pass (last send end) finished before the 55 s lock expired: no other pass could have started meanwhile.
     expect(provider.starts[firstPass - 1] + SEND_MS - t0).toBeLessThan(55_000);
-    expect(journal).toHaveLength(5);
+    // Rule 6.e: one push per reminder, journaled without the SMS provider, never bound by the deadline (MP-EM-01).
+    const sms = () => journal.filter((j) => j.channel === 'sms');
+    expect(journal.filter((j) => j.channel === 'push').map((j) => j.reminder_id)).toEqual(phones.map((_, i) => `r${i}`));
+    expect(sms()).toHaveLength(5);
+    expect(journal).toHaveLength(15);
     // Next minute: the lock was released by its owner, the next tick sends the 5 deferred reminders.
     jest.setSystemTime(t0 + 60_000);
     await scheduler.tick();
     expect(provider.starts).toHaveLength(10);
-    expect(new Set(journal.map((j) => j.reminder_id)).size).toBe(10);
+    expect(sms()).toHaveLength(10);
+    expect(new Set(sms().map((j) => j.reminder_id)).size).toBe(10);
+    // No second push in the next tick: one push per (reminder, offset).
+    expect(journal.filter((j) => j.channel === 'push')).toHaveLength(10);
     expect(provider.maxActive).toBe(1);
   });
 });
