@@ -9,9 +9,9 @@ import '../../core/entitlements/write_gate.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import 'access_strings.dart';
+import 'rights_date.dart';
 import 'trial_start.dart';
 
 /// Trial and read-only on the screens (lot P1.4 ME-01, D-11 points 3, 4 and 6). No rule here: the decision is the one
@@ -111,7 +111,7 @@ class TrialBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = context.trM('trial_banner', {'last_day': Fmt.date(lastDay, context.lang)});
+    final text = context.trM('trial_banner', {'last_day': rightsDate(lastDay, context.lang)});
     return Semantics(
       container: true,
       button: true,

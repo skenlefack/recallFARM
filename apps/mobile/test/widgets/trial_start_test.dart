@@ -136,7 +136,7 @@ void main() {
 
     testWidgets('during a trial: running line on the card, Pro can be bought', (t) async {
       await pumpE50(t, e50Rig(state: kTrialState, client: FakeTrialClient(const [TrialAlreadyUsed()])));
-      expect(find.text('Essai gratuit jusqu\'au 12 déc. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 12 décembre 2026 inclus'), findsOneWidget);
       expect(find.text(kCta), findsNothing);
       expect(ctaButton(t, 'Choisir Pro')?.onPressed, isNotNull);
     });
@@ -160,7 +160,7 @@ void main() {
       expect(ctaButton(t)?.onPressed, isNotNull);
       await tapCta(t);
       expect(client.calls, 1);
-      expect(find.text('Essai gratuit jusqu\'au 15 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 15 novembre 2026 inclus'), findsOneWidget);
       expect(find.text(kCta), findsNothing);
     });
 
@@ -170,7 +170,7 @@ void main() {
       ]);
       await pumpE50(t, e50Rig(client: client));
       await tapCta(t);
-      expect(find.text('Essai gratuit jusqu\'au 14 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 14 novembre 2026 inclus'), findsOneWidget);
     });
 
     testWidgets('double tap: one call only', (t) async {
@@ -285,7 +285,7 @@ void main() {
       expect(find.text('Vos données restent visibles. Payez pour continuer à saisir.'), findsOneWidget);
       await tapCta(t);
       expect(client.calls, 1);
-      expect(find.text('Essai gratuit jusqu\'au 15 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 15 novembre 2026 inclus'), findsOneWidget);
     });
 
     test('rule of the conditions (no trial, no subscription, offer known)', () {

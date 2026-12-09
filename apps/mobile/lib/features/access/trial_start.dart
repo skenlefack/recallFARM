@@ -9,12 +9,12 @@ import '../../core/entitlements/entitlements.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../subscription/plans.dart';
 import '../usage_events.dart';
 import 'access_strings.dart';
 import 'account_profile.dart';
+import 'rights_date.dart';
 
 /// « Demarrer mon essai gratuit » (lot P1.4 ME-03, EF-ABO-01, D-11 point 10, Q-SEC01-01): on the E50 trial card, on
 /// the read-only banner and in the purge notice. The start itself is the socle's ([TrialClient.startTrial], MS-07:
@@ -179,7 +179,7 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       );
 
   String _lastDayText(BuildContext context, String? lastDay) =>
-      context.trM('trial_banner', {'last_day': Fmt.date(lastDay, context.lang)});
+      context.trM('trial_banner', {'last_day': rightsDate(lastDay, context.lang)});
 
   @override
   Widget build(BuildContext context) {
