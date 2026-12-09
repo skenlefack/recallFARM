@@ -68,9 +68,9 @@ describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a 
     expect(() => make({}, false).policy.onModuleInit()).not.toThrow();
   });
 
-  it('f-a: the multipart import is a channel of its own, not covered by the guard: its flag is false and named in the refusal', () => {
+  it('f-a: the multipart import is a channel of its own, not covered by the guard: named in the refusal while false; wired since DI-05', () => {
     expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
-    expect(uncoveredChannels()).toContain('imports');
+    expect(uncoveredChannels()).not.toContain('imports');
   });
 
   it('a replay accepted inside the window is journaled (scope and window, no personal data)', async () => {

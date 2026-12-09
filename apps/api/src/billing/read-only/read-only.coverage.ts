@@ -10,7 +10,7 @@ export const READ_ONLY_COVERAGE: Readonly<Record<'sync_push' | 'inbound' | 'conn
   connectors: false,
   ingest: false,
   /** POST /imports as a multipart form: its organisation_id is invisible to a guard, the import service must call ReadOnlyPolicy itself. */
-  imports: false,
+  imports: true,
 };
 
 /** Names of the channels not wired yet. */

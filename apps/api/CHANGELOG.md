@@ -1,5 +1,10 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, DI-05 (branche feat/P1.4-v3-donnees-imports)
+
+- Imports en lecture seule (ADR-018) : `POST /imports` (multipart), `/imports/{id}/commit` et `/cancel` appellent `ReadOnlyPolicy` sur l'organisation cible
+  (403 PLAN_REQUIRED, `SUB-READ-ONLY`, portee `organisation`). Le drapeau `imports` de `READ_ONLY_COVERAGE` passe a `true`. Aucune route ni migration modifiee.
+
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
 ### A verifier avant la mise a jour
