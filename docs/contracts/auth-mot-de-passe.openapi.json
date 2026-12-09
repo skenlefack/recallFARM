@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm : connexion par mot de passe (D-13)",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Fragment de contrat (contrat d abord) : connexion par numero ou e-mail + mot de passe, inscription confirmee par lien e-mail, mot de passe oublie, changement connecte, adresse ajoutee depuis l application. Decision D-13 (docs/plan/decisions/D-13-connexion-mot-de-passe.md), ADR-020. Erreurs : { error: { code, message, fields?, details? } }, regles dans details.rule. Fusion dans apps/api/openapi.json : par export-openapi.ts (mergeFragment) une fois les routes implementees (BE-MDP-03) ; jusque-la apps/api/openapi.json ne les porte pas (le controle CI « Contrat OpenAPI a jour » regenere ce fichier depuis le code)."
   },
   "servers": [
@@ -408,7 +408,7 @@
         ],
         "security": [],
         "summary": "Choisir un nouveau mot de passe avec le jeton du lien",
-        "description": "Politique controlee AVANT la consommation du jeton (un refus garde le lien utilisable). Puis, en une transaction : jeton consomme, password_hash et password_changed_at poses, autres jetons de reinitialisation revoques, tous les refresh_tokens revoques, email_verified_at pose si le lien est parti par e-mail a l adresse actuelle du compte (pas pour un lien de la commande d exploitation), audit. Ensuite : compteurs AUTH-L01 et L02 des identifiants du compte effaces, e-mail auth_password_changed. Aucune session ouverte.",
+        "description": "Politique controlee AVANT la consommation du jeton (un refus garde le lien utilisable). Puis, en une transaction : jeton consomme, password_hash et password_changed_at poses, autres jetons de reinitialisation revoques, tous les refresh_tokens revoques, email_verified_at pose si le lien est parti par e-mail a l adresse actuelle du compte et que la preuve est absente (UPDATE users SET email_verified_at = now() WHERE id = :id AND email IS NOT NULL AND email_verified_at IS NULL ; pas pour un lien de la commande d exploitation), puis recordProof(compte, email) dans la meme transaction (empreinte d essai de l adresse, erreur de poivre rattrapee et journalisee comme dans otp/verify : le reset reussit quand meme), audit. account_origin n est jamais modifie (x-account-origin, ADR-022) : un compte importe qui prouve son adresse garde ses SMS. Ensuite : compteurs AUTH-L01 et L02 des identifiants du compte effaces, e-mail auth_password_changed. Aucune session ouverte.",
         "x-rate-limits": {
           "source": "docs/adr/ADR-020-mots-de-passe-et-liens-par-e-mail.md (L) : cles Redis = HMAC de l identifiant normalise, independantes de l existence du compte, controlees avant le hachage",
           "invalid_per_ip": "AUTH-L09 : 20 liens invalides / h par IP",
@@ -2076,7 +2076,7 @@
   "x-otp-deprecation": {
     "now": "POST /v1/auth/otp/request et /verify conserves et deprecies : anciennes applications mobiles, recuperation des comptes sans e-mail, preuve de DELETE /v1/me {otp_code}.",
     "email_channel": "Canal email de D-12 coupe (OTP_EMAIL_ENABLED=false) des que les 2 administrateurs ont un mot de passe.",
-    "unverified_phone": "Un code ne connecte jamais un compte dont phone_verified_at est nul ; reponse identique a un code faux.",
+    "unverified_phone": "Un code ne connecte jamais un COMPTE DU SITE dont le numero n'est pas prouve (x-account-origin.site_account : account_origin = site ET phone_verified_at nul) ; reponse identique a un code faux. Un compte invite ou importe (account_origin = hors_site) dont le numero n'est pas encore prouve se connecte par code : ce premier code prouve son numero (BE-02). Corrige en 0.3.0 (ADR-022) : la version 0.2.0 visait tout numero non prouve, ce que ni le code ni Q-MDP-01bis ne font.",
     "retire_when": [
       "version mobile avec mot de passe publiee et imposee comme version minimale (mecanisme MS-05)",
       "au moins 90 % des comptes actifs sur 30 jours ont un mot de passe",
@@ -2174,7 +2174,17 @@
       "test": "up, down, up sur base reelle, deux cycles, avec : une demande vivante portant un password_hash (rendu identique), une demande expiree (non copiee), une ligne trial_grants sans phone_hmac et une sans email_hmac (NULL rendus a l up, aucune collision UNIQUE au down), une copie preexistante (down refuse) ; insertion d une ligne sans aucune empreinte refusee (23514) ; test/signup-password-migration.e2e-spec.ts (DI-03)",
       "owner": "donnees-interop (tache DI-03), revue de l architecte ; entites apps/api/src/database/entities/signup-trial.ts mises a jour dans la meme tache"
     },
-    "trial_grants_change": "phone_hmac et email_hmac nullables, au moins une empreinte (028, decision d orchestration 2026-12-08, SEC-01 C21)"
+    "trial_grants_change": "phone_hmac et email_hmac nullables, au moins une empreinte (028, decision d orchestration 2026-12-08, SEC-01 C21)",
+    "migration_032": {
+      "name": "1761500000032-UsersAccountOrigin",
+      "depends_on": "1761500000031-PurgeNoticeChannels (ordre des numeros seulement ; aucune dependance de schema)",
+      "up": "(1) ALTER TABLE users ADD COLUMN IF NOT EXISTS account_origin text NOT NULL DEFAULT 'hors_site' ; CHECK users_account_origin_chk (account_origin IN ('site', 'hors_site')) ; (2) si rf_backup_users.account_origin_site existe : UPDATE users SET account_origin = 'site' WHERE id IN (copie), puis DROP de la copie (et du schema s'il est vide) ; sinon remplissage : UPDATE users SET account_origin = 'site' WHERE phone_verified_at IS NULL AND email_verified_at IS NOT NULL (predicat de 0.2.0, exact a cet instant : seul email/verify pose email_verified_at, la migration 026 l'a laisse NULL) ; (3) fonction et declencheur users_account_origin_immutable (BEFORE UPDATE OF account_origin ON users FOR EACH ROW WHEN (OLD.account_origin IS DISTINCT FROM NEW.account_origin) : RAISE EXCEPTION)",
+      "down": "(1) refuse (erreur explicite nommant la table) si rf_backup_users.account_origin_site existe deja ; (2) CREATE SCHEMA IF NOT EXISTS rf_backup_users ; copie (id) des comptes account_origin = 'site' ; (3) DROP TRIGGER, DROP FUNCTION, DROP CONSTRAINT, DROP COLUMN. Aucune perte : l'up suivant reprend la copie.",
+      "indexes": "aucun : la colonne n'est lue que sur une ligne users deja trouvee par cle primaire ou par numero (envoi, connexion) ; aucune requete ne filtre un ensemble de comptes sur l'origine (volumetrie 15 : 50 000 comptes, p95 inchange). A revoir si un rapport filtre un jour sur l'origine.",
+      "sync_fields": "users garde ses champs de synchro (created_at, updated_at, deleted_at) ; la colonne n est pas synchronisee vers le mobile",
+      "rollback_order": "Deployer 032 AVANT le code de BE-MDP-04bis (preuve au reset). Retour : revenir d'abord au code sans BE-MDP-04bis, puis down de 032 ; un down de 032 avec le code de BE-MDP-04bis actif rendrait les comptes importes au predicat de 0.2.0 (une adresse prouvee au reset en ferait des comptes du site).",
+      "test": "e2e up/down/up deux cycles : un compte du site, un compte importe avec adresse prouvee apres 032 (reste hors_site apres down/up grace a la copie), copie preexistante refusee au down, declencheur actif apres chaque up"
+    }
   },
   "x-changelog": [
     {
@@ -2196,6 +2206,25 @@
       "version": "0.2.0",
       "date": "2026-12-08",
       "change": "Compatible (ajouts) : EmailVerifiedView.trial accepte essai_indisponible et rend trial_last_day ; email/verify decrit l essai par startTrial (inscription-essai.openapi.json 0.4.0 x-trial-start) et SIGNUP-PHONE-TAKEN sans rattachement ; register renvoie ses limites a inscription-essai.openapi.json#/x-register-rate-limits ; x-data.migration_028 ; question Q-SEC01-02 (SEC-01 C06). Revue de l orchestrateur du 2026-12-08 (avant integration, version inchangee) : login = email_verified_at OU phone_verified_at, demande en attente jamais connectee ; register : adresse verifiee ailleurs -> auth_account_exists, non verifiee -> lien, revocation des liens des autres demandes de la meme adresse, 422 avant tout compteur ; forgot seulement vers une adresse verifiee (ecart du code : BE-MDP-04ter) ; trial_last_day obligatoire (nullable) ; message AUTH-LINK-INVALID ; duree du lien bornee par la demande ; migration_028 : trial_grants a empreintes nullables (CHECK num_nonnulls), CHECK de format aligne sur users, down a copies refusees si deja presentes, proprietaire donnees-interop (DI-03). Q-MDP-18 TRANCHEE (PO, 2026-12-08) : forgot envoie a une adresse verifiee, ou non verifiee pour un compte d avant P1.4 (users.created_at < SIGNUP_CUTOVER_AT, register ferme sans cette variable) tant qu aucune autre personne n a prouve l adresse ; a la preuve par un autre : adresse retiree et liens de reinitialisation revoques ; version inchangee (pas en production). Revue de feat/P1.4-v2-elevage (2026-12-08, version inchangee) : B2 une demande d inscription en attente ne change jamais la reponse de login (toujours 401, meme travail), AUTH-EMAIL-UNVERIFIED reserve aux comptes existants sans aucune preuve ; M2 une seule demande vivante par adresse (la suivante n emet aucun lien et ne revoque rien), resend ne renvoie que l unique demande correspondante (ambigu : rien), email/verify a action obligatoire apercu | confirmer | refuser (LinkPreviewView, numero masque) et la page ne confirme qu au clic. Revue de 5ccc57b (2026-12-08, version inchangee) : A-1 confirmer exige le mot de passe de la demande (EmailVerifyDto.password, 403 AUTH-SIGNUP-PASSWORD, 5 echecs revoquent le lien) ; A-2 exclusivite par adresse supprimee, chaque demande a son lien, resend renvoie chaque demande vivante de l identifiant (3 au plus) ; n1 envois hors requete ; n2 motif de phone_masked exigeant des points ; n3 refuser un changement d adresse ; n4 discriminant de la reponse 200. Revue D-14 (m1) : un lien neuf (resend) remet a zero le compteur d echecs de AUTH-SIGNUP-PASSWORD. Q-WEB-MDP-12 (PO, 2026-12-08, version inchangee) : register rend 422 BUSINESS_RULE SIGNUP-CLOSED quand l'inscription est fermee (SignupClosedErrorView), pour tout corps, avant validation, compteurs et hachage."
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-09",
+      "change": "ADR-022 (BE-MDP-04bis, MAJEUR relecteur de la revue globale de int/P1.4-v2) : marqueur stable users.account_origin (site | hors_site, ecrit une fois par email/verify, immuable) ; compte du site = account_origin site ET numero non prouve ; password/reset par lien e-mail pose email_verified_at et recordProof(email) sans changer l'origine ; x-otp-deprecation.unverified_phone corrige (compte du site seulement) ; x-data.migration_032 (DI-06)."
     }
-  ]
+  ],
+  "x-account-origin": {
+    "adr": "docs/adr/ADR-022-marqueur-origine-du-compte.md",
+    "column": "users.account_origin text NOT NULL DEFAULT 'hors_site', CHECK (account_origin IN ('site', 'hors_site')) ; migration 1761500000032-UsersAccountOrigin (x-data.migration_032)",
+    "writers": "Seul POST /v1/auth/email/verify (users/signup.service.ts) ecrit 'site', dans l'INSERT du compte. Tout autre chemin de creation (otp/verify, invitation, import, seed, commandes d'exploitation, reimport du plan de retour de la purge) garde le defaut hors_site. Regle de revue par spec (liste fermee des fichiers qui ecrivent la colonne, comme email-proof-writers.spec.ts).",
+    "immutable": "Declencheur users_account_origin_immutable (BEFORE UPDATE OF account_origin) : tout changement de valeur leve une erreur ; aucune route ni commande ne le modifie.",
+    "site_account": "Compte du site = account_origin = 'site' AND phone_verified_at IS NULL. Une seule definition : isSiteAccount() et SITE_ACCOUNT_SQL (apps/api/src/common/site-account.ts). L'etat de l'adresse (email_verified_at) n'entre plus dans le predicat.",
+    "effects": [
+      "MessagingService : aucun SMS ni WhatsApp (hors otp_sms) vers un compte du site (Q-MDP-01bis), journal 'ignore' / phone_unproven",
+      "POST /v1/auth/otp/request et /verify : un compte du site ne recoit ni n'utilise de code (x-otp-deprecation.unverified_phone)",
+      "un compte du site qui prouve plus tard son numero (chemin futur, Q-V3-03) redevient un compte ordinaire"
+    ],
+    "not_affected": "Preavis de purge (purge-decouverte 1.3.0) : SMS seulement vers un numero prouve, quelle que soit l'origine ; forgot (Q-MDP-18) : inchange.",
+    "tests": "spec : predicat (4 combinaisons origine x preuve du numero, adresse prouvee ou non), reset d'un compte hors_site sans numero prouve -> email_verified_at pose et isSiteAccount faux (SMS de rappel toujours en file) ; e2e : declencheur refuse un UPDATE de account_origin ; email/verify cree 'site'."
+  }
 }
