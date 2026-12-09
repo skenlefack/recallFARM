@@ -8,6 +8,8 @@
   `ACCOUNT_NOTICE_ANON_SQL` sur le meme predicat que l'index partiel `outbound_email_retention_idx` (plan verifie), qui ne retraite pas une ligne deja effacee.
 - **M-4 securite** (BE-MDP-04bis) : SMS `auth_password_changed` plafonne a 3 par compte et par 24 h (`PASSWORD_CHANGED_SMS_CAP`, `KvService.hit`) ;
   au-dela aucun SMS, compteur `rf_auth_notice_capped_total{template}`, le changement de mot de passe et l'e-mail d'avis ne changent pas.
+- **BE-MDP-04ter-bis** (auth-mot-de-passe 0.4.2, F-3) : le SMS `auth_password_changed` part a tout compte qui n'est pas un compte du site
+  (`!isSiteAccount`), donc aussi a un compte du site dont le numero a ete prouve depuis ; l'audit `email_proven_by_reset` reste limite a `hors_site`.
 
 ## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
 
