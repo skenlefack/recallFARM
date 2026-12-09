@@ -1,5 +1,14 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
+
+### Ajoute
+- **`accounts:release-phone`** (D-15 Q-SEC05-01, auth-mot-de-passe `x-operations['accounts:release-phone']`, prealable a `SIGNUP_CUTOVER_AT`) :
+  `src/users/release-phone.ts`, `src/scripts/release-phone.ts`, scripts npm `accounts:release-phone` et `accounts:release-phone:prod`. Essai a blanc par
+  defaut ; `--execute` exige `--operator` et `--ticket` ; seul un compte du site a numero non prouve est libere (`libere:<id>`), codes du numero supprimes,
+  audit sans numero, e-mail `auth_phone_released` apres le COMMIT. Tests : `release-phone.spec.ts` (35), `test/release-phone.e2e-spec.ts` (3, commande lancee pour de vrai).
+- Gabarit e-mail `auth_phone_released` (fr, en) dans `users/auth-emails.ts` et dans `x-emails` du contrat (« a ajouter avec le code »), egalite verifiee par la spec.
+
 ## Non publie — P1.4 vague 3, corrections de la revue globale, couloir B (branche feat/P1.4-v3-elevage-users)
 
 ### Corrige

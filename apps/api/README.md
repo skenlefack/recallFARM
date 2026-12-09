@@ -424,6 +424,17 @@ code account: login of less than 15 min). `OTP_EMAIL_ENABLED=false` turns the e-
 docs/DEPLOIEMENT.md 8.2). Migration `1761500000025-PasswordAuth` (depends on the schema of `main` only, reversible without loss through `rf_backup_password`).
 Not in this phase: `register`, `email/verify`, `email/resend` (phase 2), `me/email`, `DELETE /me {password}` (phase 3).
 
+**Releasing a number held by a site account (BE-16, D-15 Q-SEC05-01).** `npm run accounts:release-phone -- --phone <+E.164> [--execute --operator <name>
+--ticket <support reference>]` (`src/users/release-phone.ts`, script `src/scripts/release-phone.ts`, production `docker compose exec api node
+dist/scripts/release-phone.js ...`; contract `auth-mot-de-passe` `x-operations['accounts:release-phone']`). Dry run by default (account id, number and
+address masked, origin, proofs, creation date, codes that would be deleted). Only a site account whose number is not proven (`SITE_ACCOUNT_SQL`), active or
+whose deletion is pending; otherwise refused with its reason (`hors_site`, `phone_proven`, `no_account`), nothing written. `--execute` (operator and ticket
+required, neither may contain the number): one transaction (`FOR UPDATE`, `users.phone = 'libere:' || id` under the site-account predicate, `otp_codes` of
+the number deleted, one `audit_log` line `{field: phone, action: phone_released, source, operator, ticket}` without the number); no session, link, data or
+trial fingerprint touched. After the COMMIT: e-mail `auth_phone_released` (`x-emails`) through `MessagingService` (journal `recipient_phone = '-'`;
+production without the e-mail connector: nothing leaves). A second run finds no account (`no_account`, exit 2). Exit codes: 0, 64 usage, 2 refused,
+1 error. The proof of possession of the number is checked by the support before (runbook OPS-06, DEPLOIEMENT.md).
+
 **Accepted risk (OTP lock hijack).** The per-number OTP lock (5 wrong codes: 15 min, 1 h, 24 h) lets a third party who knows a number lock that account by sending wrong codes (targeted denial of service). Proposed mitigation, not coded: lock per number AND per device/IP, and a simple challenge (CAPTCHA/question) on USSD before the 24 h step. Locks are logged (`OTP verrouille`); administration can release an account. See ADR-012.
 
 ## Droits, essai et lecture seule (P1.4 vague 2, BB-01 a BB-03, ADR-018, D-11)
