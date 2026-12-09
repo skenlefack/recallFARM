@@ -60,6 +60,11 @@ Rig purgeRig(FakePurgeNoticeClient client, {PurgeNoticeView? notice = kNotice, b
   return rig;
 }
 
+Future<void> openFull(WidgetTester t) async {
+  await t.tap(find.widgetWithText(TextButton, 'Garder mes données'));
+  await t.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() {
     RfType.useBundledFonts = false;
@@ -72,9 +77,12 @@ void main() {
     await pumpScreen(t, const HomeScreen(), purgeRig(client), size: const Size(400, 1600), textScale: 1.0);
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Pas avant le 8 janvier 2027.'), findsOneWidget);
+    expect(find.text('Garder mes données'), findsOneWidget);
+    expect(client.marked, [kRun], reason: 'the compact notice is the one on screen: it is acknowledged');
+    expect(t.getRect(find.widgetWithText(TextButton, 'Garder mes données')).height, greaterThanOrEqualTo(48));
+    await openFull(t);
     expect(find.text('Garder mes données : essai gratuit'), findsOneWidget);
     expect(find.text('Exporter mes données'), findsOneWidget);
-    expect(client.marked, [kRun]);
     // Rebuilds (data changes, scroll) never send it again.
     await t.pump(const Duration(seconds: 1));
     expect(client.marked, [kRun]);
@@ -128,6 +136,7 @@ void main() {
     rig.extraOverrides.add(purgeNoticeClientProvider.overrideWithValue(real));
     await pumpScreen(t, const HomeScreen(), rig, size: const Size(400, 1600), textScale: 1.0);
     await t.pump(const Duration(milliseconds: 300));
+    await openFull(t);
     final queued = (await rig.db.pendingActions()).single;
     expect(queued.payload['method'], 'POST');
     expect(queued.payload['path'], PurgeNoticeClient.path);
@@ -141,9 +150,10 @@ void main() {
   testWidgets('mock-up: label, title, « Pas avant le », body, two stacked full-width buttons of 48 dp', (t) async {
     await pumpScreen(t, const HomeScreen(), purgeRig(FakePurgeNoticeClient()), size: const Size(400, 1600), textScale: 1.0);
     await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('COMPTE GRATUIT'), findsOneWidget);
-    expect(t.widget<Text>(find.text('Votre compte gratuit va être supprimé')).style!.fontSize, 17);
-    expect(find.text('Pas avant le 8 janvier 2027.'), findsOneWidget);
+    await openFull(t);
+    expect(find.text('COMPTE GRATUIT'), findsOneWidget, reason: 'full sheet only (the compact notice keeps the home short)');
+    expect(t.widget<Text>(find.text('Votre compte gratuit va être supprimé').last).style!.fontSize, 17);
+    expect(find.text('Pas avant le 8 janvier 2027.'), findsNWidgets(2));
     expect(t.widget<Text>(find.text('Pour garder vos données, démarrez votre essai gratuit ou exportez-les.')).style!.fontSize, 14);
     final trial = find.widgetWithText(TextButton, 'Garder mes données : essai gratuit');
     final export = find.widgetWithText(TextButton, 'Exporter mes données');
@@ -160,9 +170,12 @@ void main() {
     await pumpScreen(t, const HomeScreen(), purgeRig(FakePurgeNoticeClient()),
         size: const Size(400, 1600), textScale: 1.0, locale: const Locale('en'));
     await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('FREE ACCOUNT'), findsOneWidget);
     expect(find.text('Your free account is going to be deleted'), findsOneWidget);
     expect(find.text('Not before January 8, 2027.'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Keep my data'));
+    await t.pumpAndSettle();
+    expect(find.text('FREE ACCOUNT'), findsOneWidget);
+    expect(find.text('Your free account is going to be deleted'), findsNWidgets(2));
   });
 
   testWidgets('360x640 x1.3: no overflow', (t) async {
@@ -193,11 +206,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     final done = find.text("C'est fait");
     expect(done, findsOneWidget);
-    expect(find.text('Exporter mes données'), findsOneWidget);
-    // The notice follows the mock-up (stacked full-width buttons): at 360x640 x1.3 the first task is reached by
-    // scrolling, and once there it sits above the tab bar.
-    await t.ensureVisible(done);
-    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Pas avant le 8 janvier 2027.'), findsOneWidget);
     final navTop = t.getRect(find.byType(RfBottomNav)).top;
     debugPrint("C'est fait bottom ${t.getRect(done).bottom}, tab bar top $navTop");
     expect(t.getRect(done).bottom, lessThanOrEqualTo(navTop));

@@ -81,6 +81,15 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
     }
   }
 
+  void _openFull() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => _PurgeNoticeSheet(notice: widget.notice),
+      );
+
+  /// Compact version for the home (E10): the first task of the day stays in view without scrolling. It is the one
+  /// that informs the farmer, so it is the one that is acknowledged; the full mock-up version opens from its button.
   @override
   Widget build(BuildContext context) {
     if (!_acknowledged) SchedulerBinding.instance.addPostFrameCallback((_) => unawaited(_acknowledgeIfShown()));
@@ -90,43 +99,87 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
         radius: RfRadii.tile,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ExcludeSemantics(
-              child: Text(context.trM('purge_label'),
-                  style: RfType.mono(size: 11, color: RfColors.coral, letterSpacing: 0.88)),
-            ),
-            const SizedBox(height: 8),
             Semantics(
               header: true,
               child: Text(context.trM('purge_title'),
-                  style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.3, color: RfColors.alertText)),
+                  style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.15, color: RfColors.alertText)),
             ),
-            const SizedBox(height: 8),
-            // Never a certain date: « Pas avant le ... » (purge-decouverte criteria).
-            Text(context.trM('purge_not_before', {'date': _longDate(widget.notice.deleteNotBefore, context.lang)}),
-                style: RfType.body(size: 14, color: RfColors.alertMuted)),
-            const SizedBox(height: 8),
-            Text(context.trM('purge_body'),
-                style: RfType.body(size: 14, height: 1.45, color: RfColors.alertMuted)),
-            const SizedBox(height: 14),
-            const TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertMuted, fontSize: 15),
-            const SizedBox(height: 10),
+            Text(_notBefore(context, widget.notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
+            const SizedBox(height: 3),
             PillButton(
-              label: context.trM('purge_export'),
-              kind: PillKind.outlineCoral,
+              label: context.trM('purge_keep'),
               expand: true,
-              bold: false,
               fontSize: 15,
-              onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
+              onPressed: _openFull,
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Never a certain date: « Pas avant le ... » (purge-decouverte criteria).
+String _notBefore(BuildContext context, PurgeNoticeView n) =>
+    context.trM('purge_not_before', {'date': _longDate(n.deleteNotBefore, context.lang)});
+
+/// The full notice of the mock-up (MobilePreavis): label, title, « Pas avant le », body, two stacked full-width buttons
+/// (trial first, then export).
+class _PurgeNoticeSheet extends StatelessWidget {
+  const _PurgeNoticeSheet({required this.notice});
+  final PurgeNoticeView notice;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: Panel(
+            color: RfColors.alertBg,
+            borderColor: RfColors.coral,
+            radius: RfRadii.tile,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: Text(context.trM('purge_label'),
+                      style: RfType.mono(size: 11, color: RfColors.coral, letterSpacing: 0.88)),
+                ),
+                const SizedBox(height: 8),
+                Semantics(
+                  header: true,
+                  child: Text(context.trM('purge_title'),
+                      style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.3, color: RfColors.alertText)),
+                ),
+                const SizedBox(height: 8),
+                Text(_notBefore(context, notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
+                const SizedBox(height: 8),
+                Text(context.trM('purge_body'),
+                    style: RfType.body(size: 14, height: 1.45, color: RfColors.alertMuted)),
+                const SizedBox(height: 14),
+                const TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertMuted, fontSize: 15),
+                const SizedBox(height: 10),
+                PillButton(
+                  label: context.trM('purge_export'),
+                  kind: PillKind.outlineCoral,
+                  expand: true,
+                  bold: false,
+                  fontSize: 15,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    GoRouter.maybeOf(context)?.push('/my-data');
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
 }
 
 /// « 8 janvier 2027 » (long month, as in the mock-up).
