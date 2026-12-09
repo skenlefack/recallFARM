@@ -170,6 +170,32 @@ describe('TRIAL_ENFORCEMENT=on: held[] per change', () => {
     expect(await count('farms', [id])).toBe(0);
   });
 
+  it('a farm, a batch and a daily log created offline in read-only: 3 held with the same error (never rejected by a 404), then 3 applied after payment', async () => {
+    const w = await s.login(phone());
+    enforce('on');
+    await lapse(w);
+    const farmId = randomUUID();
+    const batchId = randomUUID();
+    const changes: Change[] = [
+      { entity: 'farms', op: 'upsert', id: farmId, client_rev: 1, data: { name: 'Neuve', speculations: ['volaille'], country: 'CM' } },
+      { entity: 'batches', op: 'upsert', id: batchId, client_rev: 1, data: { farm_id: farmId, name: 'B', production_type: 'chair', start_date: addDays(today, -3), initial_count: 50, attributes: { strain: 'Cobb 500' } } },
+      log(farmId, batchId),
+    ];
+    const r = await push(w, changes).expect(200);
+    expect([r.body.applied, r.body.rejected]).toEqual([[], []]);
+    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual(changes.map((c) => c.id));
+    for (const h of r.body.held) {
+      expect(fragment.errors(h, 'SyncHeldEntryView')).toEqual([]);
+      expect(h.error).toEqual(r.body.held[0].error);
+    }
+    expect(r.body.held[0].error.details).toMatchObject({ rule: 'SUB-READ-ONLY', scope: 'compte', reason: 'essai_termine' });
+    expect(await count('farms', [farmId])).toBe(0);
+    await pay(w);
+    const after = await push(w, changes).expect(200);
+    expect([after.body.applied.map((a: { id: string }) => a.id), after.body.held, after.body.rejected]).toEqual([changes.map((c) => c.id), [], []]);
+    expect(await count('daily_logs', [changes[2].id])).toBe(1);
+  });
+
   it('after payment the same changes are applied (resume): the held entries were not stored as receipts', async () => {
     const { w, farmId, batchId } = await owner();
     enforce('on');

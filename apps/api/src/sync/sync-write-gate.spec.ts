@@ -244,18 +244,41 @@ describe('SyncWriteGate', () => {
     const existing = { id: B1, farm_id: F1 };
     const { gate, deps } = fakes({ decide: () => refused, rows: { [B1]: existing } });
     const changes = [
-      { entity: 'batches', op: 'upsert' as const, id: B1, client_rev: 2, data: { name: 'x' } },
-      { entity: 'expenses', op: 'upsert' as const, id: E1, client_rev: 1, data: { farm_id: F2 } },
       { entity: 'daily_logs', op: 'upsert' as const, id: F1, client_rev: 1, data: { subject_type: 'batch', subject_id: B1 } },
       { entity: 'daily_logs', op: 'upsert' as const, id: F2, client_rev: 1, data: { subject_type: 'batch', subject_id: B1 } },
+      { entity: 'batches', op: 'upsert' as const, id: B1, client_rev: 2, data: { name: 'x' } },
+      { entity: 'expenses', op: 'upsert' as const, id: E1, client_rev: 1, data: { farm_id: F2 } },
     ];
     await gate.prefetch(changes);
-    expect((deps.rows as jest.Mock).mock.calls).toEqual([['batches', [B1]], ['expenses', [E1]], ['daily_logs', [F1, F2]]]);
+    expect((deps.rows as jest.Mock).mock.calls).toEqual([['daily_logs', [F1, F2]], ['batches', [B1]], ['expenses', [E1]]]);
     for (const c of changes) expect((await gate.check(c)).kind).toBe('held');
     expect(deps.row).not.toHaveBeenCalled();
     expect(deps.subjects.load).toHaveBeenCalledTimes(1);
-    expect((await gate.check(changes[0])).kind).toBe('held'); // the same id again: read again
+    expect((await gate.check(changes[2])).kind).toBe('held'); // the same id again: read again
     expect(deps.row).toHaveBeenCalledTimes(1);
+  });
+
+  it('a change that names a farm or a subject held earlier in the push is held with the same error (never left to a 404 of the service)', async () => {
+    const NEWF = '66666666-6666-4666-8666-666666666666';
+    const NEWB = '77777777-7777-4777-8777-777777777777';
+    const accountRefused = { ...refused, scope: 'compte' as const, reason: 'aucun_droit' as const, read_only_since: null };
+    const { gate, deps } = fakes({ decide: (k) => (k === `user:${U}` || k === `farm:${F1}` ? accountRefused : ok) });
+    const farm = await gate.check({ entity: 'farms', op: 'upsert', id: NEWF, client_rev: 1, data: { name: 'F' } });
+    expect(farm.kind).toBe('held');
+    const batch = await gate.check({ entity: 'batches', op: 'upsert', id: NEWB, client_rev: 1, data: { farm_id: NEWF } });
+    const log = await gate.check({ entity: 'daily_logs', op: 'upsert', id: E1, client_rev: 1, data: { subject_type: 'batch', subject_id: NEWB } });
+    const expense = await gate.check({ entity: 'expenses', op: 'upsert', id: B1, client_rev: 1, data: { farm_id: NEWF } });
+    const error = farm.kind === 'held' ? farm.entry.error : null;
+    expect([batch, log, expense]).toEqual([
+      { kind: 'held', entry: { id: NEWB, entity: 'batches', error } },
+      { kind: 'held', entry: { id: E1, entity: 'daily_logs', error } },
+      { kind: 'held', entry: { id: B1, entity: 'expenses', error } },
+    ]);
+    expect(deps.access.farm).not.toHaveBeenCalledWith(user, NEWF, 'read');
+    // a held child (daily log) is not a parent; a farm that passes is not remembered
+    const other = fakes({ decide: () => ok });
+    expect((await other.gate.check({ entity: 'farms', op: 'upsert', id: NEWF, client_rev: 1, data: {} })).kind).toBe('pass');
+    expect((await other.gate.check({ entity: 'batches', op: 'upsert', id: NEWB, client_rev: 1, data: { farm_id: NEWF } })).kind).toBe('pass');
   });
 
   it('an unexpected error is not swallowed (infrastructure: 503 by the push)', async () => {

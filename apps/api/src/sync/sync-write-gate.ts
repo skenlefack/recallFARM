@@ -14,6 +14,8 @@ export const REMINDER_DONE = 'rappel_fait';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+/** Entities other changes refer to (`farm_id`, `subject_id`): when held, the changes that name them are held too. */
+const HELD_PARENTS = ['farms', 'batches', 'dogs', 'animals'];
 /** Entities whose farm is the farm of their subject (the services ignore any other farm_id). */
 const BY_SUBJECT = ['health_events', 'daily_logs'];
 
@@ -179,6 +181,12 @@ export class SyncWriteGate {
   private readonly decisions = new Map<string, Promise<ReadOnlyDecision>>();
   /** Rows read ahead for a segment (`entity:id` -> row or null), each used once: a later change of the same id in the push reads it again. */
   private readonly ahead = new Map<string, Record<string, unknown> | null>();
+  /**
+   * Farms and subjects (batches, dogs, animals) held earlier in this push, with the error they were held with. A change that names one of them (its
+   * `farm_id` or `subject_id`) is held with the same error: the row it needs is not written yet (a new farm or batch created offline), so the service would
+   * answer 404 and the device would drop the change for good (revue MAJ-2); after payment the device resends them in order and all are applied.
+   */
+  private readonly heldIds = new Map<string, unknown>();
   /** Subjects of the push (their farm never changes). */
   private readonly subjectsSeen = new Map<string, Promise<SubjectInfo | null>>();
 
@@ -209,6 +217,15 @@ export class SyncWriteGate {
   }
 
   async check(ch: GateChange): Promise<GateVerdict> {
+    const verdict = await this.decideChange(ch);
+    if (verdict.kind === 'held' && HELD_PARENTS.includes(ch.entity)) this.heldIds.set(ch.id, verdict.entry.error);
+    return verdict;
+  }
+
+  private async decideChange(ch: GateChange): Promise<GateVerdict> {
+    for (const ref of [ch.data?.farm_id, ch.data?.subject_id]) {
+      if (typeof ref === 'string' && this.heldIds.has(ref)) return { kind: 'held', entry: { id: ch.id, entity: ch.entity, error: this.heldIds.get(ref) } };
+    }
     const existing = await this.existing(ch);
     const refs = changeRefs(ch.entity, ch.op, existing, ch.data);
     const resolved = await this.targets(refs);
