@@ -166,7 +166,8 @@
   present (vide tant que `TRIAL_ENFORCEMENT=off`) ; les clients anterieurs l'ignorent (mobile MS-03 le lit deja).
 - Decision par changement (`src/sync/sync-write-gate.ts`) : droits de la ferme du changement (proprietaire ou organisation), de l'organisation d'une ferme
   nouvelle, sinon du compte ; une seule decision par cible distincte et par action pour tout le lot ; fenetre de rejeu `sync_drain_hours` a l'heure du serveur.
-- `rappel_fait` par la synchro : un `health_events` nouveau dont `protocol_step` ferme une etape due ou en retard du moteur de rappels est applique en
+- `rappel_fait` par la synchro : un `health_events` nouveau dont `protocol_step` ferme une etape non faite et non annulee du moteur de rappels (quelle que
+  soit sa date, D-15 ; ni stock, ni cout, ni devise : `sync_act_restrictions` du fragment 0.5.4) est applique en
   lecture seule, son rappel est confirme avec `confirmed_via = 'sync'` ; le meme identifiant deja enregistre par `/reminders/{id}/confirm` est acquitte sans effet.
 - `READ_ONLY_COVERAGE.sync_push = true` (reste `inbound`, `connectors`, `imports` avant `TRIAL_ENFORCEMENT=on`).
 

@@ -5,7 +5,7 @@
  */
 import { Errors } from '../common/errors';
 import type { ReadOnlyDecision } from '../billing/read-only';
-import { actUnchanged, changeRefs, GateDeps, heldEntry, openStep, SyncWriteGate } from './sync-write-gate';
+import { actUnchanged, changeRefs, GateDeps, heldEntry, openStep, syncActExcess, SyncWriteGate } from './sync-write-gate';
 
 const U = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const F1 = '11111111-1111-4111-8111-111111111111';
@@ -54,25 +54,46 @@ describe('changeRefs: what a change is aimed at (never a farm the row is not wri
   });
 });
 
-describe('openStep: a step due or late of the reminder engine (contract open_reminder)', () => {
+describe('openStep: a step not done and not cancelled of the reminder engine, whatever its date (contract open_reminder 0.5.4, D-15)', () => {
   const computed = [
     { step: 'marek_j1', disease: 'marek', due_date: '2026-12-01', protocol: 'p1' },
     { step: 'newcastle_bi_j7', disease: 'newcastle', due_date: '2026-12-11', protocol: 'p1' },
     { step: 'gumboro_j12', disease: 'gumboro', due_date: '2026-12-16', protocol: 'p1' },
   ];
-  const today = '2026-12-11';
-  it('late or due today: open; a future step is not (an act done early is an ordinary act)', () => {
-    expect(openStep(computed, today, { protocol_step: 'marek_j1' })?.step).toBe('marek_j1');
-    expect(openStep(computed, today, { protocol_step: 'newcastle_bi_j7' })?.step).toBe('newcastle_bi_j7');
-    expect(openStep(computed, today, { protocol_step: 'gumboro_j12' })).toBeNull();
+  it('late, due today or upcoming: open (an act done early closes its reminder, as /confirm)', () => {
+    expect(openStep(computed, { protocol_step: 'marek_j1' })?.step).toBe('marek_j1');
+    expect(openStep(computed, { protocol_step: 'newcastle_bi_j7' })?.step).toBe('newcastle_bi_j7');
+    expect(openStep(computed, { protocol_step: 'gumboro_j12' })?.step).toBe('gumboro_j12');
+  });
+  it('a step done (absent from the engine output) or cancelled (same step and due date): not open; another occurrence of a cancelled step: open', () => {
+    expect(openStep(computed.slice(1), { protocol_step: 'marek_j1' })).toBeNull();
+    expect(openStep(computed, { protocol_step: 'gumboro_j12' }, [{ step: 'gumboro_j12', due_date: '2026-12-16' }])).toBeNull();
+    expect(openStep(computed, { protocol_step: 'gumboro_j12' }, [{ step: 'gumboro_j12', due_date: '2026-09-16' }])?.step).toBe('gumboro_j12');
   });
   it('same disease and protocol when the act names them; no step, an unknown step: not open', () => {
-    expect(openStep(computed, today, { protocol_step: 'marek_j1', disease: 'marek', protocol_id: 'p1' })?.step).toBe('marek_j1');
-    expect(openStep(computed, today, { protocol_step: 'marek_j1', disease: 'gumboro' })).toBeNull();
-    expect(openStep(computed, today, { protocol_step: 'marek_j1', protocol_id: 'p2' })).toBeNull();
-    expect(openStep(computed, today, { protocol_step: null })).toBeNull();
-    expect(openStep(computed, today, { protocol_step: '' })).toBeNull();
-    expect(openStep(computed, today, { protocol_step: 'inconnue' })).toBeNull();
+    expect(openStep(computed, { protocol_step: 'marek_j1', disease: 'marek', protocol_id: 'p1' })?.step).toBe('marek_j1');
+    expect(openStep(computed, { protocol_step: 'marek_j1', disease: 'gumboro' })).toBeNull();
+    expect(openStep(computed, { protocol_step: 'marek_j1', protocol_id: 'p2' })).toBeNull();
+    expect(openStep(computed, { protocol_step: null })).toBeNull();
+    expect(openStep(computed, { protocol_step: '' })).toBeNull();
+    expect(openStep(computed, { protocol_step: 'inconnue' })).toBeNull();
+  });
+});
+
+describe('syncActExcess: sync_act_restrictions (0.5.4), a stock or cost entry is an ordinary write', () => {
+  it('nothing beyond the act: null (a zero or empty cost is no cost)', () => {
+    expect(syncActExcess({ protocol_step: 'marek_j1', notes: 'fait' })).toBeNull();
+    expect(syncActExcess({ cost_minor: 0, cost: null, stock_movement_id: null, currency: null, consume_stock: null })).toBeNull();
+    expect(syncActExcess({ cost: { amount_minor: 0 } })).toBeNull();
+    expect(syncActExcess({ cost: {} })).toBeNull();
+  });
+  it('a stock consumption, a stock movement, a cost, a currency: named', () => {
+    expect(syncActExcess({ consume_stock: { item_id: 'i', quantity: 1 } })).toBe('consume_stock');
+    expect(syncActExcess({ stock_movement_id: 'm' })).toBe('stock_movement_id');
+    expect(syncActExcess({ cost_minor: 500 })).toBe('cost_minor');
+    expect(syncActExcess({ cost: { amount_minor: 500, currency: 'XAF' } })).toBe('cost');
+    expect(syncActExcess({ cost: 500 })).toBe('cost');
+    expect(syncActExcess({ currency: 'XAF' })).toBe('currency');
   });
 });
 
@@ -123,7 +144,7 @@ describe('heldEntry: SyncHeldEntryView', () => {
 });
 
 /** Fakes: two farms of the user, an organisation he belongs to, a batch on F1 with one late step. */
-function fakes(over: Partial<{ decide: (key: string, action: string) => ReadOnlyDecision; rows: Record<string, Record<string, unknown> | null>; confirmed: boolean; country: string | null; orgCountry: string | null; member: boolean }> = {}) {
+function fakes(over: Partial<{ decide: (key: string, action: string) => ReadOnlyDecision; rows: Record<string, Record<string, unknown> | null>; confirmed: boolean; country: string | null; orgCountry: string | null; member: boolean; cancelled: Array<{ step: string; due_date: string }> }> = {}) {
   const farms: Record<string, Record<string, unknown>> = {
     [F1]: { id: F1, owner_id: U, organisation_id: null, country: 'CM' },
     [F2]: { id: F2, owner_id: U, organisation_id: ORG, country: 'CM' },
@@ -155,6 +176,7 @@ function fakes(over: Partial<{ decide: (key: string, action: string) => ReadOnly
     row: jest.fn(async (_entity: string, id: string) => (over.rows ?? {})[id] ?? null),
     rows: jest.fn(async (_entity: string, ids: string[]) => ids.flatMap((id) => ((over.rows ?? {})[id] ? [(over.rows ?? {})[id]!] : []))),
     query: jest.fn(async (sql: string) => {
+      if (sql.includes("status = 'annule'")) return over.cancelled ?? [];
       if (sql.includes('FROM reminders')) return over.confirmed ? [{ one: 1 }] : [];
       if (sql.includes('FROM organisations')) return over.orgCountry === null ? [] : [{ country: over.orgCountry ?? 'CM' }];
       if (sql.includes('FROM users')) return [{ country: over.country === undefined ? 'CM' : over.country }];
@@ -221,7 +243,11 @@ describe('SyncWriteGate', () => {
     expect(deps.reminders.compute).not.toHaveBeenCalled();
     expect((await gate.check(act(E1, { protocol_step: null }))).kind).toBe('held');
     expect((await gate.check(act(E1, { protocol_step: '' }))).kind).toBe('held');
-    expect((await gate.check(act(E1, { protocol_step: 'gumboro_j12' }))).kind).toBe('held');
+    expect((await gate.check(act(E1, { protocol_step: 'gumboro_j12' }))).kind).toBe('held'); // not in the engine output (done)
+    expect((await gate.check(act(E1, { cost_minor: 500 }))).kind).toBe('held');
+    expect((await gate.check(act(E1, { stock_movement_id: B1 }))).kind).toBe('held');
+    const cancelled = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), cancelled: [{ step: 'marek_j1', due_date: '2026-12-01' }] });
+    expect((await cancelled.gate.check(act())).kind).toBe('held');
     expect((await gate.check(act(E1, { consume_stock: { item_id: B1, quantity: 1 } }))).kind).toBe('held');
     expect((await gate.check({ ...act(), op: 'delete' as const, data: undefined })).kind).toBe('pass'); // no row: nothing to delete
   });

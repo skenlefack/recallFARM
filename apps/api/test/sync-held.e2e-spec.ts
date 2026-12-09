@@ -224,23 +224,49 @@ describe('TRIAL_ENFORCEMENT=on: held[] per change', () => {
 });
 
 describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
-  it('an act whose protocol_step closes a LATE step is applied and its reminder confirmed via sync; a step not due yet, an act without step: held', async () => {
+  it('an act whose protocol_step closes a late OR UPCOMING step (D-15) is applied and its reminder confirmed via sync; an act without step: held', async () => {
     const { w, batchId } = await owner();
-    const open = (await s.db.query(`SELECT id, status FROM reminders WHERE subject_id = $1 AND step = 'newcastle_bi_j7'`, [batchId])).rows;
-    expect(open).toEqual([{ id: expect.any(String), status: 'a_venir' }]);
+    const rows = async (step: string) => (await s.db.query(`SELECT id, status FROM reminders WHERE subject_id = $1 AND step = $2`, [batchId, step])).rows;
+    const late = await rows('newcastle_bi_j7');
+    const upcoming = await rows('gumboro_j12'); // due in 2 days
+    expect([late, upcoming]).toEqual([[{ id: expect.any(String), status: 'a_venir' }], [{ id: expect.any(String), status: 'a_venir' }]]);
     enforce('on');
     await lapse(w);
     const done = act(batchId, 'newcastle_bi_j7');
     const early = act(batchId, 'gumboro_j12');
     const plain = act(batchId, null);
     const r = await push(w, [done, early, plain]).expect(200);
-    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([done.id]);
-    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual([early.id, plain.id]);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([done.id, early.id]);
+    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual([plain.id]);
     heldOk(r.body);
-    expect((await s.db.query(`SELECT status, confirmed_via, health_event_id FROM reminders WHERE id = $1`, [open[0].id])).rows[0]).toEqual({
-      status: 'confirme', confirmed_via: 'sync', health_event_id: done.id,
-    });
-    expect(await count('health_events', [done.id, early.id, plain.id])).toBe(1);
+    const state = (id: string) => s.db.query(`SELECT status, confirmed_via, health_event_id FROM reminders WHERE id = $1`, [id]).then((x) => x.rows[0]);
+    expect(await state(late[0].id)).toEqual({ status: 'confirme', confirmed_via: 'sync', health_event_id: done.id });
+    expect(await state(upcoming[0].id)).toEqual({ status: 'confirme', confirmed_via: 'sync', health_event_id: early.id });
+    expect(await count('health_events', [done.id, early.id, plain.id])).toBe(2);
+  });
+
+  it('sync_act_restrictions (0.5.4): the act of an open step with a cost, a currency or a stock movement is an ordinary write: held, the reminder stays open', async () => {
+    const { w, farmId, batchId } = await owner();
+    const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'newcastle_bi_j7'`, [batchId])).rows[0].id as string;
+    enforce('on');
+    await lapse(w);
+    const withCost = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, cost_minor: 5000, currency: 'XAF' } };
+    const withStock = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, consume_stock: { item_id: randomUUID(), quantity: 1 } } };
+    const withMovement = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, stock_movement_id: randomUUID(), farm_id: farmId } };
+    const r = await push(w, [withCost, withStock, withMovement]).expect(200);
+    expect([r.body.applied, r.body.held.map((h: { id: string }) => h.id)]).toEqual([[], [withCost.id, withStock.id, withMovement.id]]);
+    heldOk(r.body);
+    expect((await s.db.query(`SELECT status FROM reminders WHERE id = $1`, [reminder])).rows[0].status).toBe('a_venir');
+  });
+
+  it('a step the farmer cancelled is not open: its act is an ordinary write, held', async () => {
+    const { w, batchId } = await owner();
+    const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'gumboro_j12'`, [batchId])).rows[0].id as string;
+    await s.http.post(`/v1/reminders/${reminder}/cancel`).set(as(w)).send({ reason: 'deja fait ailleurs' }).expect(200);
+    enforce('on');
+    await lapse(w);
+    const ch = act(batchId, 'gumboro_j12');
+    expect((await push(w, [ch]).expect(200)).body.held.map((h: { id: string }) => h.id)).toEqual([ch.id]);
   });
 
   it('the reminder row confirmed is the one of the step, disease AND protocol of the engine: a row of another protocol with the same step stays open', async () => {

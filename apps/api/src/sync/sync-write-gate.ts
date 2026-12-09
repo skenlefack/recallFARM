@@ -89,17 +89,22 @@ export interface EngineStep {
 }
 
 /**
- * The open reminder an act closes (contract open_reminder): a step DUE or LATE at [today] (farm date) computed by the reminder engine for the subject,
- * whether or not a `reminders` row exists, with the act's `protocol_step`, and its disease and protocol when the act names them. Null otherwise (an act
- * done before the due date is an ordinary act). Pure.
+ * The open reminder an act closes (contract open_reminder 0.5.4, D-15 Q-V3-19, aligned on POST /reminders/{id}/confirm): a step NOT DONE and NOT CANCELLED
+ * computed by the reminder engine for the subject, whatever its date (upcoming, due or late), whether or not a `reminders` row exists, with the act's
+ * `protocol_step`, and its disease and protocol when the act names them. [cancelled]: occurrences cancelled by the farmer (`reminders` rows `annule`,
+ * same step and due date). Null otherwise (an ordinary act). Pure.
  */
-export function openStep(computed: readonly EngineStep[], today: string, act: { protocol_step?: unknown; disease?: unknown; protocol_id?: unknown }): EngineStep | null {
+export function openStep(
+  computed: readonly EngineStep[],
+  act: { protocol_step?: unknown; disease?: unknown; protocol_id?: unknown },
+  cancelled: ReadonlyArray<Record<string, unknown>> = [],
+): EngineStep | null {
   if (typeof act.protocol_step !== 'string' || !act.protocol_step) return null;
   return (
     computed.find(
       (c) =>
         c.step === act.protocol_step &&
-        c.due_date <= today &&
+        !cancelled.some((x) => x.step === c.step && x.due_date === c.due_date) &&
         (typeof act.disease !== 'string' || !act.disease || act.disease === c.disease) &&
         (typeof act.protocol_id !== 'string' || !act.protocol_id || act.protocol_id === c.protocol),
     ) ?? null
@@ -146,6 +151,23 @@ export function actUnchanged(data: Record<string, unknown>, row: Record<string, 
     for (const [k, v] of Object.entries(data.attributes as Record<string, unknown>)) if (!sameValue(v, stored[k])) return false;
   }
   return true;
+}
+
+/**
+ * Contract `sync_act_restrictions` (0.5.4): what makes a pushed act an ordinary write rather than a confirmation (same restrictions as /confirm): a stock
+ * consumption, a stock movement, a cost (flat `cost_minor` or `cost` object, other than 0) or a currency. The field named, or null. Pure.
+ */
+export function syncActExcess(data: Record<string, unknown>): string | null {
+  if (data.consume_stock) return 'consume_stock';
+  if (!blank(data.stock_movement_id)) return 'stock_movement_id';
+  if (!blank(data.cost_minor) && Number(data.cost_minor) !== 0) return 'cost_minor';
+  const cost = data.cost;
+  if (cost !== null && cost !== undefined) {
+    const amount = typeof cost === 'object' ? (cost as { amount_minor?: unknown }).amount_minor : cost;
+    if (typeof cost !== 'object' || (!blank(amount) && Number(amount) !== 0)) return 'cost';
+  }
+  if (!blank(data.currency)) return 'currency';
+  return null;
 }
 
 /** SyncHeldEntryView of a refused change: the error object of ReadOnlyErrorView (403 PLAN_REQUIRED, details.rule SUB-READ-ONLY). */
@@ -245,8 +267,8 @@ export class SyncWriteGate {
   }
 
   /**
-   * Contract allowed_actions.rappel_fait, channel `synchro`: a NEW act carrying protocol_step that closes an open step of the engine for its subject (and
-   * nothing else: no stock consumption, an ordinary write) passes when the policy permits the action; the same id already recorded by a confirmation is
+   * Contract allowed_actions.rappel_fait, channel `synchro`: a NEW act carrying protocol_step that closes an open step of the engine for its subject (any
+   * date, not cancelled) within sync_act_restrictions (no stock, no cost: an ordinary write) passes when the policy permits the action; the same id already recorded by a confirmation is
    * acknowledged without effect ONLY when the change carries the stored act unchanged (actUnchanged): a correction made offline (notes, cost...) is held,
    * then applied after payment, never answered `applied` and overwritten by the server copy. Anything else is held.
    */
@@ -256,11 +278,16 @@ export class SyncWriteGate {
       const rows = await this.deps.query(`SELECT 1 AS one FROM reminders WHERE health_event_id = $1 AND status = 'confirme' LIMIT 1`, [id]);
       return rows.length ? { kind: 'no_effect', existing } : null;
     }
-    // Without a step (or with a stock consumption, an ordinary write) the act cannot close a reminder: the engine is not run.
-    if (typeof data.protocol_step !== 'string' || !data.protocol_step || data.consume_stock) return null;
+    // Without a step, or beyond sync_act_restrictions (stock, cost: an ordinary write), the act cannot close a reminder: the engine is not run.
+    if (typeof data.protocol_step !== 'string' || !data.protocol_step || syncActExcess(data)) return null;
     const farm = subject.target.farm;
     const today = await todayOfFarm(this.deps.params, farm);
-    const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), today, data);
+    const cancelled = await this.deps.query(`SELECT step, due_date FROM reminders WHERE subject_type = $1 AND subject_id = $2 AND step = $3 AND status = 'annule'`, [
+      subject.info.type,
+      subject.info.id,
+      data.protocol_step,
+    ]);
+    const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), data, cancelled);
     if (!step) return null;
     return (await this.decide(subject.target, REMINDER_DONE)).allowed ? { kind: 'rappel_fait', step: step.step, disease: step.disease, protocol: step.protocol ?? null } : null;
   }
