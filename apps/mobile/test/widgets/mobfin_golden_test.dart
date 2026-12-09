@@ -11,6 +11,7 @@ import 'package:recallfarm/core/db/local_db.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/core/widgets/shell.dart';
+import 'package:recallfarm/features/access/account_security.dart' show emailAddAvailableProvider;
 import 'package:recallfarm/features/access/purge_notice.dart';
 import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
 import 'package:recallfarm/features/health/health_screen.dart';
@@ -186,7 +187,8 @@ List<GoldenCase> mobfinCases() => <GoldenCase>[
           () => _withMe(Rig(api: FakeApi((m, p, b) => throw offlineError())), {'has_password': false}),
           before: (t) => _tapText(t, 'Créer mon mot de passe')),
       GoldenCase('MDP_E81_email_dialog', () => const SettingsScreen(),
-          () => _withMe(Rig(api: FakeApi((m, p, b) => throw offlineError())), {'has_password': true}),
+          () => _withMe(Rig(api: FakeApi((m, p, b) => throw offlineError())), {'has_password': true})
+            ..extraOverrides.add(emailAddAvailableProvider.overrideWithValue(true)),
           before: (t) => _tapText(t, 'Ajouter mon adresse')),
       GoldenCase('MDP_E65_delete_password_dialog', () => const MyDataScreen(),
           () => _withMe(consentRig(), {'has_password': true}),
