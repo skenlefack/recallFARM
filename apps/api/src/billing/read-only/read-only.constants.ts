@@ -29,7 +29,7 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/auth/otp/verify', why: 'connexion' },
   { method: 'POST', path: '/v1/auth/refresh', why: 'session' },
   { method: 'POST', path: '/v1/auth/logout', why: 'session' },
-  { method: 'PATCH', path: '/v1/me', why: 'profil : seuls language et name ; country et default_currency sont refuses (403 SUB-READ-ONLY)', fields: ['language', 'name'] },
+  { method: 'PATCH', path: '/v1/me', why: 'profil : seuls language, name et analytics_opt_out (desinscription de la mesure d usage, EF-ANA-01, BB-07) ; country et default_currency sont refuses (403 SUB-READ-ONLY)', fields: ['language', 'name', 'analytics_opt_out'] },
   { method: 'POST', path: '/v1/me/consents', why: "retrait d'un consentement toujours possible (loi 2024/017, EF-CON-02)" },
   { method: 'POST', path: '/v1/me/export', why: 'export des donnees (D-11, EF-CON-03)' },
   { method: 'POST', path: '/v1/exports', why: 'export des donnees (D-11)' },
@@ -39,11 +39,25 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/subscriptions/checkout', why: 'payer pour sortir de la lecture seule' },
   { method: 'POST', path: '/v1/analytics/events', why: "mesure d'usage (pas une donnee d'elevage)" },
   { method: 'DELETE', path: '/v1/members/{id}', why: "retrait d'un membre ou depart d'une organisation (revue M-4)" },
-  { method: 'POST', path: '/v1/reminders/{id}/confirm', why: 'rappel fait (D-11 point 6, sante publique)' },
+  {
+    method: 'POST',
+    path: '/v1/reminders/{id}/confirm',
+    why: "rappel fait (D-11 point 6, sante publique) ; en lecture seule le service applique ReadOnlyPolicy (rappel_fait du pack) et refuse cout, stock, id existant, autre maladie",
+  },
   { method: 'POST', path: '/v1/alerts/{id}/ack', why: 'securite des animaux : prendre en compte une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/alerts/{id}/resolve', why: 'securite des animaux : clore une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/me/purge-notice/seen', why: "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule" },
   { method: 'POST', path: '/v1/me/trial', why: "demarrer l'essai pour sortir de la lecture seule (Q-SEC01-01)" },
+  { method: 'POST', path: '/v1/imports/{id}/cancel', why: "annulation, dans les 24 h, d'un import deja valide : ne retire que ce que cet import a cree (revue globale vague 3, BB-07-bis)" },
+];
+
+/**
+ * x-read-only-policy.conditional_exemptions (fragment inscription-essai, DI-05bis, BB-07-bis): routes the guard lets through ONLY in a state it reads itself
+ * (never the body nor a header). Closed list: the replay of the commit of an import already `importe` (idempotent answer, nothing written); any other
+ * commit stays refused. The state is read by WriteTargetResolver (write-target.ts) in the query that finds the organisation of the job.
+ */
+export const CONDITIONAL_EXEMPTIONS: readonly RouteRule[] = [
+  { method: 'POST', path: '/v1/imports/{id}/commit', why: "rejeu d'une validation deja faite (import_jobs.status = 'importe') : reponse idempotente, aucune ecriture" },
 ];
 
 /** Routes decided per change by their service, never as a whole by the guard (x-read-only-policy.service_level and .replay): `held[]` of the push. */

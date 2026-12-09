@@ -60,7 +60,7 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
 | `billing` | plans from packs, checkout, payments, HMAC webhook, subscriptions, signed entitlements (JWS EdDSA) |
 | `notifications` | scheduler (J-7/J-1/J/J+3, quiet hours, daily SMS cap, monthly quota), `outbound_messages`, inbound SMS/USSD, `/admin/messages` |
 | `sync` | `POST /sync/push` (idempotent by `(id, client_rev)`, field-level LWW, daily-log merge), `GET /sync/pull` (global `sync_version`) |
-| `imports-exports`, `misc`, `dev` | CSV import/commit, CSV exports, analytics, feature flags, leads, `/health`, `/ready`, dev helpers |
+| `imports-exports`, `misc`, `dev` | CSV import/commit, CSV exports, analytics (catalogue ferme des evenements et de leurs props : `analytics/analytics.service.ts` `EVENT_CATALOGUE` / `EVENT_PROPS`, contrat `analytique-usage` ; desinscription par `PATCH /v1/me analytics_opt_out` -> 403 `ANALYTICS-OPT-OUT`), feature flags, leads, `/health`, `/ready`, dev helpers |
 
 ## Providers and simulators
 
@@ -87,6 +87,17 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   connector than the payment's is never written on the payment (warning log + per-connector counter
   `BillingService.foreignEventCounts()`, reset at restart), and an aggregator reference is only looked up among the payments of
   the connector that sends it.
+- **Account notices** (BB-04 a, `billing/notices/`, contract `x-account-notices` of `docs/contracts/inscription-essai.openapi.json` 0.5.0): every 15 min
+  (`account-notices` cron, lock `scheduler:account-notices`), an e-mail `trial_notice` on the local days `trial.last_day - d` for each d of the pack's
+  `trial.notices_days_before_end` (from 08:00 local time, never a missed day caught up), and one `read_only_notice` per read-only period. Verified,
+  valid address without a bounce in the last 30 days only; no SMS; no reminders-consent filter. One `outbound_messages` row per (account, template,
+  offset) in the window, checked and written under `pg_advisory_xact_lock(1, hashtext('account-notice:<user>'))` (ADR-013). **`TRIAL_ENFORCEMENT=off`:
+  nothing is sent**, `rf_account_notices_total{template, outcome="would_send"}` counts what would leave (Q-V3-01); outcomes `sent`, `would_send`,
+  `already_sent`, `no_address`, `no_template`. `{{last_day}}` is JJ/MM/AAAA (Q-V3-09).
+- **Purge notice** (BB-04 b, `billing/purge-notice/`, `purge-decouverte.criteria.json` 1.3.0 `notice`): `PurgeNoticeSender.sendRun({ run_id, days_before,
+  sms_daily_cap, email_daily_cap })`, called by the purge command only (DI-02, wave 4; nothing triggers it in wave 3). SMS to a proven number AND e-mail
+  by the address rule, at most once per (account, pass, channel) (`notice_<channel>_at`); `recomputeNoticeSentAt(manager, run_id, user_id?)` keeps only
+  delivered channels (`envoye`, `delivre`, or the display acknowledgement `notice_app_at`).
 - **Payment aggregators (ADR-017, `src/billing/aggregators/README.md`)**: in connector mode (`PAYMENT_PROVIDER=connector`) the connectors are the
   providers file UNION the aggregators written in the administration (`/v1/admin/payment-aggregators`, `/v1/admin/payment-routing`,
   `/v1/admin/payment-templates`). A NEW payment is routed before its row exists (country then any country, priority, weighted sharing,
@@ -203,6 +214,20 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
     statements (counted apart in `lease_roundtrips_total`) were 15.0 on main and 9.97 with grouped receipts; with one receipt and one row read per change
     they are 10.84 (200 changes; `roundtrips_per_change` in the bench output; 8.8 for an expense, 13 for a daily log, 17 for a health event). This is **measured and documented, not a blocking threshold**: set
     `SYNC_BENCH_MAX_RT` to make the bench fail above a value (the architect decides the value, proposal 11 or 12; the previous ceiling of 10 is no longer met, see Q-SYNC-02).
+- **Read-only per change (P1.4 BE-03, D-11 points 4 and 6, contract `inscription-essai` 0.5.0).** `/sync/push` is exempt from the global `ReadOnlyGuard`
+  (`SERVICE_LEVEL`) and decides each change in `sync/sync-write-gate.ts` (one `SyncWriteGate` per push, created only when `TRIAL_ENFORCEMENT=on`: off = no
+  read, push unchanged). Target of a change: the farm of the existing row, the farm of the subject (acts, daily logs), the `farm_id` of the change for the
+  other rows, the organisation of a new farm (member only), else the account; a target the actor cannot reach is left to the service (403/404, never `held`).
+  One `ReadOnlyPolicy.decide` per distinct target and action for the whole push, at the server time of the reception, always as a replay
+  (`sync_drain_hours` window after `read_only_since`). Refused -> `held[]` (`SyncHeldEntryView`: `id`, `entity`, `error` of ReadOnlyErrorView): nothing
+  written, no receipt, no transaction slot; the same change is applied after payment. `rappel_fait`: a NEW `health_events` whose `protocol_step` is a step
+  not done and not cancelled of the reminder engine for its subject, whatever its date (D-15, fragment 0.5.4; same disease and protocol when named; no
+  `consume_stock`, `stock_movement_id`, cost or currency: `sync_act_restrictions`) is applied and the open reminder row of the
+  step is confirmed with `confirmed_via = 'sync'` in the same transaction; the same id already recorded by `POST /reminders/{id}/confirm` is acknowledged
+  without effect. `READ_ONLY_COVERAGE.sync_push = true`. Proof: `src/sync/sync-write-gate.spec.ts`, `test/sync-held.e2e-spec.ts`.
+  Cost (measured 2026-12-09, 50 changes): the rows of a segment are read ahead in one query per entity and subjects once per push, so the gate adds a
+  constant number of SQL round trips (applied push: 306 without the gate, 312 with it; held push: 8 in all); p95 of a held push 404 ms on a Windows +
+  Docker Desktop box where a parameterized query costs ~45 ms (an applied 50-change push takes ~9.5 s there with or without the gate).
     **With one transaction per change (Q-SYNC-01)**, same machine and same run: 10.86 before, **11.06** after (200 changes; expense 8.8 and journal 13 unchanged,
     health event 17 -> 19: the BEGIN/COMMIT of the change). Within the ~13 budget set by the orchestrator.
     **P0 sync-api (Q-SYNC-03, budget serveur <= 11 ms par changement)**: statements per change without the lease 11.04 -> **7.99** (expense and sale 8.8 -> 5.8, daily log 13 -> 9;
@@ -242,6 +267,31 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   `ANALYTICS_RETENTION_MONTHS` (24) ; audit 5 ans ; OTP expires depuis 1 jour. Registre : `users/data-registry.ts` (`GET /data-registry`, T-01 a T-11).
 - **Sauvegardes** : une donnee supprimee ou anonymisee reste dans les sauvegardes pgBackRest jusqu'a leur expiration (35 jours, dossier 15) ; apres
   une restauration, rejouer `RetentionService.purgeExpiredDeletions`.
+
+## Migration DI-EM-01 : index des e-mails de rappel (029; D-14)
+- `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` : « dernier e-mail rebondi de ce compte
+  dans les 30 jours » (`contact.usable_email` de `docs/contracts/rappels-email.spec.json`). Sans lui, seul `outbound_recipient_idx` (telephone) existe
+  et la recherche parcourt toute la table.
+- `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` : idempotence des alertes par (alerte, canal) ; l'idempotence
+  des rappels (`reminder_id, plan_offset, channel`) est couverte par `outbound_reminder_idx` depuis InitSchema. Index non UNIQUE : des doublons anciens
+  ne doivent pas faire echouer une passe ; la garde reste la lecture sous le verrou de la passe.
+- `CREATE INDEX` simple, pas `CONCURRENTLY` (interdit dans la transaction `each` de TypeORM) : quelques centaines de lignes en production, donc
+  construction en millisecondes ; ~330 000 e-mails/mois ensuite (deux index de plus a maintenir : chaque insertion d'une ligne d'e-mail ou d'alerte met a jour l'index concerne). Le cout du parcours complet sans index : 11 054 contre 17,5 avec, sur 3 M de lignes. Apres la creation, la migration verifie que l'index est valide et de la bonne definition (un objet de meme nom, invalide ou different, fait echouer le up avec le nom de l'index). Une reconstruction sur grosse table se fait a la main en
+  `CONCURRENTLY` (docs/DEPLOIEMENT.md section 5).
+- Preuve : `test/outbound-email-indexes-migration.e2e-spec.ts` (up/down/up, forme des index, EXPLAIN avant/apres sur 300 000 lignes ; `EMAIL_IDX_ROWS=3000000`
+  pour le volume du lot : parcours d'index, cout 17,5 contre 11 054 avant, parcours sequentiel parallele). Le down laisse les lignes intactes.
+
+## Migration DI-EM-03 : journal d'e-mail sans numero (030; D-14, minimisation)
+- `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk (channel = 'email' OR recipient_phone IS NOT NULL)` : une ligne d'e-mail ne
+  porte plus de numero ; tout autre canal en exige un (23514). Aucun index nouveau ; les lignes existantes ne changent pas.
+- Down : refuse si `rf_backup_outbound.email_phone_filled` existe ; copie les `id` sans numero, ecrit `'***'` (marqueur de la conservation, aucune jointure sur
+  `users.phone`), remet NOT NULL. Up suivant : NULL rendu aux `id` de la copie encore a `'***'` sur le canal e-mail, copie supprimee.
+- Ordre : mise en production en deux images (A = 030, B = IN-EM-01bis). Retour : le down de 030 se lance avec une image qui contient 030, apres arret de `api` (runbook : docs/DEPLOIEMENT.md 6.8).
+- Entite `OutboundMessage.recipient_phone : string | null`. Lecteurs a revoir (IN-EM-01bis) : `notifications/messaging.service.ts` (`record` ecrit encore le numero ;
+  l. ~274 filtre `recipient_phone = $1` sur sms/whatsapp, non touche par les NULL), `notifications/inbound.controller.ts` (lit `o.recipient_phone`, lignes sms),
+  `dev/dev.controller.ts` (filtre sur sms/whatsapp). Aucun appelant ne cesse de compiler (verifie : `tsc` sans erreur) ; la retention (`recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END`)
+  garde NULL pour une ligne d'e-mail et efface son corps (tests dans `test/audit-retention.e2e-spec.ts`).
+- Preuve : `test/outbound-email-recipient-migration.e2e-spec.ts` (deux cycles, copie preexistante refusee, 23514, `'***'` apres le down).
 
 ## Migrations DI-01 : inscription et essai (026, 027; D-11, ADR-018)
 - Ordre de la liste `MIGRATIONS` : ...022, 025, 026, 027. La 025 (`PasswordAuth`) est deja en production : 026 et 027 s'executent apres elle, dans le meme
@@ -308,6 +358,18 @@ Contrats : `docs/contracts/auth-mot-de-passe.openapi.json` 0.2.0 et `inscription
 - **Consigne de retour** : un down de 028 n'est sur qu'avec le retour du code d'avant BB-01 ; avec le code de BB-01, `startTrial` inserait des empreintes NULL et
   echouerait (NOT NULL). Ne jamais faire le down seul.
 - Test : `test/signup-password-migration.e2e-spec.ts` (up/down/up deux cycles, demande vivante et expiree, lignes partielles, copie preexistante refusee, 23514).
+
+## Exploitation de la vague 3 : migrations 031, 032, 033 et garde-fous (P1.4, revue A-02)
+- Runbook : `docs/DEPLOIEMENT.md` 6.10 (ordre, verifications avant et apres, retours) et 6.11 (garde-fous). Rejoue sur base de test le 2026-12-09.
+- **032 et BE-MDP-04bis dans la meme image** ; retour de 032 : API arretee, revert de 033 puis 032 avec l'image de la vague 3 (service `migrate`,
+  compte proprietaire), puis l'image d'avant la vague 3. Ne jamais toucher `rf_backup_users.account_origin_site` ni son commentaire (date de la copie).
+- **Avant le deploiement** : `global.core` 1.3.0 et 1.4.0 libres dans la base (source du depot : 1.4.0, gabarit `auth_password_changed` de BE-MDP-04bis).
+- **`TRIAL_ENFORCEMENT` reste `off` en production** : l'API n'empeche plus `on` (couverture `READ_ONLY_COVERAGE` complete) ; `infra/deploy/infomaniak/check-env.sh`
+  refuse `on` sans `TRIAL_ENFORCEMENT_ACCORD_PO` (accord ecrit du PO, apres les corrections de la revue globale de la vague 3 : sync MAJ-1/MAJ-2, avis MAJ-3,
+  M-1 `/reminders/confirm`).
+- **Preavis de purge** : aucun declencheur dans le code ; `accounts:purge-decouverte` = essai a blanc seulement (`TRIAL_GO_LIVE_AT` passe par `-e` a
+  `docker compose run`). Les plafonds `PURGE_NOTICE_SMS_DAILY_CAP` / `PURGE_NOTICE_EMAIL_DAILY_CAP` cites par `PurgeNoticePass` ne sont lus nulle part (Q-OPS-V3-01).
+- E-mails `trial_notice`, `read_only_notice`, `purge_notice_email` : flux Postmark des rappels (`infra/providers/modeles/postmark.json` 1.2.0).
 
 ## Changements de contrat
 

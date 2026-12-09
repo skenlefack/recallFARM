@@ -661,13 +661,13 @@ describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 poi
   it('025 alone, then 026 and 027 on the same base: the final schema is the one of a base migrated in order, and the full return then forward gives it again', async () => {
     /* eslint-disable-next-line @typescript-eslint/no-var-requires */
     const { MIGRATIONS, dataSourceOptions } = require('../src/database/data-source');
-    /** 026 and 027, then 028 (SignupPassword, DI-03), executed after 025 in this order. */
-    const WITH_028 = [...NAMES, 'SignupPassword1761500000028'];
-    const base = await signature(); // base migrated in the order of the list (022, 025, 026, 027, 028)
+    /** 026 and 027, then 028 (SignupPassword, DI-03) and 029 (DI-EM-01), executed after 025 in this order. */
+    const WITH_LATER = [...NAMES, 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033'];
+    const base = await signature(); // base migrated in the order of the list (022, 025, 026, 027, 028, 029)
     expect(base.some((s) => s.includes('users_email_proof_reset'))).toBe(true);
     const names = async () => executedMigrations(ds);
     const full = await executedFrom('PasswordAuth1761500000025');
-    expect(full).toEqual(['PasswordAuth1761500000025', ...WITH_028]); // the same execution order as production will see
+    expect(full).toEqual(['PasswordAuth1761500000025', ...WITH_LATER]); // the same execution order as production will see
     await db.query(`DELETE FROM subscriptions WHERE status = 'essai'`); // production holds no trial yet; the backup dropped below would not give their trial_code back
     await undoThrough(ds, 'PasswordAuth1761500000025');
     await db.query(`DROP SCHEMA IF EXISTS ${TRIAL_BACKUP_SCHEMA} CASCADE`); // production has no backup schema: 026, 027 and 028 are really CREATED after 025
@@ -675,7 +675,7 @@ describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 poi
     // the state of production: everything up to 022 and 025, without 026, 027 and 028
     const production = new DataSource({
       ...dataSourceOptions(TEST_DB, { extra: { max: 2 } }),
-      migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => !WITH_028.includes(m.name)),
+      migrations: (MIGRATIONS as Array<{ name: string }>).filter((m) => !WITH_LATER.includes(m.name)),
     });
     await production.initialize();
     try {
@@ -688,16 +688,16 @@ describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 poi
     expect(await column('users', 'email_verified_at')).toBe(false);
 
     // the release arrives: 026, 027 and 028 run AFTER 025
-    expect(await rerun()).toEqual(WITH_028);
-    expect((await names()).slice(-5)).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_028]);
+    expect(await rerun()).toEqual(WITH_LATER);
+    expect((await names()).slice(-(WITH_LATER.length + 2))).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_LATER]);
     expect(await signature()).toEqual(base);
 
     // full return (the down of the five, in the reverse order of execution), then forward in the order of the list
     const undone = await undoThrough(ds, 'AdminNotifications1761500000022');
-    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_028]);
+    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_LATER]);
     expect(await column('users', 'email_verified_at')).toBe(false);
     expect(await column('users', 'password_hash')).toBe(false);
-    expect(await rerun()).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_028]); // same order forward as in production
+    expect(await rerun()).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', ...WITH_LATER]); // same order forward as in production
     expect(await signature()).toEqual(base);
   });
 });

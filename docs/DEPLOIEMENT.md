@@ -662,6 +662,212 @@ coffre. Seul `NODE_ENV` égal à `development` ou `test` (espaces retirés, cass
    Sans poivre, la pile (`NODE_ENV=production` par défaut du compose) ne démarre pas : l'API s'arrête avec « TRIAL_HASH_PEPPER absent ». Pour un `.env` créé avant la vague 2 : `make env`.
 
 Tests : `bash infra/deploy/infomaniak/test-check-env.sh` et `bash infra/deploy/infomaniak/test-ensure-trial-pepper.sh` (job CI `deploy-scripts`).
+### 6.9 Déploiement de P1.4-email : migrations 029 et 030 (D-14, DI-EM-01, DI-EM-03)
+
+- **029** (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, `CREATE INDEX` simple (quelques centaines de lignes en production :
+  quelques millisecondes). Elle refuse (message nommant l'index) si un index de même nom est invalide ou de définition différente : `DROP INDEX <nom>` puis relancer.
+- **030** (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` devient nullable, avec le CHECK `outbound_messages_phone_chk`
+  (`channel = 'email' OR recipient_phone IS NOT NULL`). Aucune ligne n'est modifiée.
+- **Mise en production en DEUX images** : **A** = migration 030 sans IN-EM-01bis (le code d'avant continue d'écrire le numéro : colonne nullable, rien ne casse),
+  puis **B** = IN-EM-01bis (écrit `recipient_phone` NULL pour les e-mails). Jamais 030 et IN-EM-01bis dans la même image : le retour ci-dessous deviendrait impossible.
+- **Retour de 030** (après B ou A) : le down de 030 ne peut être lancé que par une image qui **contient 030** (`undoLastMigration` échoue sur une migration inconnue) ; il
+  faut aussi que plus aucun code n'écrive NULL pour un e-mail. Dans cet ordre :
+  1. **arrêter `api` et le planificateur** (`docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml stop api`) : aucun envoi pendant le retour ;
+  2. vérifier la dernière migration : `SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1` doit rendre `OutboundMessagesEmailRecipient1761500000030` (sinon on défairait autre chose) ;
+  3. lancer le revert **avec l'image courante (qui contient 030)**, par le service `migrate` (seul à porter `MIGRATION_DATABASE_URL`, compte `rf_owner`). L'entrypoint n'a pas de mode
+     `revert` (il refuserait les variables du propriétaire) et `revert.js` lit `DATABASE_URL` (rôle `rf_app`, sans DDL) : on contourne l'entrypoint et on donne l'URL du propriétaire :
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml run --rm --entrypoint sh migrate -c 'DATABASE_URL="$MIGRATION_DATABASE_URL" node dist/scripts/revert.js'
+```
+     (sortie attendue : `Reverted last migration`) ;
+  4. **puis** démarrer l'image précédente, sans la reconstruire : `TAG=<etiquette precedente> docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml up -d --no-build`.
+     Attention : `up` relance `migrate` avec l'image précédente (qui ne connaît pas 030 : sans effet, 030 est déjà défaite).
+  Dans un autre ordre (revert après avoir démarré l'image d'avant, ou code B encore actif), le code écrirait NULL dans une colonne redevenue NOT NULL : chaque envoi d'e-mail échouerait.
+- Table volumineuse (au-delà de quelques millions de lignes, pas le cas aujourd'hui : quelques centaines) : le `ADD CONSTRAINT` de 030 verrouille la table le temps de la vérification ;
+  on le ferait alors à la main en deux temps, `ADD CONSTRAINT outbound_messages_phone_chk CHECK (...) NOT VALID` puis `VALIDATE CONSTRAINT outbound_messages_phone_chk` (verrou léger).
+- Le down de 030 copie les `id` des lignes sans numéro vers `rf_backup_outbound.email_phone_filled`, y écrit `'***'` (marqueur d'anonymisation de la conservation ;
+  aucun numéro n'est recopié depuis `users`), supprime le CHECK et remet NOT NULL. Il **refuse** (rien n'est modifié) si cette copie existe déjà. Le up suivant remet
+  NULL pour les `id` de la copie qui valent encore `'***'` sur le canal e-mail, puis supprime la copie et le schéma. Contrôle avant un retour :
+
+```bash
+docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml exec -T postgres sh -c   'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"    -c "SELECT to_regclass('"'"'rf_backup_outbound.email_phone_filled'"'"')"'
+```
+
+(vide : le retour peut se faire ; non vide : une copie d'un retour précédent est restée, voir le message du down.)
+
+### 6.10 Déploiement de P1.4 vague 3 : migrations 031, 032 et 033 (DI-04, DI-06, DI-07 ; revue A-02 du 2026-12-09)
+
+Sources : revue A-02 (`docs/plan/lots/P1.4.md`, « Revue A-02 des migrations 031 a 033 ») et contrat `auth-mot-de-passe` 0.4.1
+`x-data.migration_032` (`deploy`, `rollback_order`). Les trois migrations passent par le service `migrate` avant le démarrage de l'API, comme les autres.
+
+| Migration | Ce qu'elle fait | Down (retour) | Copie du down |
+|-----------|-----------------|---------------|---------------|
+| 031 `PurgeNoticeChannels1761500000031` | `account_purge_items` : `notice_sms_at`, `notice_email_at`, `notice_app_at` (timestamptz NULL). Additive. | copie des items horodatés, puis DROP des trois colonnes ; verrou `SHARE ROW EXCLUSIVE` sur `account_purge_items` | `rf_backup_trial.account_purge_items_notice` (seulement si un item est horodaté) |
+| 032 `UsersAccountOrigin1761500000032` | `users.account_origin` (`site` / `hors_site`, défaut `hors_site`), CHECK `users_account_origin_chk`, remplissage, déclencheur `users_account_origin_immutable` (toute modification refusée) | copie des `id` `site` (date de la copie en commentaire de table), puis DROP déclencheur, fonction, CHECK, colonne ; verrou `SHARE ROW EXCLUSIVE` sur `users` | `rf_backup_users.account_origin_site` (identifiants seuls) |
+| 033 `RetentionIndexes1761500000033` | index partiels `outbound_email_retention_idx` et `users_deleted_at_idx` (`CREATE INDEX` simple, dans la transaction) | `DROP INDEX`, aucune donnée | aucune |
+
+Chaque down **refuse** (rien n'est changé) si sa copie existe déjà. L'up suivant reprend la copie puis la supprime (et le schéma s'il est vide).
+Dans les commandes ci-dessous, depuis `/home/ubuntu/recallfarm` :
+
+```bash
+DC="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"
+# lecture seule, requete SQL sur l'entree standard
+RO() { $DC exec -T postgres sh -c 'PGOPTIONS="-c default_transaction_read_only=on" psql -X -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; }
+```
+
+#### 6.10.1 Ordre de déploiement
+
+1. **031, 032, 033 et BE-MDP-04bis dans la MÊME image** (condition 1 de la revue A-02, `x-data.migration_032.deploy`). `migrate` passe 032 avant que l'API
+   démarre (`api` attend `migrate` en `service_completed_successfully`). BE-MDP-04bis (commit `c3f3483`, fusionné par `bfbc000`) écrit `site` à la
+   confirmation `email/verify` et lit la colonne pour le filtre SMS. **Jamais 032 seule en production pendant que `register` est ouvert** : un compte du site
+   créé par l'ancien code après 032 garderait `hors_site` et perdrait le filtre SMS à l'arrivée de BE-MDP-04bis. Tant que `SIGNUP_CUTOVER_AT` est absente
+   (`register` fermé, cas actuel), l'écart n'existe pas ; la garder absente pendant toute la vague 3 (§6.11).
+   Contrôle de l'image avant de la déployer (les deux doivent sortir) :
+```bash
+docker run --rm --entrypoint sh "${REGISTRY:-recallfarm}/api:<etiquette>" -c \
+  'ls dist/database/migrations/ | grep -E "176150000003[123]-" ; grep -l "account_origin" dist/common/site-account.js'
+```
+   Attendu : les trois fichiers `...031-PurgeNoticeChannels.js`, `...032-UsersAccountOrigin.js`, `...033-RetentionIndexes.js`, puis `dist/common/site-account.js`.
+   Il manque l'un d'eux : **ne pas déployer** cette image.
+2. Pas de déploiement en deux images ici (au contraire de 030, §6.9) : le retour de 032 se fait API arrêtée (6.10.3), ce qui suffit.
+
+#### 6.10.2 Vérifications avant le déploiement (lecture seule)
+
+**a. Packs : `global.core` 1.3.0 et 1.4.0 doivent être libres dans la base** (même règle que le point 1 du contrôle des packs filière, §5).
+La source du dépôt est `global.core` **1.4.0** (MP-05 : gabarits `purge_notice_email` et `purge_notice_sms` en 1.3.0 ; MP-06 : `auth_password_changed` en 1.4.0,
+le SMS « mot de passe changé » de BE-MDP-04bis). Si une de ces versions, ou une plus haute, a été créée au studio, l'API ignore la source (journal `error`) :
+les téléphones et le serveur divergent et le SMS de BE-MDP-04bis n'a pas de gabarit.
+```bash
+RO <<'SQL'
+SELECT v.version, v.status, CASE WHEN v.published_by IS NULL THEN 'source' ELSE 'studio' END AS origine, v.created_at
+  FROM param_pack_versions v JOIN param_packs p ON p.id = v.pack_id
+ WHERE p.code = 'global.core'
+   AND (v.version !~ '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' OR string_to_array(v.version, '.')::int[] >= ARRAY[1, 3, 0])
+ ORDER BY v.created_at;
+SQL
+```
+   Attendu : **0 ligne**. Une ligne `source` en 1.3.0 ou 1.4.0 = cette même source a déjà été importée (recette redéployée) : continuer. Une ligne `studio`,
+   ou une version plus haute que 1.4.0 : **ne pas déployer** ; la source doit prendre un numéro libre au-dessus (demande à l'architecte, nouveau commit,
+   littéral `global.core@...` de `resolution.json` et packs embarqués du mobile adaptés).
+   Après le déploiement : `$DC logs api | grep -i "source NON publiee\|contenu different"` doit être vide et la requête montre `1.4.0 publie source`.
+
+**b. Copies d'un retour précédent** (informatif : l'up les reprend, c'est le chemin normal après un retour) :
+```bash
+RO <<'SQL'
+SELECT to_regclass('rf_backup_trial.account_purge_items_notice') AS copie_031, to_regclass('rf_backup_users.account_origin_site') AS copie_032,
+       obj_description(to_regclass('rf_backup_users.account_origin_site'), 'pg_class') AS date_copie_032;
+SQL
+```
+   Si `copie_032` existe, son commentaire doit rester intact : un commentaire illisible fait **échouer** l'up de 032 (l'API reste arrêtée, rien n'est changé).
+
+**c. Index de 033** : aucun objet de même nom invalide ou de définition différente (sinon 033 refuse en nommant l'index : `DROP INDEX <nom>` puis relancer) :
+```bash
+RO <<'SQL'
+SELECT c.relname, i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+ WHERE c.relname IN ('outbound_email_retention_idx', 'users_deleted_at_idx');
+SQL
+```
+   Attendu : 0 ligne au premier déploiement. Volumétrie : `outbound_messages` et `users` ont quelques milliers de lignes au plus ; la construction bloque
+   leurs écritures quelques millisecondes. Au-delà de quelques millions de lignes : créer les index à la main `CONCURRENTLY` avant, avec la définition exacte de
+   la migration (033 vérifie la définition et accepte alors l'index existant).
+
+**d. Décompte du remplissage de 032** (à garder pour le contrôle d'après) :
+```bash
+echo "SELECT count(*) FROM users WHERE phone_verified_at IS NULL AND email_verified_at IS NOT NULL;" | RO
+```
+
+**e. Variables** : `TRIAL_ENFORCEMENT` absente ou `off`, `SIGNUP_CUTOVER_AT` absente (§6.11). `bash infra/deploy/infomaniak/check-env.sh .env` (lancé aussi par `deploy.sh`).
+
+**f. Sauvegarde** : dump chiffré de moins de 24 h (§6.2). La première nuit, la conservation de BE-12 (03:00, heure du serveur `TZ`) anonymise les e-mails journalisés
+de plus de 90 jours et supprime les empreintes d'essai des comptes supprimés depuis plus de 24 mois : c'est voulu (Q-ESSAI-22, Q-V3-02, Q-ESSAI-10) et
+**irréversible** ; seule la sauvegarde garde l'état d'avant.
+
+#### 6.10.3 Après le déploiement
+```bash
+RO <<'SQL'
+SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 3;
+SELECT account_origin, count(*) FROM users GROUP BY 1 ORDER BY 1;
+SELECT tgname FROM pg_trigger WHERE tgname = 'users_account_origin_immutable';
+SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname IN ('outbound_email_retention_idx', 'users_deleted_at_idx');
+SQL
+```
+Attendu : `RetentionIndexes1761500000033`, `UsersAccountOrigin1761500000032`, `PurgeNoticeChannels1761500000031` ; le nombre de `site` égal au décompte du point d
+(premier déploiement, sans copie) ; le déclencheur ; les deux index `t`.
+
+#### 6.10.4 Retour de 032 (condition 2 de la revue A-02, `x-data.migration_032.rollback_order`)
+
+TypeORM ne défait que la **dernière** migration : défaire 032 impose de défaire 033 d'abord (sans perte, voir 6.10.5). Ordre obligatoire :
+**d'abord plus aucun code de BE-MDP-04bis actif, puis le down de 032 API ARRÊTÉE, puis l'image sans BE-MDP-04bis.** Avec BE-MDP-04bis actif pendant ou après
+le down, les comptes retomberaient au prédicat de 0.2.0 (une adresse prouvée à une réinitialisation ferait d'un compte importé un compte du site) ; avec
+l'API en marche pendant le down, une confirmation `email/verify` bloquée par le verrou aurait un `created_at` antérieur à la date de la copie et ne serait pas
+reprise par l'up suivant. Le down ne peut être lancé que par une image qui **contient** 032 (`<etiquette v3>`, celle de la vague 3), comme pour 030 :
+
+1. Contrôle avant (vide attendu ; sinon le down refuserait : voir le message, ne pas supprimer la copie sans comprendre d'où elle vient) :
+   `echo "SELECT to_regclass('rf_backup_users.account_origin_site');" | RO`
+2. **Arrêter l'API et son planificateur** (qu'elle tourne encore en vague 3 ou que l'image précédente ait déjà été remise) : `$DC stop api`.
+3. Défaire 033 puis 032, une à la fois, en vérifiant le nom avant chaque revert, **avec l'image de la vague 3**, par le service `migrate` (seul à porter
+   `MIGRATION_DATABASE_URL`, compte `rf_owner`). L'entrypoint n'a pas de mode `revert` et `revert.js` lit `DATABASE_URL` : on contourne l'entrypoint et on lui
+   donne l'URL du propriétaire :
+```bash
+for want in RetentionIndexes1761500000033 UsersAccountOrigin1761500000032; do
+  last=$(echo "SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1;" | RO)
+  [ "$last" = "$want" ] || { echo "ARRET : derniere migration $last, attendu $want"; break; }
+  TAG=<etiquette v3> $DC run --rm --no-deps --entrypoint sh migrate -c 'DATABASE_URL="$MIGRATION_DATABASE_URL" node dist/scripts/revert.js' || break
+done
+```
+   Sortie attendue : deux fois `Reverted last migration`. Contrôle : `echo "SELECT count(*), obj_description('rf_backup_users.account_origin_site'::regclass, 'pg_class') FROM rf_backup_users.account_origin_site;" | RO`
+   (nombre de comptes du site, date de la copie).
+4. **Puis** démarrer l'image d'avant la vague 3, sans la reconstruire : `TAG=<etiquette precedente> $DC up -d --no-build`. `up` relance `migrate` avec
+   cette image : elle ne connaît ni 031 ni 032 ni 033, sans effet (031 reste appliquée : colonnes NULL que l'ancien code ignore).
+5. **Ne pas toucher** `rf_backup_users.account_origin_site` ni son commentaire. Au redéploiement de la vague 3, l'up de 032 remet `site` aux `id` de la copie
+   et aux comptes créés par l'ancien code après la date de la copie qui répondent au prédicat (Q-V3-10), puis supprime la copie. La copie ne contient que des
+   identifiants. Pendant le retour, `register` doit rester fermé (`SIGNUP_CUTOVER_AT` absente).
+
+#### 6.10.5 Retour de 033 et de 031
+
+- **033** : additive, ordre de retour libre ; la conservation (BE-12) fonctionne sans ses index, plus lentement. Elle est défaite en premier de toute façon
+  (étape 3 ci-dessus). Pour 033 **seule** (index en cause) : même boucle avec `want` réduit à `RetentionIndexes1761500000033` ; l'API peut rester en marche
+  (verrou bref du `DROP INDEX`), mais tout `up` d'une image qui contient 033 la rejoue : la corriger d'abord. Un index invalide se traite plutôt par
+  `DROP INDEX <nom>` puis redéploiement (033 le recrée).
+- **031** : après 033 et 032 (ordre de TypeORM), API arrêtée comme ci-dessus. Contrôle avant : `echo "SELECT to_regclass('rf_backup_trial.account_purge_items_notice');" | RO`
+  (vide attendu). Puis la boucle avec `want` = `PurgeNoticeChannels1761500000031`. La copie n'est créée que si un item porte un horodatage ; en vague 3 aucune
+  passe n'est écrite (essai à blanc seulement, §6.11) : normalement aucune copie et `rf_backup_trial` (partagé avec 026/027) n'est pas touché. L'up suivant
+  rend les horodatages aux items encore présents (un horodatage écrit entre-temps gagne).
+- Retour complet de la vague 3 : 033, 032, 031 dans cet ordre, en une seule boucle (`for want in RetentionIndexes1761500000033 UsersAccountOrigin1761500000032 PurgeNoticeChannels1761500000031`),
+  API arrêtée, puis l'image précédente (étape 4).
+
+Rejoué le 2026-12-09 sur une base de test (port 5452, `recallfarm_v3_devops`) : up jusqu'à 033, requêtes de 6.10.2 et 6.10.3, boucle de revert 033, 032, 031,
+puis up : voir le rapport de la tâche (sortie collée).
+
+### 6.11 Garde-fous de la vague 3 : `TRIAL_ENFORCEMENT` et préavis de purge (à lire avant toute modification du `.env`)
+
+**Ne pas passer `TRIAL_ENFORCEMENT=on` en production.** La vague 3 se déploie avec `TRIAL_ENFORCEMENT` absente ou `off` : les droits sont calculés, rien
+n'est bloqué, les avis de fin d'essai et de lecture seule ne partent pas (la passe compte seulement `rf_account_notices_total{outcome="would_send"}`).
+Depuis BE-03, BE-05 et DI-05, l'API **n'empêche plus** `on` au démarrage (`READ_ONLY_COVERAGE` entièrement branchée) : le seul garde-fou technique est
+`check-env.sh`, qui **refuse** `TRIAL_ENFORCEMENT=on` hors `NODE_ENV` `development`/`test` sans `TRIAL_ENFORCEMENT_ACCORD_PO=<reference>` (référence de
+l'accord écrit, 6 à 64 caractères `A-Z a-z 0-9 . _ / -`, ex. `PO-2027-01-15`), et refuse toute valeur autre que `on`/`off`. Conditions **toutes** requises
+avant d'écrire cette référence :
+1. corrections de la revue globale de la vague 3 **déployées** en production : synchronisation **MAJ-1** et **MAJ-2**, avis de compte **MAJ-3**,
+   **M-1** `POST /v1/reminders/confirm` (« fait » sur un rappel en lecture seule) ;
+2. prérequis du plan (vague 4) : OPS-03, version minimale du mobile (MS-05) ;
+3. **accord écrit du propriétaire du produit**, donné au moment de basculer (sa référence va dans `TRIAL_ENFORCEMENT_ACCORD_PO`, jamais d'avance).
+
+**Aucun envoi réel du préavis de purge.** Le code n'a **aucun déclencheur** : `PurgeNoticeSender.sendRun` (BB-04 b) n'est appelé par aucun planificateur
+ni aucune route ; la commande `accounts:purge-decouverte` ne fait qu'un **essai à blanc** (aucune écriture : ni passe, ni item, ni audit) et refuse
+`--execute`, `--restore` et `--notice`. Essai à blanc en production (lecture seule, rôle applicatif ; le décompte se montre au PO) :
+```bash
+$DC run --rm --no-deps -e TRIAL_GO_LIVE_AT=<date ISO 8601 UTC de mise en ligne de l'essai> api node dist/scripts/purge-decouverte.js --json
+```
+Codes de sortie : 0 fait, 64 usage (variable absente ou illisible), 2 refusé, 1 erreur. `TRIAL_HASH_PEPPER` et `SIGNUP_CUTOVER_AT` viennent du `.env` (service `api`).
+La purge réelle et l'envoi du préavis restent soumis aux conditions du plan (QA-05, SEC-03, OPS-05, Q-ESSAI-16, 18, 19, 21, préavis de 30 jours écoulé,
+décompte montré au PO, accord écrit du PO au moment de lancer) et aux plafonds quotidiens du préavis, **pas encore lus par le code** (voir
+`docs/plan/questions.md`, Q-OPS-V3-01).
+
+**`SIGNUP_CUTOVER_AT` reste absente** (inscription publique fermée) pendant la vague 3 : condition de 032 (6.10.1) et prérequis `accounts:release-phone`.
+
+**Flux Postmark** : les avis `trial_notice`, `read_only_notice` et le préavis `purge_notice_email` partent sur le flux des rappels
+(`POSTMARK_REMINDER_STREAM`, modèle `infra/providers/modeles/postmark.json` 1.2.0). Sur un serveur déjà configuré, ajouter ces trois codes à
+`email.streams.by_template` du connecteur `postmark` de `providers.json` (ou réimporter le modèle) ; sinon ils partiraient sur `outbound`, le flux des liens de connexion.
 
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
@@ -752,6 +958,62 @@ considérer son adresse comme fiable.
 
 **Retour arrière** : `EMAIL_PROVIDER=simulator` (ou retirer la variable) puis `docker compose up -d api` ; les adresses données restent en
 base sans effet tant que personne ne demande `channel: email`.
+
+#### 8.1.1 Flux Postmark des rappels et webhook des accusés (D-14, IN-EM-01) — à faire par l'exploitant
+Les rappels, les alertes, les avis de compte (`trial_notice`, `read_only_notice`) et le préavis de purge (`purge_notice_email`) partent sur un
+**flux Postmark à part** (`POSTMARK_REMINDER_STREAM`, modèle 1.2.0, §6.11) ; les codes et liens de connexion restent
+sur `outbound` : un pic ou des rebonds de rappels ne dégradent jamais la délivrabilité des liens de connexion. Postmark nous dit par webhook
+si un e-mail est remis, rebondi ou refusé : la ligne `outbound_messages` passe à `delivre`, `rebondi` ou `echoue` (`rebondi` = adresse morte
+ou plainte : plus d'e-mail de rappel vers ce compte pendant 30 jours). Cette configuration n'envoie aucun rappel par elle-même (ordonnanceur :
+IN-EM-02 ; aucun rappel par e-mail en production avant SEC-EM-01, BE-EM-03 et la décision Q-D14-04).
+
+1. **Flux chez Postmark** : Servers > (serveur RecallFarm) > Message Streams > Create message stream, type **Transactional**
+   (pas Broadcasts), ID `rappels` (l'ID ne se change plus après création ; 10 flux au plus par serveur).
+2. **Variables** dans `infra/providers/connectors.env` (`chmod 600`, jamais dans `.env`) :
+   ```bash
+   POSTMARK_REMINDER_STREAM=rappels                    # l'ID du flux de l'étape 1 (pas un secret)
+   POSTMARK_WEBHOOK_TOKEN=<sortie de : openssl rand -hex 32>   # secret, 64 caractères
+   ```
+3. **Connecteur** : remplacer le bloc `connectors.postmark` de `providers.json` par le `descriptor` de `infra/providers/modeles/postmark.json`
+   **1.1.0** (il ajoute `inbound_auth`, `email.streams`, `email.dlr` et `MessageStream: "{{stream}}"`). L'API refuse de démarrer si
+   `POSTMARK_REMINDER_STREAM` ou `POSTMARK_WEBHOOK_TOKEN` manque (message en français, nom de la variable seulement).
+4. **Redémarrer** : `docker compose up -d api`.
+5. **Webhooks chez Postmark**, une fois **pour chaque flux** (`outbound` ET `rappels` : un webhook appartient à un seul flux) :
+   Message Streams > (flux) > Webhooks > Add webhook :
+   - URL : `https://<domaine de l'API>/v1/connectors/postmark/dlr?channel=email` (HTTPS seulement) ;
+   - « Add custom header » : nom `X-RecallFarm-Webhook-Token`, valeur = `POSTMARK_WEBHOOK_TOKEN` (Postmark ne signe pas ses
+     webhooks : ce jeton, comparé en temps constant, est la seule preuve que l'appel vient de Postmark) ;
+   - événements : **Delivery**, **Bounce**, **Spam Complaint** seulement (pas Open, Click, Subscription Change) ;
+   - **décocher « Include bounce content »** (et le contenu des plaintes) : `IncludeContent: false`. Le contenu brut du rebond
+     (message d'origine, en-têtes, adresses) ne doit pas nous parvenir : nous ne lisons que `RecordType`, `Type` et `MessageID`.
+   - ne jamais mettre le jeton dans l'URL (pas d'authentification par paramètre d'URL) : les accusés e-mail en GET sont refusés (404).
+6. **Vérifier** : bouton « Send test » du webhook (le message d'essai n'existe pas chez nous : réponse 200 `applied: false`, rien écrit) ;
+   `docker compose logs api | grep "appel entrant refuse"` ne doit rien montrer (sinon le jeton diffère : un 401 n'est **jamais** retenté
+   par Postmark, les accusés seraient perdus). Après les premiers vrais envois, en lecture seule :
+   ```sql
+   SELECT template_code, status, error_code, count(*) FROM outbound_messages
+    WHERE channel = 'email' AND queued_at > now() - interval '24 hours' GROUP BY 1, 2, 3 ORDER BY 1, 2;
+   ```
+   Dans l'activité Postmark, un rappel apparaît sous le flux `rappels`, un code de connexion sous `outbound`.
+7. **Rotation du jeton de webhook, sans perdre d'accusé** (les deux valeurs sont acceptées pendant la bascule) :
+   1. `connectors.env` : `POSTMARK_WEBHOOK_TOKEN_PRECEDENT=<valeur actuelle>` puis `POSTMARK_WEBHOOK_TOKEN=<nouvelle valeur, openssl rand -hex 32>` ;
+   2. `providers.json`, bloc `connectors.postmark.inbound_auth` : ajouter `"previous_value": "${env:POSTMARK_WEBHOOK_TOKEN_PRECEDENT}"` ;
+      `docker compose up -d api` (l'ancienne et la nouvelle valeur passent) ;
+   3. chez Postmark, mettre la nouvelle valeur dans l'en-tête des deux webhooks (outbound et rappels) ;
+   4. retirer `previous_value` de `providers.json` et la variable `POSTMARK_WEBHOOK_TOKEN_PRECEDENT`, puis `docker compose up -d api`.
+   En production, chaque jeton entrant (valeur, valeur précédente) doit faire 32 caractères au moins : sinon l'API refuse de démarrer
+   (« secret entrant trop court », avec l'emplacement, jamais la valeur).
+
+**Avant toute mise à jour de l'API (règle des 32 caractères, contre-revue IN-EM-01)** : une API qui refuse de démarrer après une mise à
+jour est un incident. Vérifier d'abord, sur le serveur, la longueur de chaque jeton `inbound_auth` de type `header` ou `query` de
+`providers.json` (valeur ou variable `${env:}` de `connectors.env`, avec `previous_value`) : 32 caractères au moins, sinon le remplacer
+(`openssl rand -hex 32`) chez le fournisseur ET dans `connectors.env` avant la mise à jour. Une clé HMAC (`secret`) plus courte ne bloque
+pas : avertissement « clé HMAC entrante courte » dans `docker compose logs api`. Si l'API refuse quand même de démarrer : revenir à l'image
+précédente (§ retour arrière), corriger le jeton, redéployer. Vérifié en production le 2026-12-09 : aucun connecteur n'y a d'`inbound_auth`.
+
+**Retour arrière** : remettre le bloc `connectors.postmark` du modèle 1.0.0 (`git show <tag précédent>:infra/providers/modeles/postmark.json`)
+puis `docker compose up -d api` : tout repart sur `outbound`, les accusés reçoivent 404 (Postmark ne les retente pas) ; supprimer les webhooks
+chez Postmark. Les statuts déjà écrits restent dans `outbound_messages`.
 
 ### 8.2 Mot de passe des administrateurs (D-13, ADR-020) : lien d'exploitation puis coupure du code par e-mail
 La console se connecte par **numéro ou adresse + mot de passe** (`POST /v1/auth/login`). Les deux comptes `platform_admin` n'ont pas encore de

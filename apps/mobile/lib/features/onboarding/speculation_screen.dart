@@ -7,6 +7,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/widgets/common.dart';
 import 'onboarding_scaffold.dart';
+import '../usage_events.dart';
 
 /// E01 — choice of speculation(s). Several choices allowed.
 class SpeculationScreen extends ConsumerStatefulWidget {
@@ -48,7 +49,7 @@ class _SpeculationScreenState extends ConsumerState<SpeculationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return OnboardingScaffold(
+    return TrackedScreen('E01', OnboardingScaffold(
       step: 1,
       title: context.tr('onb_spec_title'),
       subtitle: context.tr('onb_spec_subtitle'),
@@ -82,7 +83,7 @@ class _SpeculationScreenState extends ConsumerState<SpeculationScreen> {
                 ref.read(sessionProvider).setSpeculations(specs);
               },
       ),
-    );
+    ));
   }
 
   Widget _tile(BuildContext context, _SpeculationOption o) {

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/analytics/analytics_catalogue.dart';
 import '../../core/api/password_auth_client.dart';
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
@@ -18,6 +19,7 @@ import '../access/access_strings.dart';
 import '../access/account_security.dart';
 import 'consents_screen.dart' show ConsentStore;
 import 'onboarding_scaffold.dart';
+import '../usage_events.dart';
 
 /// Country packs installed on the device (bundled, then pulled from the server).
 final _packsProvider = FutureProvider<List<ParamPack>>((ref) => ref.read(paramsRepositoryProvider).allPacks());
@@ -143,6 +145,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final sync = ref.read(syncEngineProvider);
     final db = ref.read(localDbProvider);
     final params = ref.read(paramsRepositoryProvider);
+    final analytics = ref.read(analyticsProvider);
     final typedName = _name.text.trim();
     final phone = _e164!;
     try {
@@ -183,6 +186,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         language: user['language'] as String?,
       );
       if (me != null) await session.applyMe(me);
+      // ME-05 (EF-ANA-01): `login` {method: otp}; the service stays OFF until the farmer opts in. Never blocks the login.
+      unawaited(() async {
+        try {
+          await analytics.track(AnalyticsEvent.login, {'method': 'otp'});
+        } catch (e, st) {
+          debugPrint('AccountScreen login event: $e\n$st');
+        }
+      }());
       // Consents already given elsewhere (E03 may be skipped): read them before any toggle.
       unawaited(() async {
         try {
@@ -316,7 +327,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final session = ref.watch(sessionProvider);
     _phones = countryPhones(ref.watch(_packsProvider).valueOrNull ?? const <ParamPack>[]);
     final selected = _selected;
-    return OnboardingScaffold(
+    return TrackedScreen('E02', OnboardingScaffold(
       step: 2,
       title: _passwordMode ? context.trM('pwd_title') : context.tr('onb_account_title'),
       subtitle: _passwordMode ? context.trM('pwd_subtitle') : context.tr('onb_account_subtitle'),
@@ -434,6 +445,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
           ],
         ],
       ),
-    );
+    ));
   }
 }

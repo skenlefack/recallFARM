@@ -9,6 +9,7 @@ import { join } from 'path';
 import { DataSource } from 'typeorm';
 import * as XLSX from 'xlsx';
 import { AuditService } from '../audit/audit.service';
+import { ReadOnlyPolicy } from '../billing/read-only';
 import { AccessService, orgSharedFarm } from '../common/access.service';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { SafeFileInterceptor } from '../common/security/multipart';
@@ -44,7 +45,16 @@ export class ImportsExportsController {
     private readonly access: AccessService,
     private readonly params: ParamsService,
     private readonly audit: AuditService,
+    private readonly readOnly: ReadOnlyPolicy,
   ) {}
+
+  /** Read-only mode (ADR-018, DI-05): the rights of the target organisation decide; a multipart form is invisible to the global guard, so it is checked here. */
+  private async assertOrgWritable(organisationId: string): Promise<Organisation> {
+    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: organisationId } });
+    if (!org) throw Errors.notFound('Organisation');
+    await this.readOnly.assertTarget({ organisation: { id: org.id, country: org.country } });
+    return org;
+  }
 
   /** POST /imports — CSV of farmers (phone,name,farm_name,region,speculations); validated, then committed separately. */
   @Post('imports')
@@ -52,6 +62,7 @@ export class ImportsExportsController {
   @UseInterceptors(SafeFileInterceptor('file', 5 * 1024 * 1024))
   async create(@CurrentUser() user: AuthUser, @Body() dto: ImportDto, @UploadedFile() file?: { buffer: Buffer }) {
     await this.access.assertOrgManager(user, dto.organisation_id);
+    const org = await this.assertOrgWritable(dto.organisation_id);
     const text = file?.buffer?.toString('utf8') ?? dto.csv;
     const isXlsx = file?.buffer && (file as any).originalname?.endsWith('.xlsx');
     if (!text && !isXlsx) throw Errors.validation({ file: 'fichier CSV ou XLSX requis (champ file ou csv)' });
@@ -85,7 +96,6 @@ export class ImportsExportsController {
     const missing = REQUIRED_COLUMNS.filter((c) => !header.includes(c));
     if (records.length && missing.length) throw Errors.validation({ file: `colonnes manquantes : ${missing.join(', ')}` });
     // National numbers are completed with the calling code of the cooperative's country pack (never a coded one).
-    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: dto.organisation_id } });
     const countryPhone = await this.params.countryPhone(org?.country);
     const errors: Array<{ row: number; field: string; message: string }> = [];
     const rows: Array<Record<string, unknown>> = [];
@@ -125,15 +135,15 @@ export class ImportsExportsController {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
     const actor = await this.access.assertOrgManager(user, job.organisation_id!);
+    // Idempotent replay first: an import already committed answers the same way, read-only mode or not.
     if (job.status === 'importe') return { job_id: job.id, status: job.status, created: 0, updated: 0, skipped: job.rows.length, created_farms: 0, already_committed: true };
+    const org = await this.assertOrgWritable(job.organisation_id!);
     let created = 0;
     let linked = 0;
     let skipped = 0;
     let updated = 0;
     // Imported farms take the country of the cooperative and the currency of that country's pack
     // (same rule as farms.upsert), never a coded country or currency.
-    const org = await this.ds.getRepository(Organisation).findOne({ where: { id: job.organisation_id! } });
-    if (!org) throw Errors.notFound('Organisation');
     const pays = (await this.params.publishedPacks()).find((p) => p.doc.pack === `pays.${org.country}`);
     const currency = typeof pays?.doc.currency === 'string' ? pays.doc.currency : null;
     if (!currency) throw Errors.validation({ country: `aucune devise connue pour le pays ${org.country}` });
@@ -187,6 +197,7 @@ export class ImportsExportsController {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
     const actor = await this.access.assertOrgManager(user, job.organisation_id!);
+    // Cancelling a wrong import within 24 h stays allowed in read-only mode: it only removes what the import created (Q-V3-18, ADR-018).
     if (job.status !== 'importe') throw Errors.validation({ status: 'import non encore commite ou deja annule' });
     const committedAt = job.committed_at ?? job.created_at;
     const hoursElapsed = (Date.now() - new Date(committedAt).getTime()) / (1000 * 60 * 60);

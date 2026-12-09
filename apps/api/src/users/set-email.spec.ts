@@ -56,6 +56,16 @@ describe('accounts:set-email', () => {
     expect(line).toContain('--execute --operator');
   });
 
+  it('C25 (ADR-022) : un changement d adresse remet la preuve de l adresse a NULL (email_verified_at), dans la meme requete que l adresse', async () => {
+    const { db, calls } = fakeDb([{ ...OTHER, id: 'd0000000-0000-4000-8000-000000000004', phone: '+237690000004', email: 'ancienne@ferme.cm' }]);
+    const o = await setAccountEmail(db, { phone: '+237690000004', email: 'nouvelle@ferme.cm', execute: true, operator: 'ops' });
+    expect(o.status).toBe('updated');
+    const update = calls.find((c) => c.sql.startsWith('UPDATE users SET email'));
+    expect(update?.sql).toBe('UPDATE users SET email = $1, email_verified_at = NULL, updated_at = now() WHERE id = $2');
+    const audit = calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'));
+    expect(JSON.parse(audit?.params?.[1] as string)).toMatchObject({ field: 'email', proof_cleared: true });
+  });
+
   it('--execute sans --operator valide : refuse avant toute requete', async () => {
     const { db, calls } = fakeDb([{ ...ADMIN }]);
     for (const operator of [undefined, '', 'x', 'a@b.cm', 'nom\ninjecte', 'z'.repeat(65)])
@@ -73,7 +83,7 @@ describe('accounts:set-email', () => {
     expect(sqls()).toEqual(['BEGIN', 'SELECT', 'SELECT', 'UPDATE', 'UPDATE', 'INSERT', 'COMMIT']);
     const audit = calls.find((c) => c.sql.startsWith('INSERT INTO audit_log'));
     expect(audit?.sql).toContain("'users', $1, 'update', NULL, 'exploitation'");
-    expect(audit?.params).toEqual([ADMIN.id, JSON.stringify({ field: 'email', replaced: false, source: 'accounts:set-email', operator: 'ops-1' })]);
+    expect(audit?.params).toEqual([ADMIN.id, JSON.stringify({ field: 'email', replaced: false, proof_cleared: true, source: 'accounts:set-email', operator: 'ops-1' })]);
     expect(JSON.stringify(audit)).not.toMatch(/serge|690000001/i);
     expect(o.email_to_check).toBeUndefined();
     expect(describeOutcome(o)).toBe(`accounts:set-email : compte ${ADMIN.id} (+23769••••01) -> s***@m***.cm, ligne d'audit ecrite`);
@@ -84,7 +94,7 @@ describe('accounts:set-email', () => {
     const o = await setAccountEmail(db, { phone: ADMIN.phone, email: 'neuf@nouveau.cm', execute: true, operator: 'ops-1' });
     expect(o.previous_masked).toBe('v***@a***.org');
     expect(describeOutcome(o)).toContain('(remplace v***@a***.org)');
-    expect(calls.find((c) => c.sql.startsWith('INSERT'))?.params?.[1]).toBe(JSON.stringify({ field: 'email', replaced: true, source: 'accounts:set-email', operator: 'ops-1' }));
+    expect(calls.find((c) => c.sql.startsWith('INSERT'))?.params?.[1]).toBe(JSON.stringify({ field: 'email', replaced: true, proof_cleared: true, source: 'accounts:set-email', operator: 'ops-1' }));
   });
 
   it('meme adresse (casse comprise) : rien a faire, rien ecrit', async () => {

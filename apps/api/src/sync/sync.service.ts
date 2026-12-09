@@ -18,6 +18,10 @@ import { dbOf, TxContext } from '../common/tx-context';
 import { Semaphore } from '../common/semaphore';
 import { MetricsService } from '../metrics/metrics.service';
 import { ExpenseInput, MovementInput, SaleInput, StockSalesService } from '../stock-sales/stock-sales.service';
+import { ReadOnlyPolicy } from '../billing/read-only';
+import { RemindersService } from '../health/reminders.service';
+import { SubjectsService } from '../health/subjects.service';
+import { GateVerdict, SyncHeldEntry, SyncWriteGate } from './sync-write-gate';
 
 export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
 export const PULL_ENTITIES = [...PUSH_ENTITIES, 'reminders', 'alerts', 'params'] as const;
@@ -49,7 +53,11 @@ export interface PushChange {
 type Outcome =
   | { kind: 'applied'; entry: { id: string; sync_version: number; server_fields?: Record<string, unknown> } }
   | { kind: 'conflict'; entry: { id: string; server_data: unknown; merged_data: unknown } }
-  | { kind: 'rejected'; entry: { id: string; error: unknown } };
+  | { kind: 'rejected'; entry: { id: string; error: unknown } }
+  /** Aimed at a farm in read-only (BE-03): not applied, not rejected, no receipt; the device keeps it and resends it after payment. */
+  | { kind: 'held'; entry: SyncHeldEntry };
+
+const PASS: GateVerdict = { kind: 'pass' };
 
 /**
  * What sync_receipts keeps for an idempotent replay: no row data, only identifiers, the version acknowledged and the
@@ -183,7 +191,32 @@ export class SyncService {
     private readonly params: ParamsService,
     private readonly metrics: MetricsService,
     private readonly audit: AuditService,
+    private readonly readOnly: ReadOnlyPolicy,
+    private readonly reminders: RemindersService,
+    private readonly subjects: SubjectsService,
   ) {}
+
+  /**
+   * Read-only gate of this push (BE-03), only when TRIAL_ENFORCEMENT is on (off: nothing read, the push is unchanged). [now] = server time of the
+   * reception, the only clock of the replay window (the device's is never trusted).
+   */
+  private gate(user: AuthUser, now: Date): SyncWriteGate | null {
+    if (!this.readOnly.enforced) return null;
+    return new SyncWriteGate(
+      {
+        policy: this.readOnly,
+        access: this.access,
+        subjects: this.subjects,
+        reminders: this.reminders,
+        params: this.params,
+        row: (entity, id) => this.row(entity, id),
+        rows: (entity, ids) => this.db.query(`SELECT * FROM ${TABLE[entity]} WHERE id = ANY($1::uuid[])`, [ids]),
+        query: (sql, params) => this.db.query(sql, params),
+      },
+      user,
+      now,
+    );
+  }
 
   private get db() {
     return dbOf(this.ds);
@@ -215,6 +248,7 @@ export class SyncService {
   private async pushLeased(user: AuthUser, deviceId: string, changes: PushChange[]) {
     // One push at a time per (user, device), by lease in a table: no connection is held while the push runs, and a second
     // push (retry sent while the first attempt is still running, 2G) is answered at once with 409 SYNC-BUSY.
+    const received = new Date();
     const lease: Lease = { userId: user.id, deviceId, owner: randomUUID(), until: 0, renewAt: 0 };
     if (!(await this.acquireLease(lease))) throw this.busy('Une synchronisation de cet appareil est déjà en cours');
     try {
@@ -223,14 +257,19 @@ export class SyncService {
         const applied: Array<{ id: string; sync_version: number; server_fields?: Record<string, unknown> }> = [];
         const conflicts: Array<{ id: string; server_data: unknown; merged_data: unknown }> = [];
         const rejected: Array<{ id: string; error: unknown }> = [];
+        const held: SyncHeldEntry[] = [];
+        // One gate for the whole push: one decision per distinct farm (organisation, account) and action.
+        const gate = this.gate(user, received);
         for (let i = 0; i < changes.length; i += SEGMENT) {
-          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease, i === 0)) {
+          for (const o of await this.segment(user, deviceId, changes.slice(i, i + SEGMENT), lease, i === 0, gate)) {
             if (o.kind === 'applied') applied.push(o.entry);
             else if (o.kind === 'conflict') conflicts.push(o.entry);
+            else if (o.kind === 'held') held.push(o.entry);
             else rejected.push(o.entry);
           }
         }
-        return { applied, conflicts, rejected, server_version: await this.serverVersion() };
+        if (held.length) this.logger.log(`push ${user.id}/${deviceId} : ${held.length} changement(s) retenu(s) en lecture seule`);
+        return { applied, conflicts, rejected, held, server_version: await this.serverVersion() };
       });
     } finally {
       await this.releaseLease(lease);
@@ -296,10 +335,12 @@ export class SyncService {
    * Applies a segment of changes in order. The receipts of the segment are read with one query; each change is acknowledged by its
    * own receipt right after it is applied (window "applied without receipt" = one change). An infrastructure error stops the push.
    */
-  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease, firstSegment: boolean): Promise<Outcome[]> {
+  private async segment(user: AuthUser, deviceId: string, changes: PushChange[], lease: Lease, firstSegment: boolean, gate: SyncWriteGate | null): Promise<Outcome[]> {
     // The first segment follows acquireLease, which has just extended the lease.
     let hold = !firstSegment;
     const receipts = await this.loadReceipts(user, deviceId, changes);
+    // Read-only gate: the rows of the segment's new changes in one query per entity (not one per change).
+    await gate?.prefetch(changes.filter((c) => (PUSH_ENTITIES as readonly string[]).includes(c.entity) && !receipts.has(`${c.id}:${c.client_rev}`)));
     const outcomes: Outcome[] = [];
     const seen = new Map<string, number>();
     for (const [i, ch] of changes.entries()) {
@@ -321,7 +362,7 @@ export class SyncService {
         await this.holdLease(lease);
         hold = false;
       }
-      const outcome = await this.one(user, deviceId, ch, lease);
+      const outcome = await this.one(user, deviceId, ch, lease, gate);
       outcomes.push(outcome);
       // Counted at each change, as soon as it is settled (its own transaction): a later failure (SYNC-BUSY, 503) never
       // hides what is already committed. A duplicate of the same batch (`earlier`) is not counted twice; a replay is "replayed".
@@ -377,7 +418,7 @@ export class SyncService {
    * receipt commit or roll back together. An infrastructure failure at any point leaves nothing behind, so the device's
    * resend is applied once (a journal merge cannot be counted twice).
    */
-  private async one(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Outcome> {
+  private async one(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease, gate: SyncWriteGate | null = null): Promise<Outcome> {
     const state = { existed: true };
     const stuckKey = this.stuckKey(user, deviceId, ch);
     if ((this.stuck.get(stuckKey)?.n ?? 0) >= STUCK_AFTER) {
@@ -390,6 +431,9 @@ export class SyncService {
       if (!(PUSH_ENTITIES as readonly string[]).includes(ch.entity)) {
         throw Errors.validation({ entity: `entité non modifiable par synchronisation : ${ch.entity}` });
       }
+      // Read-only (BE-03): decided before any transaction; a held change takes no slot, writes nothing and leaves no receipt.
+      const verdict = gate ? await gate.check(ch) : PASS;
+      if (verdict.kind === 'held') return { kind: 'held', entry: verdict.entry };
       if (!(await this.slots.acquire(config().syncTxWaitMs))) {
         // Saturated by other pushes: 503 + Retry-After before touching anything (what was acknowledged stays acknowledged).
         throw new ServiceUnavailableException('Service momentanément saturé');
@@ -397,7 +441,12 @@ export class SyncService {
       let done: { result: Outcome; after: () => Promise<void> };
       try {
         done = await TxContext.transaction(this.ds, async () => {
-          const pending = ch.op === 'delete' ? await this.remove(user, deviceId, ch, lease) : await this.upsert(user, deviceId, ch, state, lease);
+          const pending =
+            verdict.kind === 'no_effect'
+              ? this.unchanged(ch, verdict.existing)
+              : ch.op === 'delete'
+                ? await this.remove(user, deviceId, ch, lease)
+                : await this.upsert(user, deviceId, ch, state, lease, verdict.kind === 'rappel_fait' ? verdict : null);
           return this.settle(user, deviceId, ch, pending, lease);
         });
       } finally {
@@ -560,12 +609,33 @@ export class SyncService {
     }
   }
 
-  private async upsert(user: AuthUser, deviceId: string, ch: PushChange, state: { existed: boolean }, lease: Lease): Promise<Pending> {
+  /** Acknowledges [ch] with the row as it stands (nothing written): same id already recorded by a reminder confirmation, in read-only (BE-03). */
+  private unchanged(ch: PushChange, existing: Record<string, unknown>): Pending {
+    return { kind: 'applied', rowId: ch.id, entity: ch.entity, sent: ch.data ?? {}, before: existing };
+  }
+
+  /**
+   * [reminderStep]: read-only, the act closes this open step (rappel_fait, BE-03). The open reminder row of the step, if any, is confirmed via `sync`
+   * in the same transaction as the act (the recomputation then finds it closed); a row that appeared meanwhile is acknowledged without writing.
+   */
+  private async upsert(
+    user: AuthUser,
+    deviceId: string,
+    ch: PushChange,
+    state: { existed: boolean },
+    lease: Lease,
+    reminderStep: { step: string; disease: string; protocol: string | null } | null = null,
+  ): Promise<Pending> {
     const raw = { ...(ch.data ?? {}) };
     for (const k of [...SERVER_FIELDS, ...(DERIVED[ch.entity] ?? [])]) delete raw[k];
     const opts = { deviceId, clientRev: ch.client_rev };
     const existing = await this.row(ch.entity, ch.id);
     state.existed = !!existing;
+    if (reminderStep && existing) {
+      // Recorded by POST /reminders/{id}/confirm between the gate and this transaction: the same act, acknowledged as it stands.
+      await this.access.farm(user, existing.farm_id as string, 'read');
+      return this.unchanged(ch, existing);
+    }
     // Never merge with, nor answer from, a row of a farm the caller cannot access.
     if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, writeActionOf(ch.entity));
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
@@ -615,6 +685,14 @@ export class SyncService {
       return { kind: 'conflict', id: ch.id, rowId: id, entity: ch.entity, serverData: existing };
     }
     this.assertLease(lease);
+    if (reminderStep) {
+      await this.db.query(
+        `UPDATE reminders SET status = 'confirme', confirmed_at = now(), confirmed_by = $4, confirmed_via = 'sync', health_event_id = $5
+          WHERE subject_type = $1 AND subject_id = $2 AND step = $3 AND disease = $6 AND ($7::text IS NULL OR protocol_code = $7)
+            AND status IN ('a_venir','envoye')`,
+        [data.subject_type, data.subject_id, reminderStep.step, user.id, ch.id, reminderStep.disease, reminderStep.protocol],
+      );
+    }
     // The log of the same subject and date was read above (daily logs only): the journal does not read it again.
     const id = await this.apply(user, ch.entity, data, opts, { existing: existing ?? null, ...(sameKey ? { bySubjectDate: other } : {}) });
     return { kind: 'applied', rowId: id, entity: ch.entity, sent: ch.data ?? {}, before: existing ?? null };

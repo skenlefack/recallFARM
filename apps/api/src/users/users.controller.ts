@@ -1,9 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiForbiddenResponse, ApiTooManyRequestsResponse, ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiExtraModels, ApiForbiddenResponse, getSchemaPath, ApiTooManyRequestsResponse, ApiAcceptedResponse, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { PageQuery } from '../common/pagination';
 import type { Request, Response } from 'express';
 import { Throttle } from '@nestjs/throttler';
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { Errors } from '../common/errors';
 import { config } from '../config';
@@ -11,7 +11,7 @@ import { AuthPasswordService } from './auth-password.service';
 import { ChangePasswordDto, IdentifierDto, RAW_PASSWORD_GUARD, LoginDto, PasswordResetDto, PasswordResetView, SentView } from './auth-password.dto';
 import { AuthService, OTP_CHANNELS, OtpChannel } from './auth.service';
 import { DATA_REGISTRY } from './data-registry';
-import { CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
+import { CLIENT_CONSENT_CHANNELS, CONSENT_CHANNELS, CONSENT_SCOPES, EXPORT_CSV_TABLES, UsersService } from './users.service';
 
 export class OtpRequestDto {
   @ApiProperty({ example: '+237690000001' }) @IsString() @MaxLength(20) phone: string;
@@ -48,6 +48,29 @@ export class PatchMeDto {
   @ApiPropertyOptional({ enum: ['fr', 'en'] }) @IsOptional() @IsIn(['fr', 'en', 'wo', 'bm', 'dyu', 'ff', 'mos', 'ln', 'sw', 'sg', 'ewo', 'mg']) language?: string;
   @ApiPropertyOptional() @IsOptional() @Matches(/^[A-Z]{3}$/) default_currency?: string;
   @ApiPropertyOptional({ example: 'SN', description: 'Pays du compte (ISO 3166 alpha-2) : un pack pays publie' }) @IsOptional() @Matches(/^[A-Z]{2}$/) country?: string;
+  @ApiPropertyOptional({
+    description: 'EF-ANA-01 (analytique-usage 0.1.0) : true, plus aucun evenement de mesure d usage enregistre pour ce compte (403 ANALYTICS-OPT-OUT) ; false, reprise. Modele de refus (defaut false).',
+  })
+  @ValidateIf((_, v) => v !== undefined) // null is refused (422), never written to a NOT NULL column
+  @IsBoolean()
+  analytics_opt_out?: boolean;
+}
+
+/** PurgeNoticeView (inscription-essai 0.5.0, BE-14) : preavis de suppression du compte gratuit en cours. Aucune donnee du compte, aucun motif. */
+export class PurgeNoticeView {
+  @ApiProperty({
+    format: 'uuid',
+    pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    description: 'Passe de purge (account_purge_runs.id) : a renvoyer tel quel dans POST /v1/me/purge-notice/seen.',
+  })
+  run_id: string;
+  @ApiProperty({
+    format: 'date',
+    pattern: String.raw`^\d{4}-\d{2}-\d{2}$`,
+    example: '2027-01-15',
+    description: 'Date metier (YYYY-MM-DD, fuseau du pays du compte) avant laquelle le compte ne sera pas supprime : (notice_sent_at, ou maintenant) + notice.days_before jours.',
+  })
+  delete_not_before: string;
 }
 
 export class ExportQuery {
@@ -65,7 +88,13 @@ export class ConsentDto {
   @ApiProperty({ example: '2026-10' }) @IsString() @MaxLength(40) text_version: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() organisation_id?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() farm_id?: string;
-  @ApiPropertyOptional({ enum: CONSENT_CHANNELS }) @IsOptional() @IsIn(CONSENT_CHANNELS) channel?: string;
+  @ApiPropertyOptional({
+    enum: CLIENT_CONSENT_CHANNELS,
+    description: 'Canal declare par le client (defaut app). web est ecrit par le serveur seulement (creation d un compte par le site) : refuse ici (422 fields.channel).',
+  })
+  @IsOptional()
+  @IsIn(CLIENT_CONSENT_CHANNELS)
+  channel?: string;
 }
 
 /** A consent line (dossier 03, EF-CON-01). */
@@ -195,6 +224,21 @@ export class MeController {
   ) {}
 
   @Get()
+  @ApiExtraModels(PurgeNoticeView)
+  @ApiOkResponse({
+    description: 'Profil du compte (id, phone, name, language, country, default_currency, platform_roles, has_password, phone_verified, email_verified, memberships, farms, entitlements) et purge_notice (BE-14).',
+    schema: {
+      type: 'object',
+      additionalProperties: true,
+      required: ['purge_notice'],
+      properties: {
+        purge_notice: {
+          oneOf: [{ $ref: getSchemaPath(PurgeNoticeView) }, { type: 'null' }],
+          description: 'Preavis de suppression du compte gratuit en cours (x-purge-notice-source) ; null hors preavis ou si le compte est devenu actif pendant le preavis.',
+        },
+      },
+    },
+  })
   me(@CurrentUser() u: AuthUser) {
     return this.users.me(u.id);
   }

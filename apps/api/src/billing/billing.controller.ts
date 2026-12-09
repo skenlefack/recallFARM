@@ -11,7 +11,7 @@ import { globalValidationPipe } from '../common/validation-options';
 import { config } from '../config';
 import { BillingService, parseCapabilities } from './billing.service';
 import { CheckoutThrottlerGuard } from './checkout-throttler.guard';
-import { BILLING_EXTRA_MODELS, CheckoutConflictView, CheckoutResultView, CurrentSubscriptionView, ErrorView, PaymentView, PlansView } from './billing.views';
+import { BILLING_EXTRA_MODELS, CheckoutConflictView, CheckoutResultView, CurrentSubscriptionV2View, ErrorView, PaymentView, PlansView } from './billing.views';
 
 export class CheckoutDto {
   @ApiPropertyOptional({
@@ -119,7 +119,7 @@ export class BillingController {
   }
 
   @ApiBearerAuth()
-  @ApiOkResponse({ type: CurrentSubscriptionView })
+  @ApiOkResponse({ type: CurrentSubscriptionV2View })
   @Get('subscriptions/current')
   current(@CurrentUser() user: AuthUser, @Query() q: CurrentSubQuery) {
     return this.billing.current(user, q.account_type, q.account_id);

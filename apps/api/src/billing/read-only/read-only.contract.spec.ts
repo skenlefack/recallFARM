@@ -10,7 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC } from '../../common/auth';
 import { reloadConfig } from '../../config';
 import { READ_ONLY_ACTIONS } from '../../params/engine/entitlements';
-import { ALLOWED_WRITES, isExempt, normalisePath, OUT_OF_POLICY_PREFIXES, SERVICE_LEVEL, WRITE_METHODS } from './read-only.constants';
+import { ALLOWED_WRITES, CONDITIONAL_EXEMPTIONS, isExempt, normalisePath, OUT_OF_POLICY_PREFIXES, SERVICE_LEVEL, WRITE_METHODS } from './read-only.constants';
 import { ReadOnlyGuard } from './read-only.guard';
 import { ReadOnlyPolicy } from './read-only.policy';
 
@@ -23,7 +23,7 @@ interface Rule {
   path: string;
   fields?: readonly string[];
 }
-const fragment: { 'x-read-only-policy': { allowed_writes: Rule[]; public_writes: Rule[]; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }>; write_inventory: { refused: string[] } } } = JSON.parse(
+const fragment: { 'x-read-only-policy': { conditional_exemptions: Rule[]; allowed_writes: Rule[]; public_writes: Rule[]; out_of_policy: Array<{ prefix: string }>; allowed_actions: Array<{ action: string }>; write_inventory: { refused: string[] } } } = JSON.parse(
   readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'docs', 'contracts', 'inscription-essai.openapi.json'), 'utf8'),
 );
 const policy = fragment['x-read-only-policy'];
@@ -38,10 +38,10 @@ const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.j
 
 /**
  * The routes of the contract that openapi.json does not carry yet (other agents add them); the test fails when one arrives, so the list never rots.
- * Still to deliver: me/email (BE-01), me/purge-notice/seen (BB-04). Arrived (removed from the list): register, email/verify,
- * email/resend (BE-MDP-07, feat/P1.4-v2-elevage), me/trial (BE-09, feat/P1.4-v2-branchement).
+ * Still to deliver: me/email (BE-01). Arrived (removed from the list): register, email/verify,
+ * email/resend (BE-MDP-07, feat/P1.4-v2-elevage), me/trial (BE-09, feat/P1.4-v2-branchement), me/purge-notice/seen (BB-04 c, feat/P1.4-v3-economie).
  */
-const NOT_YET_IN_OPENAPI = new Set(['POST /v1/me/email', 'POST /v1/me/purge-notice/seen']);
+const NOT_YET_IN_OPENAPI = new Set(['POST /v1/me/email']);
 
 /** The single category of the contract (write_inventory) of a write of openapi.json. */
 function categoryOf(method: string, path: string): 'allowed' | 'public' | 'out_of_policy' | 'refused' | 'unclassified' {
@@ -91,6 +91,13 @@ describe('the code lists and the contract x-read-only-policy (write_inventory)',
     for (const k of NOT_YET_IN_OPENAPI) expect([k, inOpenapi.has(k)]).toEqual([k, false]);
   });
 
+  it('BB-07-bis: the conditional exemptions of the code are those of the contract (closed list: the replay of an import commit), and never an unconditional exception', () => {
+    expect(CONDITIONAL_EXEMPTIONS.map((e) => key(e.method, e.path))).toEqual(policy.conditional_exemptions.map((e) => key(e.method, e.path)));
+    for (const e of CONDITIONAL_EXEMPTIONS) expect(ALLOWED_WRITES.some((w) => w.method === e.method && w.path === e.path)).toBe(false);
+    expect(isExempt('POST', '/v1/imports/{id}/cancel', {})).toBe(true);
+    expect(isExempt('POST', '/v1/imports/{id}/commit', { status: 'importe' })).toBe(false);
+  });
+
   it('the prefixes out of policy, the service-level route and the permitted actions are those of the contract', () => {
     expect([...OUT_OF_POLICY_PREFIXES]).toEqual(policy.out_of_policy.map((p) => p.prefix));
     // service-level routes are in the refused list of the contract (they are decided per change by their service, never as a whole)
@@ -98,8 +105,11 @@ describe('the code lists and the contract x-read-only-policy (write_inventory)',
     expect(policy.allowed_actions.map((a) => a.action)).toEqual([...READ_ONLY_ACTIONS]);
   });
 
-  it('PATCH /v1/me is exempt for language and name only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
+  it('PATCH /v1/me is exempt for language, name and analytics_opt_out (BB-07) only: any other field (country, default_currency), or an extra one, leaves the exception', () => {
     expect(isExempt('PATCH', '/v1/me', { language: 'en' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: false, language: 'fr' })).toBe(true);
+    expect(isExempt('PATCH', '/v1/me', { analytics_opt_out: true, country: 'SN' })).toBe(false);
     expect(isExempt('PATCH', '/v1/me', { name: 'A', language: 'fr' })).toBe(true);
     expect(isExempt('PATCH', '/v1/me', {})).toBe(true);
     expect(isExempt('PATCH', '/v1/me', { country: 'SN' })).toBe(false);

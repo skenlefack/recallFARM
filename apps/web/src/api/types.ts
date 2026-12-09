@@ -273,8 +273,19 @@ export interface Subscription {
   grace_until?: ISODateTime | null;
   account_type?: 'user' | 'organisation';
   account_id?: UUID;
-  entitlements?: { source?: { account_type?: 'user' | 'organisation' | 'none'; account_id?: UUID | null } };
+  /** Pays de l'abonnement (BB-08) ; absent tant que l'API ne le sert pas. */
+  country?: string | null;
+  entitlements?: {
+    source?: { account_type?: 'user' | 'organisation' | 'none'; account_id?: UUID | null };
+    /** EntitlementsView (inscription-essai 0.5.0). */
+    status?: 'essai' | 'actif' | 'grace' | 'lecture_seule' | 'gratuit';
+    read_only?: boolean;
+    read_only_reason?: ReadOnlyReason | null;
+    trial?: { last_day: string; expires_at?: ISODateTime; duration_days?: number; timezone?: string } | null;
+  };
 }
+
+export type ReadOnlyReason = 'essai_termine' | 'abonnement_termine' | 'aucun_droit';
 
 /** Code d'un moyen de paiement declare dans le pack pays (GET /plans -> payment_methods). */
 export type PaymentMethod = string;

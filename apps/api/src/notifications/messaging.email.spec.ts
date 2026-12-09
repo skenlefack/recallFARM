@@ -79,7 +79,8 @@ describe('MessagingService: e-mail channel', () => {
     const { svc, saved, metrics } = service(mail);
     const row = await svc.send(OTP);
     expect(mail.calls).toHaveLength(1);
-    expect(mail.calls[0].message).toEqual({ to: ADDRESS, subject: OTP.subject, text: OTP.text });
+    // The template code travels with the message: the adapter chooses the provider stream from it (IN-EM-01).
+    expect(mail.calls[0].message).toEqual({ to: ADDRESS, subject: OTP.subject, text: OTP.text, template_code: 'otp_email' });
     expect(mail.calls[0].opts?.message_id).toBe(saved[0].id);
     expect(saved[0]).toMatchObject({ channel: 'email', recipient_phone: OTP.phone, recipient_user_id: OTP.user_id, template_code: 'otp_email', status: 'en_file', provider: 'courriel', body: null });
     expect(row).toMatchObject({ status: 'envoye', provider_ref: 'pm-1', error_code: null });

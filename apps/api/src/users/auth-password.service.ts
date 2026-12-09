@@ -1,13 +1,18 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Counter } from 'prom-client';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuthUser } from '../common/auth';
+import { isSiteAccount } from '../common/site-account';
 import { AppError, Errors } from '../common/errors';
 import { normaliseEmail, SIGNUP_LIMITS } from '../common/security/signup-identity';
 import { E164, isEmailAddress, maskEmail, normalisePhone, phoneFormatError, renderTemplate } from '../common/text';
 import { config } from '../config';
 import { User } from '../database/entities';
 import { MessagingService } from '../notifications/messaging.service';
+import { KvService } from '../common/kv.service';
+import { MetricsService } from '../metrics/metrics.service';
+import { ParamsService } from '../params/params.service';
 import { AuditService } from '../audit/audit.service';
 import { AUTH_EMAILS, AuthEmailCode, FORGOT_PATH, MailLang } from './auth-emails';
 import { AuthLimits, subjectKey } from './auth-limits';
@@ -15,6 +20,7 @@ import { AuthService } from './auth.service';
 import { hashLinkToken, LINK_TTL_S, linkUrl, newLinkToken, publicAppBase } from './link-tokens';
 import { PasswordHasher } from './password-hasher.service';
 import { assertPasswordPolicy } from './password-policy';
+import { guardedTrial, TRIAL_STARTER, TrialStarter } from './trial-starter';
 
 export type Identifier = { kind: 'phone' | 'email'; value: string };
 
@@ -48,9 +54,47 @@ interface AccountRow {
   phone_verified_at: Date | null;
   email_verified_at: Date | null;
   created_at: Date;
+  /** ADR-022 : 'site' (cree par email/verify) | 'hors_site'. */
+  account_origin: string;
 }
 
-const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at, created_at`;
+const COLUMNS = `id, phone, email, locale, country, account_status, password_hash, phone_verified_at, email_verified_at, created_at, account_origin`;
+
+/** Gabarit de pack du SMS « mot de passe change » (x-sms.auth_password_changed, global.core 1.4.0, MP-06). */
+export const PASSWORD_CHANGED_SMS = 'auth_password_changed';
+/**
+ * M-4 (revue securite) : au plus 3 SMS « mot de passe change » par compte et par 24 h glissantes (cle KV par compte). Au-dela, aucun SMS (le
+ * changement reste fait, l'e-mail d'avis part comme avant), compteur rf_auth_notice_capped_total{template}. Borne le cout et le harcelement d'un
+ * numero par des reinitialisations repetees.
+ */
+export const PASSWORD_CHANGED_SMS_CAP = Object.freeze({ max: 3, windowMs: 24 * 3_600_000 });
+
+/**
+ * Regle du lien de reinitialisation par e-mail (Q-MDP-18, C24 ; auth-mot-de-passe 0.4.0) : adresse verifiee, OU compte d'avant l'inscription P1.4
+ * (created_at < SIGNUP_CUTOVER_AT ; variable absente : aucun compte « d'avant ») dont le NUMERO est prouve. Un compte sans aucune preuve ne recoit
+ * aucun lien. Meme regle en SQL : RESET_LINK_SQL (relue par reset pour un lien delivery = email).
+ */
+export function resetLinkAllowed(u: Pick<AccountRow, 'email_verified_at' | 'phone_verified_at' | 'created_at'>, cutover: Date | null): boolean {
+  return u.email_verified_at !== null || (cutover !== null && u.phone_verified_at !== null && u.created_at.getTime() < cutover.getTime());
+}
+
+/** `resetLinkAllowed` en SQL sur une ligne `users` (alias `u`), la bascule en parametre (timestamptz ou NULL). */
+export const RESET_LINK_SQL = (cutoverParam: string): string =>
+  `(u.email_verified_at IS NOT NULL OR (${cutoverParam}::timestamptz IS NOT NULL AND u.phone_verified_at IS NOT NULL AND u.created_at < ${cutoverParam}::timestamptz))`;
+
+/** Compte dont le mot de passe vient de changer (reset ou changement connecte) : ce que lit afterChange. */
+interface ChangedAccount {
+  id: string;
+  phone: string;
+  email: string | null;
+  locale: string;
+  country: string;
+  account_origin: string;
+  phone_verified_at: Date | null;
+}
+
+/** Lignes touchees d'un UPDATE ... RETURNING par TypeORM (driver pg : `[lignes, nombre]`). */
+const touched = (res: unknown): number => (Array.isArray(res) && Array.isArray(res[0]) ? res[0].length : 0);
 const INACTIVE = ['cloture', 'suspendu'];
 
 const invalidCredentials = () =>
@@ -66,6 +110,10 @@ const linkInvalid = () => Errors.business('AUTH-LINK-INVALID', "Ce lien n'est pl
 @Injectable()
 export class AuthPasswordService {
   private readonly logger = new Logger('AuthPassword');
+  /** rf_auth_notice_failures_total{template} : avis de compte non envoye (gabarit de pack absent, envoi en echec). */
+  private readonly noticeFailures: Counter<'template'>;
+  /** rf_auth_notice_capped_total{template} : avis SMS non envoye, plafond par compte atteint (M-4). */
+  private readonly noticeCapped: Counter<'template'>;
 
   constructor(
     private readonly ds: DataSource,
@@ -74,7 +122,23 @@ export class AuthPasswordService {
     private readonly auth: AuthService,
     private readonly messaging: MessagingService,
     private readonly audit: AuditService,
-  ) {}
+    private readonly params: ParamsService,
+    private readonly metrics: MetricsService,
+    private readonly kv: KvService,
+    /** Preuve tardive de l'adresse au reset (recordProof, x-trial-start.fingerprints.later_proof) ; absent (branche isolee) : rien. */
+    @Optional() @Inject(TRIAL_STARTER) private readonly trial?: TrialStarter,
+  ) {
+    const name = 'rf_auth_notice_failures_total';
+    this.noticeFailures =
+      (metrics.registry.getSingleMetric(name) as Counter<'template'> | undefined) ??
+      new Counter({ name, help: 'Avis de compte (auth) non envoyes : gabarit de pack absent ou envoi en echec', labelNames: ['template'] as const, registers: [metrics.registry] });
+    this.noticeFailures.inc({ template: PASSWORD_CHANGED_SMS }, 0);
+    const capped = 'rf_auth_notice_capped_total';
+    this.noticeCapped =
+      (metrics.registry.getSingleMetric(capped) as Counter<'template'> | undefined) ??
+      new Counter({ name: capped, help: 'Avis SMS de compte (auth) non envoyes : plafond par compte atteint', labelNames: ['template'] as const, registers: [metrics.registry] });
+    this.noticeCapped.inc({ template: PASSWORD_CHANGED_SMS }, 0);
+  }
 
   async onModuleInit(): Promise<void> {
     // Le hache factice des identifiants inconnus est cree au demarrage (jamais pendant la premiere requete).
@@ -153,10 +217,9 @@ export class AuthPasswordService {
     const { send: underLimits } = await this.limits.takeLinkRequest(subjectKey(id.value), ip);
     const user = await this.find(id);
     const deliverable = !(cfg.production && cfg.emailProvider !== 'connector') && publicAppBase() !== null;
-    // Q-MDP-18 : adresse verifiee, OU compte d'avant l'inscription P1.4 (created_at < SIGNUP_CUTOVER_AT) tant que personne d'autre n'a prouve l'adresse
+    // Q-MDP-18 + C24 (0.4.0) : adresse verifiee, OU compte d'avant l'inscription P1.4 a numero prouve, tant que personne d'autre n'a prouve l'adresse
     // (a cette preuve l'adresse est retiree du compte). Variable absente ou illisible : aucun compte « d'avant ».
-    const cutover = cfg.signupCutoverAt;
-    const eligible = !!user && (user.email_verified_at !== null || (cutover !== null && user.created_at.getTime() < cutover.getTime()));
+    const eligible = !!user && resetLinkAllowed(user, cfg.signupCutoverAt);
     const to = user && eligible && !INACTIVE.includes(user.account_status) && isEmailAddress(user.email) && deliverable ? user.email : null;
     const budget = await this.limits.takeEmailBudget(SIGNUP_LIMITS.email_daily_budget.limit, underLimits && to !== null);
     const send = underLimits && budget && to !== null;
@@ -208,13 +271,18 @@ export class AuthPasswordService {
   async reset(token: string, password: string, ip?: string) {
     await this.limits.assertLinkAllowed(ip);
     const tokenHash = hashLinkToken(token);
-    const rows: Array<{ id: string; user_id: string; delivery: string; phone: string; email: string | null; token_email: string | null; locale: string }> = await this.ds.query(
-      `SELECT t.id, t.user_id, t.delivery, t.email AS token_email, u.phone, u.email, u.locale
+    // C24 (0.4.0) : un lien e-mail n'est valable que si le compte satisfait ENCORE la regle de forgot (un jeton emis avant ne la contourne pas) ;
+    // un lien d'exploitation (operator) n'y est pas soumis.
+    const rows: Array<{
+      id: string; user_id: string; delivery: string; phone: string; email: string | null; token_email: string | null; locale: string; country: string; account_origin: string;
+      phone_verified_at: Date | null;
+    }> = await this.ds.query(
+      `SELECT t.id, t.user_id, t.delivery, t.email AS token_email, u.phone, u.email, u.locale, u.country, u.account_origin, u.phone_verified_at
          FROM auth_link_tokens t JOIN users u ON u.id = t.user_id
         WHERE t.token_hash = $1 AND t.purpose = 'password_reset' AND t.consumed_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
           AND u.deleted_at IS NULL AND u.account_status <> ALL($2)
-          AND (t.delivery = 'operator' OR t.email = u.email)`,
-      [tokenHash, INACTIVE],
+          AND (t.delivery = 'operator' OR (t.email = u.email AND ${RESET_LINK_SQL('$3')}))`,
+      [tokenHash, INACTIVE, config().signupCutoverAt],
     );
     const row = rows[0];
     if (!row) {
@@ -230,15 +298,16 @@ export class AuthPasswordService {
         [row.id],
       );
       // TypeORM rend `[lignes, nombre]` pour un UPDATE ... RETURNING (driver pg) : le nombre de lignes touchees decide.
-      if (!(Array.isArray(used) && Array.isArray(used[0]) ? used[0].length : 0)) return false;
+      if (!touched(used)) return false;
       await this.applyNewPassword(em, row.user_id, fresh, { event: 'reset', delivery: row.delivery });
+      if (row.delivery === 'email') await this.proveEmailByReset(em, { user_id: row.user_id, token_email: row.token_email, origin: row.account_origin });
       return true;
     });
     if (!changed) {
       await this.limits.registerInvalidLink(ip);
       throw linkInvalid();
     }
-    await this.afterChange({ id: row.user_id, phone: row.phone, email: row.email, locale: row.locale });
+    await this.afterChange({ ...row, id: row.user_id });
     return { status: 'mot_de_passe_change' as const };
   }
 
@@ -250,9 +319,66 @@ export class AuthPasswordService {
     await this.audit.record({ entity: 'users', entity_id: userId, action: 'update', actor: diff.event === 'change' ? { id: userId, platform_roles: [] } : null, actor_role: diff.event === 'change' ? 'utilisateur' : 'lien', diff: { field: 'password', ...diff } }, em);
   }
 
-  /** Apres le COMMIT : compteurs L01 et L02 des identifiants du compte effaces ; e-mail « mot de passe change » si le compte a une adresse. */
-  private async afterChange(user: { id: string; phone: string; email: string | null; locale: string }): Promise<void> {
+  /**
+   * ADR-022 amende (SEC-05, 0.4.0) : le lien e-mail consomme prouve l'adresse du jeton, qui est celle du compte (relu par la requete du jeton).
+   * Dans la transaction du reset : email_verified_at pose s'il manquait (jamais par un lien d'exploitation), empreinte de l'adresse ajoutee a
+   * l'essai (recordProof sous guardedTrial : poivre absent, journalise, le reset reussit), audit pour un compte hors_site. L'origine ne change pas.
+   */
+  private async proveEmailByReset(em: EntityManager, row: { user_id: string; token_email: string | null; origin: string }): Promise<void> {
+    const proven = await em.query(
+      `UPDATE users SET email_verified_at = now(), updated_at = now()
+        WHERE id = $1 AND email IS NOT NULL AND email = $2 AND email_verified_at IS NULL RETURNING id`,
+      [row.user_id, row.token_email],
+    );
+    if (!touched(proven)) return;
+    const starter = this.trial;
+    if (starter?.recordProof) {
+      const record = starter.recordProof.bind(starter);
+      await guardedTrial(em, this.logger, 'recordProof', () => record(row.user_id, 'email', em), (kind) => this.metrics.trialFailures.inc({ op: 'recordProof', kind }));
+    }
+    if (row.origin === 'hors_site') {
+      await this.audit.record(
+        { entity: 'users', entity_id: row.user_id, action: 'update', actor: null, actor_role: 'lien', diff: { field: 'email_verified_at', action: 'email_proven_by_reset' } },
+        em,
+      );
+    }
+  }
+
+  /**
+   * C24 (x-sms.auth_password_changed, 0.4.2 F-3) : SMS au numero d'un compte qui n'est pas un compte du site (le titulaire du numero est averti),
+   * jamais au numero non prouve d'un compte du site. Gabarit de pack ; absent : aucun SMS, erreur journalisee sans numero, compteur. Plafond par compte (M-4,
+   * PASSWORD_CHANGED_SMS_CAP) : au-dela, aucun SMS, compteur. Ne leve jamais.
+   */
+  async smsPasswordChanged(user: { id: string; phone: string; locale: string; country: string }): Promise<void> {
+    try {
+      const hit = await this.kv.hit(`auth:pwchanged-sms:${user.id}`, PASSWORD_CHANGED_SMS_CAP.windowMs);
+      if (hit.count > PASSWORD_CHANGED_SMS_CAP.max) {
+        this.noticeCapped.inc({ template: PASSWORD_CHANGED_SMS });
+        this.logger.warn(`SMS ${PASSWORD_CHANGED_SMS} non envoye : plafond de ${PASSWORD_CHANGED_SMS_CAP.max} par 24 h atteint ; compte ${user.id}`);
+        return;
+      }
+      const resolved = await this.params.resolveBase(user.country);
+      const text = this.params.template(resolved, PASSWORD_CHANGED_SMS, 'sms', user.locale);
+      if (!text) {
+        this.noticeFailures.inc({ template: PASSWORD_CHANGED_SMS });
+        this.logger.error(`SMS ${PASSWORD_CHANGED_SMS} non envoye : gabarit absent du pack (pays ${user.country}, langue ${user.locale}) ; compte ${user.id}`);
+        return;
+      }
+      await this.messaging.send({ channel: 'sms', phone: user.phone, text, template_code: PASSWORD_CHANGED_SMS, lang: user.locale, user_id: user.id });
+    } catch (e) {
+      this.noticeFailures.inc({ template: PASSWORD_CHANGED_SMS });
+      this.logger.error(`SMS ${PASSWORD_CHANGED_SMS} en echec (compte ${user.id}) : ${(e as Error)?.message ?? String(e)}`);
+    }
+  }
+
+  /**
+   * Apres le COMMIT : compteurs L01 et L02 des identifiants du compte effaces ; SMS « mot de passe change » a tout compte qui n'est pas un compte du
+   * site (C24, auth-mot-de-passe 0.4.2 : `!isSiteAccount`, donc aussi un compte du site dont le numero a ete prouve depuis) ; e-mail
+   * « mot de passe change » si le compte a une adresse.
+   */
+  private async afterChange(user: ChangedAccount): Promise<void> {
     await this.limits.clearIdentifiers([subjectKey(user.phone), ...(user.email ? [subjectKey(normaliseEmail(user.email) ?? user.email.toLowerCase())] : [])]);
+    if (!isSiteAccount(user)) setImmediate(() => void this.smsPasswordChanged(user));
     const base = publicAppBase();
     const email = user.email;
     if (!email || !isEmailAddress(email) || !base) return;

@@ -75,7 +75,7 @@ void main() {
     testWidgets('E10 shows « Essai gratuit jusqu\'au {last_day} inclus » with the date of the token', (t) async {
       await pumpScreen(t, const HomeScreen(), rigWith(kTrialState));
       await t.pump(const Duration(milliseconds: 300));
-      expect(find.text('Essai gratuit jusqu\'au 12 déc. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 12 décembre 2026 inclus'), findsOneWidget);
       expect(find.text(kBlocked), findsNothing);
       expect(t.takeException(), isNull);
     });

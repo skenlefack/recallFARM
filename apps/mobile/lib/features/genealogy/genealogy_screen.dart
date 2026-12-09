@@ -15,6 +15,7 @@ import '../../core/util/format.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 /// E16 — mating simulation & inbreeding, reproduced from MobileGenealogie.dc.html.
 /// Uses `POST /mating-checks` online; computed locally (Wright) from the cached
@@ -92,16 +93,16 @@ class _GenealogyScreenState extends ConsumerState<GenealogyScreen> {
     final dogsAsync = ref.watch(dogsProvider);
     final lang = context.lang;
     if (!ent.has('genealogie')) {
-      return Scaffold(
+      return TrackedScreen('E16', Scaffold(
         body: SafeArea(
           child: Column(children: [
             ScreenHeader(title: context.tr('simulate_mating')),
             LockedFeature(feature: 'genealogie', onUpgrade: () => context.push('/subscription')),
           ]),
         ),
-      );
+      ));
     }
-    return Scaffold(
+    return TrackedScreen('E16', Scaffold(
       body: SafeArea(
         child: AsyncBuilder<List<Dog>>(
           value: dogsAsync,
@@ -219,7 +220,7 @@ class _GenealogyScreenState extends ConsumerState<GenealogyScreen> {
           },
         ),
       ),
-    );
+    ));
   }
 
   Widget _parentCard(BuildContext context, String role, Dog? dog, List<Dog> options, bool isSire,

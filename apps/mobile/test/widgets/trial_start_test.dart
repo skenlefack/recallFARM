@@ -21,6 +21,7 @@ import 'package:recallfarm/features/subscription/subscription_screen.dart';
 import 'access_read_only_test.dart' show kTrialState;
 import 'harness.dart';
 import 'subscription_test.dart' show plansBody;
+import 'usage_events_test.dart' show optedIn, recorded;
 
 /// `GET /v1/plans` after the trial (contract 0.4.0): Decouverte is no longer listed, `trial` is the country's offer.
 Map<String, dynamic> plansWithTrial({bool trial = true}) {
@@ -135,7 +136,7 @@ void main() {
 
     testWidgets('during a trial: running line on the card, Pro can be bought', (t) async {
       await pumpE50(t, e50Rig(state: kTrialState, client: FakeTrialClient(const [TrialAlreadyUsed()])));
-      expect(find.text('Essai gratuit jusqu\'au 12 déc. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 12 décembre 2026 inclus'), findsOneWidget);
       expect(find.text(kCta), findsNothing);
       expect(ctaButton(t, 'Choisir Pro')?.onPressed, isNotNull);
     });
@@ -159,7 +160,7 @@ void main() {
       expect(ctaButton(t)?.onPressed, isNotNull);
       await tapCta(t);
       expect(client.calls, 1);
-      expect(find.text('Essai gratuit jusqu\'au 15 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 15 novembre 2026 inclus'), findsOneWidget);
       expect(find.text(kCta), findsNothing);
     });
 
@@ -169,7 +170,7 @@ void main() {
       ]);
       await pumpE50(t, e50Rig(client: client));
       await tapCta(t);
-      expect(find.text('Essai gratuit jusqu\'au 14 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 14 novembre 2026 inclus'), findsOneWidget);
     });
 
     testWidgets('double tap: one call only', (t) async {
@@ -204,12 +205,14 @@ void main() {
       });
     }
 
-    testWidgets('offline: button inactive, « Il faut du reseau pour demarrer l\'essai », no call', (t) async {
+    testWidgets('offline (E50): readable inactive button (opacity 0.6), reason under it, no call', (t) async {
       final client = FakeTrialClient(const [TrialStarted(created: true, entitlements: {})]);
       await pumpE50(t, e50Rig(online: false, client: client));
-      expect(ctaButton(t), isNull, reason: 'offline: no active PillButton, the inactive outline only');
-      await t.tap(find.text(kCta).first, warnIfMissed: false);
+      expect(find.text(kCta), findsOneWidget);
+      expect(t.widget<Opacity>(find.ancestor(of: find.text(kCta), matching: find.byType(Opacity)).first).opacity, 0.6);
+      await t.tap(find.text(kCta), warnIfMissed: false);
       await t.pump();
+
       expect(find.text('Il faut du réseau pour démarrer l\'essai'), findsOneWidget);
       expect(client.calls, 0);
     });
@@ -252,14 +255,27 @@ void main() {
       expect(rig.api.count('GET', '/me'), 0);
     });
 
-    testWidgets('offline: readable inactive button with its reason as semantics hint', (t) async {
+    testWidgets('offline (E50, read-only banner): inactive button announced disabled, reason as live region', (t) async {
       final handle = t.ensureSemantics();
       await pumpE50(t, e50Rig(online: false, client: FakeTrialClient(const [TrialAlreadyUsed()])));
-      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
-      expect(find.bySemanticsLabel(kCta), findsOneWidget);
-      final node = t.getSemantics(find.bySemanticsLabel(kCta));
-      expect(node.hint, "Il faut du réseau pour démarrer l'essai");
+      expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
+      expect(t.getSemantics(find.bySemanticsLabel(kCta)), containsSemantics(isButton: true, hasEnabledState: true, isEnabled: false));
+      expect(t.getSemantics(find.text("Il faut du réseau pour démarrer l'essai")), containsSemantics(isLiveRegion: true));
       handle.dispose();
+    });
+
+    testWidgets('ME-05: 201 emits subscription_started {trial: true} once', (t) async {
+      final rig = optedIn(e50Rig(client: FakeTrialClient(const [TrialStarted(created: true, entitlements: {})])));
+      await pumpE50(t, rig);
+      await tapCta(t);
+      expect(recorded(rig).where((e) => e.startsWith('subscription_started')), ['subscription_started {"trial":true}']);
+    });
+
+    testWidgets('ME-05: 200 (trial already running) emits nothing', (t) async {
+      final rig200 = optedIn(e50Rig(client: FakeTrialClient(const [TrialStarted(created: false, entitlements: {})])));
+      await pumpE50(t, rig200);
+      await tapCta(t);
+      expect(recorded(rig200).where((e) => e.startsWith('subscription_started')), isEmpty);
     });
 
     testWidgets('read-only banner (E10) carries the button for an account without trial nor subscription', (t) async {
@@ -269,7 +285,7 @@ void main() {
       expect(find.text('Vos données restent visibles. Payez pour continuer à saisir.'), findsOneWidget);
       await tapCta(t);
       expect(client.calls, 1);
-      expect(find.text('Essai gratuit jusqu\'au 15 nov. 2026 inclus'), findsOneWidget);
+      expect(find.text('Essai gratuit jusqu\'au 15 novembre 2026 inclus'), findsOneWidget);
     });
 
     test('rule of the conditions (no trial, no subscription, offer known)', () {

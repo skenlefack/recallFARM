@@ -12,7 +12,6 @@ import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
 import 'package:recallfarm/core/widgets/shell.dart';
 import 'package:recallfarm/features/access/account_security.dart' show emailAddAvailableProvider;
-import 'package:recallfarm/features/access/purge_notice.dart';
 import 'package:recallfarm/features/dogs/dog_profile_screen.dart';
 import 'package:recallfarm/features/health/health_screen.dart';
 import 'package:recallfarm/features/livestock/batch_detail_screen.dart';
@@ -26,7 +25,7 @@ import 'package:recallfarm/features/subscription/subscription_screen.dart';
 import 'access_read_only_test.dart' show kReadOnlyState, kReminderKey, kTrialState, rigWith;
 import 'harness.dart';
 import 'password_screens_test.dart' show FakePasswordAuth;
-import 'purge_notice_test.dart' show FakePurgeNoticeClient, kRun;
+import 'purge_notice_test.dart' show FakePurgeNoticeClient, kNotice;
 import 'screens_golden_test.dart' show accountRig, consentRig, kBatchId, kDogId, richRig;
 import 'trial_start_test.dart' show FakeTrialClient, kNoRightsState, plansWithTrial;
 
@@ -135,7 +134,7 @@ List<GoldenCase> mobfinCases() => <GoldenCase>[
         final rig = _trialRig(rigWith(kNoRightsState));
         rig.extraOverrides.addAll([
           purgeNoticeClientProvider.overrideWithValue(FakePurgeNoticeClient()),
-          pendingPurgeNoticeProvider.overrideWithValue(const PurgeNotice(runId: kRun, deleteOn: '2026-12-10')),
+          purgeNoticeProvider.overrideWith((ref) => Stream.value(kNotice)),
         ]);
         return rig;
       }),
@@ -156,7 +155,7 @@ List<GoldenCase> mobfinCases() => <GoldenCase>[
         final rig = _trialRig(rigWith(kNoRightsState));
         rig.extraOverrides.addAll([
           purgeNoticeClientProvider.overrideWithValue(FakePurgeNoticeClient()),
-          pendingPurgeNoticeProvider.overrideWithValue(const PurgeNotice(runId: kRun, deleteOn: '2026-12-10')),
+          purgeNoticeProvider.overrideWith((ref) => Stream.value(kNotice)),
         ]);
         return rig;
       }),

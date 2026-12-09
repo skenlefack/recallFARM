@@ -1,5 +1,272 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, corrections de la revue globale, couloir B (branche feat/P1.4-v3-elevage-users)
+
+### Corrige
+- **MAJ-3** (BE-12) : les avis de compte `trial_notice` et `read_only_notice` gardent `recipient_user_id` a 90 jours (numero et corps effaces) :
+  leur idempotence (`account-notices.service.ts`) lit ce lien ; avant, l'avis de lecture seule repartait tous les 90 jours. Requete dediee
+  `ACCOUNT_NOTICE_ANON_SQL` sur le meme predicat que l'index partiel `outbound_email_retention_idx` (plan verifie), qui ne retraite pas une ligne deja effacee.
+- **M-4 securite** (BE-MDP-04bis) : SMS `auth_password_changed` plafonne a 3 par compte et par 24 h (`PASSWORD_CHANGED_SMS_CAP`, `KvService.hit`) ;
+  au-dela aucun SMS, compteur `rf_auth_notice_capped_total{template}`, le changement de mot de passe et l'e-mail d'avis ne changent pas.
+- **BE-MDP-04ter-bis** (auth-mot-de-passe 0.4.2, F-3) : le SMS `auth_password_changed` part a tout compte qui n'est pas un compte du site
+  (`!isSiteAccount`), donc aussi a un compte du site dont le numero a ete prouve depuis ; l'audit `email_proven_by_reset` reste limite a `hors_site`.
+- **M-3 securite** : registre public des traitements (`GET /v1/data-registry`, `users/data-registry.ts`) : T-01 cite l'adresse e-mail, le mot de
+  passe hache et Postmark (Etats-Unis) ; T-07 « evenements pseudonymises » ; nouveaux T-13 (empreintes d'essai, 24 mois apres suppression), T-14
+  (journal des e-mails : 90 jours, avis de preavis 12 mois, lien des avis de compte garde), T-15 (passes de purge : aucune purge automatique, duree
+  a fixer), T-16 (demandes d'inscription, 24 heures). Spec : durees liees aux constantes de `retention.service.ts`.
+- **C25** (ADR-022) : `accounts:set-email` (`users/set-email.ts`) remet `email_verified_at` a NULL quand l'adresse change (meme requete) ; audit
+  `proof_cleared: true`. `users/set-email.ts` ajoute aux ecrivains admis par `email-proof-writers.spec.ts` (il n'ecrit que NULL).
+- **Mineur** : `AnalyticsService.ingest` supprime (inutilise) : l'unique implementation est `POST /v1/analytics/events` ; la classe vide reste
+  declaree dans `modules.ts` (retrait demande dans requests.md).
+
+## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
+
+### A verifier avant la mise a jour
+- Pack `global.core` 1.4.0 importe au demarrage : 1.3.0 passe `retire`, 1.4.0 `publie` et signee. Seul le gabarit SMS `auth_password_changed`
+  (fr, en ; auth-mot-de-passe 0.4.0 `x-sms`, SEC-05 C24) s'ajoute : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-06 »).
+  En production (encore en 1.2.0), la mise a jour passe directement de 1.2.0 a 1.4.0. Le numero 1.4.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1).
+- Copie embarquee du mobile identique. Fixture `test/fixtures/packs-published/global.core@1.3.0.json` (1.3.0 publiee dans les bases construites depuis int/P1.4-v3, ADR-007).
+## Non publie — P1.4 vague 3, DI-02 (branche feat/P1.4-v3-donnees-purge)
+
+- DI-02-bis (contrat 1.4.0, Q-V3-16) : e-mail de preavis vers une adresse non verifiee seulement si le numero est prouve ; le rapport compte a part `email_sans_date_du_preavis`.
+
+- `npm run accounts:purge-decouverte` (script autonome, `database/purge/**`) : ESSAI A BLANC seulement, aucune ecriture (ni passe, ni item, ni audit, ni users).
+  Rapport : candidats, exclus par motif (premier motif de la specification) et cumules, perimetre final apres relecture compte par compte sous
+  `users FOR UPDATE` + verrou `checkout:user:<compte>`, synchronises / connectes 30 jours, fermes, rappels ouverts, canaux de preavis possibles, `preavis_non_remis`.
+  `--execute`, `--restore`, `--notice` refuses avec un message (vague 4). Criteres lus de `docs/contracts/purge-decouverte.criteria.json` 1.3.0 (test unitaire).
+- Fonction exportee `activeDuringNotice(db, userId, since)` (X-ACTIVE-DURING-NOTICE, Q-ESSAI-21), seule implementation, pour BE-14.
+- Variables : `TRIAL_GO_LIVE_AT` (ou `--go-live-at`), `TRIAL_HASH_PEPPER` (X-TRIAL), `SIGNUP_CUTOVER_AT`. Aucune migration, aucune route, `openapi.json` inchange.
+
+## Non publie — P1.4 vague 3, DI-05 (branche feat/P1.4-v3-donnees-imports)
+
+- Imports en lecture seule (ADR-018) : `POST /imports` (multipart), `/imports/{id}/commit` et `/cancel` appellent `ReadOnlyPolicy` sur l'organisation cible
+  (403 PLAN_REQUIRED, `SUB-READ-ONLY`, portee `organisation`). Le drapeau `imports` de `READ_ONLY_COVERAGE` passe a `true`. Aucune route ni migration modifiee.
+## Non publie — P1.4 vague 3, MP-05 global.core 1.3.0 (branche feat/P1.4-v3-moteurs)
+
+### A verifier avant la mise a jour
+- Pack `global.core` 1.3.0 importe au demarrage (sources du depot) : 1.2.0 (production depuis le 2026-12-08) passe `retire`, 1.3.0 `publie` et signee.
+  Seuls quatre gabarits s'ajoutent (`purge_notice_email`, `purge_notice_sms`, fr et en) et la cle i18n `lecture_seule_canal` (fr, en ; refus en lecture
+  seule des canaux entrants, BE-05 : le francais est le repli du code) : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-05 »).
+  Le numero 1.3.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1 ; meme verification que Q-ESSAI-MP-03).
+- Copie embarquee du mobile (`apps/mobile/assets/packs/global.core.json`) identique : un telephone a jour embarque 1.3.0.
+
+### Retour
+- Retour du pack par le studio (retour a 1.2.0, ADR-007), comme pour toute version de pack ; aucune migration. Le comportement de l'import des
+  sources d'une image precedente (source 1.2.0 plus basse que la version publiee) n'est pas verifie par cette tache.
+- Fixture `test/fixtures/packs-published/global.core@1.2.0.json` : 1.2.0 publiee, immuable (ADR-007).
+## Non publie — P1.4 vague 3, BE-05 lecture seule des canaux entrants (branche feat/P1.4-v3-integrations)
+
+### Modifie
+- `InboundService` (SMS entrant, menu USSD ; routes generiques `/v1/inbound/*` et connecteurs `/v1/connectors/:name/{sms,ussd}`) passe par
+  `ReadOnlyPolicy` sur les droits de la FERME ecrite (ADR-018 M-2, D-11 point 6) : la confirmation par code (« OK code », USSD « Confirmer un rappel »)
+  est l'action `rappel_fait` et passe en lecture seule ; la mortalite par USSD est une ecriture ordinaire, refusee des le choix du lot (le nombre n'est
+  pas demande, rien n'est ecrit) avec un texte court : cle i18n de pack `lecture_seule_canal`, repli « Lecture seule : payez pour continuer à saisir. »
+  tant que le pack ne la porte pas (demande a moteurs-parametrage). Refus journalise (identifiants seulement). Aucun changement avec `TRIAL_ENFORCEMENT=off`.
+- `READ_ONLY_COVERAGE` : `inbound: true`, `connectors: true`. Aucune route ni reponse d'API changee (`openapi.json` inchange).
+## Non publie — P1.4 vague 3, couloir B (branche feat/P1.4-v3-elevage-users)
+
+### Modifie
+- **BE-04bis (EF-CON-01, inscription-essai 0.5.0)** : `POST /v1/me/consents` refuse `channel = web` (422 `VALIDATION_ERROR`, `fields.channel`) ;
+  canaux declarables par un client : `app`, `ussd`, `agent` (`CLIENT_CONSENT_CHANNELS`). `web` reste un canal stocke, ecrit seulement par
+  `POST /v1/auth/email/verify` ; `ConsentView.channel` le rend toujours. OpenAPI : enum de `ConsentDto.channel` sans `web`.
+- **BE-13 (EF-ANA-01, analytique-usage 0.1.0)** : `POST /v1/analytics/events` : (1) compte desinscrit -> 403 `FORBIDDEN`,
+  `details.rule = ANALYTICS-OPT-OUT`, controle AVANT toute validation (corps lu brut, validation lancee dans la route) ; (2) lot entier valide :
+  nom du catalogue ferme (`EVENT_CATALOGUE`), props par evenement (`EVENT_PROPS` : ensemble ferme, compteur borne, booleen, code `E\d\d`),
+  `ts` date-heure, 1 a 200 evenements ; une seule erreur -> 422 `VALIDATION_ERROR` (`fields` : `events[i].name`, `events[i].props.cle`), rien
+  d'enregistre ; (3) une seule requete INSERT multi-lignes (avant : une requete par evenement). **`device_id_hash` accepte et ignore : plus jamais
+  ecrit** (x-transition). Reponse `AnalyticsAcceptedView`.
+- **BE-13** : `PATCH /v1/me` accepte `analytics_opt_out` (booleen ; `null` refuse en 422) ; ecrit `users.analytics_opt_out` et, s'il change, une
+  ligne `audit_log` (`entity users`, `action update`, `diff {field: 'analytics_opt_out'}`) dans la meme transaction. En lecture seule, la route
+  reste refusee tant que BB-07 n'a pas ajoute le champ a l'exception.
+
+- **BE-MDP-04bis (ADR-022 + amendement SEC-05, auth-mot-de-passe 0.4.x, C24, C26)** :
+  - compte du site = `account_origin = 'site' AND phone_verified_at IS NULL` (`common/site-account.ts`, une seule definition TS et SQL ; l'etat de
+    l'adresse n'entre plus dans le predicat) ; `email/verify` ecrit `account_origin = 'site'` dans l'INSERT du compte (seul ecrivain) ;
+  - `password/forgot` : lien a une adresse verifiee, ou a un compte d'avant `SIGNUP_CUTOVER_AT` **dont le numero est prouve** ; sinon rien, 202 identique ;
+  - `password/reset` : la requete du jeton relit cette regle pour un lien `delivery = email` (sinon 422 `AUTH-LINK-INVALID`, rien ecrit) ; dans la
+    transaction, `email_verified_at` pose si l'adresse du jeton est celle du compte et que la preuve manquait (jamais par un lien d'exploitation),
+    `recordProof(email)` sous `guardedTrial`, audit `{ field: email_verified_at, action: email_proven_by_reset }` pour un compte `hors_site` ;
+  - apres le COMMIT (reset ou changement connecte) : SMS `auth_password_changed` (gabarit de pack, MP-06) au numero de tout compte `hors_site`, jamais a
+    un compte du site ; gabarit absent : aucun SMS, erreur journalisee sans numero, compteur `rf_auth_notice_failures_total{template}` ;
+  - gardes de revue : `email-proof-writers.spec.ts` reconnait une colonne dans la liste d'un `INSERT INTO users (...)` et admet
+    `users/auth-password.service.ts` ; nouvelle `users/account-origin-writers.spec.ts` (seul `users/signup.service.ts`).
+
+- **BE-12 (conservation P1.4 ; Q-ESSAI-22 transpose par Q-V3-02, Q-ESSAI-10)** dans la passe nocturne de `RetentionService` :
+  - `anonymizeEmailLogs` : `outbound_messages` canal `email` rattaches a un compte, a 90 jours de `queued_at` : `recipient_phone` `'***'` si non nul,
+    `body` NULL, `recipient_user_id` NULL ; avis de preavis `purge_notice_email` a 12 mois. Filtre exact de l'index partiel `outbound_email_retention_idx`
+    (033, revue A-02) ; les autres canaux gardent 24 mois (`anonymizeOldLogs`) ;
+  - `purgeTrialGrants` : `trial_grants` des comptes supprimes depuis plus de 24 mois (index `users_deleted_at_idx` de 033) ;
+  - `deleteExpiredSignupRequests(em, id?)` : une seule fonction pour la purge horaire des demandes d'inscription et le rejeu d'une demande echue
+    (`signup.service.ts` `replay`) ; borne `expires_at <= now()` dans les deux cas ;
+  - spec : aucun code n'ecrit `outbound_emails` (D-14). Durees en constantes nommees (`EMAIL_LOG_RETENTION_DAYS`, `PURGE_NOTICE_EMAIL_RETENTION_MONTHS`,
+    `TRIAL_GRANT_RETENTION_MONTHS`).
+- **BE-06 (EF-CON-04)** : `executeDeletion(em, req, audit)` devient une fonction exportee de `users/retention.service.ts` (l'appelant tient la
+  transaction) et `RetentionService.executeDeletions(requests)` execute un lot (une transaction par compte, fichiers d'export retires apres chaque
+  COMMIT, un echec arrete le lot et remonte). `purgeExpiredDeletions` passe par le lot. Comportement inchange (corps identique, `audit-retention.e2e` vert) ;
+  prealable a l'execution de la purge des comptes gratuits (vague 4).
+- **BE-14 (inscription-essai 0.5.0, x-purge-notice-source)** : `GET /v1/me` rend `purge_notice` (`PurgeNoticeView` : `run_id`, `delete_not_before`) ou
+  `null`. Une lecture (`OPEN_PURGE_ITEM_SQL` : `account_purge_items_user_idx` jointe a la passe par cle primaire) : item `a_traiter` / `reporte` d'une
+  passe `preavis` / `attente` / `execution`, la plus recente ; null si le compte est actif pendant le preavis (`activeDuringNoticeSql` de DI-02, jamais
+  recopiee). `delete_not_before` = jour local (fuseau du pays) de `notice_sent_at` (ou maintenant) + `notice.days_before` (`PURGE_CRITERIA`).
+  Independant de `TRIAL_ENFORCEMENT`. OpenAPI : `PurgeNoticeView` et schema de reponse de `GET /v1/me` (`purge_notice` obligatoire, autres champs libres).
+### A verifier a la fusion
+- `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
+- BE-MDP-04bis part dans la MEME image que la migration 032 (x-data.migration_032.deploy).
+- `test/messaging-unproven.e2e-spec.ts` (integrations) fabrique un compte du site par l'ancien predicat : demande dans `docs/plan/requests.md` (2026-12-09).
+## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
+
+### Ajoute
+- BB-05 : l'export OpenAPI fusionne toutes les operations du fragment `inscription-essai` (`get /v1/countries`, `get /v1/legal/texts`,
+  `get /v1/subscriptions/current`, `post /v1/me/trial`, `post /v1/me/purge-notice/seen`) et le fragment `analytique-usage` (`post /v1/analytics/events`).
+  `openapi.json` : schema `AnalyticsOptOutErrorView` ajoute ; corps `ErrorView` des 401/404/422/429 qui n'en avaient pas ; la vue de
+  `GET /v1/subscriptions/current` s'appelle `CurrentSubscriptionV2View` comme le fragment (status `essai|actif|grace|lecture_seule|gratuit`, `plan`
+  nullable, `entitlements` -> `EntitlementsView`). Codes et schemas de reponse identiques au fragment pour les 6 operations.
+- BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
+  seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
+  puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
+  compte (429) ; permise en lecture seule. Ajoutee a `TRIAL_OPERATIONS` de l'export ; `openapi.json` regenere.
+- BB-04 (b) : `PurgeNoticeSender.sendRun` (`billing/purge-notice/`) envoie le preavis de purge d'une passe en phase `preavis` (purge-decouverte 1.3.0) : SMS
+  (numero prouve seulement) ET e-mail (regle d'adresse du PO : prouvee, ou non prouvee d'un compte cree avant `SIGNUP_CUTOVER_AT` ; sans rebond recent),
+  sans repli, sans filtre du consentement ; `{{date}}` = jour local + `days_before` (JJ/MM/AAAA), `{{link}}` = `PUBLIC_APP_URL/connexion` sans jeton.
+  Un envoi au plus par (compte, passe, canal) : item verrouille (FOR UPDATE), horodatage `notice_<canal>_at` ecrit dans la transaction du journal ; reprise
+  des seuls canaux sans horodatage ; budgets journaliers passes par l'appelant (SMS en segments). `recomputeNoticeSentAt` (exporte pour DI-02) : plus ancien
+  horodatage d'un canal REMIS (`envoye`/`delivre`, ou accuse d'affichage). **Non declenche en vague 3** (aucune route, aucun planificateur).
+- BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
+  (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
+  valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que
+  `TRIAL_ENFORCEMENT=off`** : metrique `rf_account_notices_total{outcome="would_send"}` (Q-V3-01). Planificateur `account-notices` (toutes les 15 min).
+  A l'exploitation : router `trial_notice` et `read_only_notice` vers le flux Postmark des rappels (`email.streams.by_template`, demande ecrite).
+- BB-08 : `GET /v1/subscriptions/current` rend `country`, le pays du compte payeur (`users.country` ou `organisations.country`, fragment 0.5.0
+  `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
+
+### Corrige
+- BB-04-bis (purge-decouverte 1.4.0, Q-V3-16) : l'adresse non verifiee d'un compte d'avant la bascule n'est eligible qu'avec un numero PROUVE
+  (`emailEligible` et `EMAIL_ELIGIBLE_SQL`) ; `recomputeNoticeSentAt` ne date le preavis par l'e-mail que si l'adresse etait verifiee a l'envoi
+  (`email_verified_at <= queued_at`) : l'e-mail part toujours, mais ne date plus rien sinon.
+- F-1 : budget SMS du preavis de purge compte en SEGMENTS partout : l'usage du jour additionne les segments des corps journalises (1 pour un corps efface),
+  comme la decrementation de la passe.
+- MAJ-4 (revue globale, famine des passes bornees) : le preavis de purge ne selectionne plus que les items ayant un canal ELIGIBLE, non horodate et
+  avec du budget (regles de `purge-notice.rules.ts` repliquees en SQL : `SMS_ELIGIBLE_SQL`, `EMAIL_ELIGIBLE_SQL`) ; `app_only` est un decompte a part.
+  Les avis de lecture seule filtrent l'adresse utilisable en SQL et avancent par curseur (`account-notices:read-only:cursor`, ordre des id, retour au
+  debut apres le dernier) : un compte examine sans avis (droits d'organisation, mode off) ne bloque plus le lot.
+- BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
+  `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
+  (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
+
+### Modifie
+- BB-07-bis : lecture seule, `POST /v1/imports/{id}/cancel` devient une ecriture permise (`ALLOWED_WRITES` et `allowed_writes` du fragment ; retiree de
+  `future_allowed` et de `write_inventory.refused`). Exemption conditionnelle unique (`CONDITIONAL_EXEMPTIONS`, `x-read-only-policy.conditional_exemptions`,
+  DI-05bis) : le rejeu du commit d'un import deja `importe` passe le garde (statut lu par `WriteTargetResolver` dans la requete de l'organisation, jamais
+  le corps) ; tout autre commit reste 403 SUB-READ-ONLY.
+- BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
+  `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
+- BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
+- BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
+  `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a
+  `x-read-only-policy.out_of_policy` (chaque prefixe : un canal OU sans saisie, jamais les deux).
+## Non publie — P1.4 vague 3, DI-07 migration 033 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000033` (`RetentionIndexes`, BE-12) : `outbound_email_retention_idx ON outbound_messages (queued_at) WHERE channel = 'email' AND recipient_user_id IS NOT NULL`
+  (conservation des e-mails a 90 jours) et `users_deleted_at_idx ON users (deleted_at) WHERE deleted_at IS NOT NULL` (empreintes d'essai a 24 mois). Additif, aucune donnee touchee.
+  Un index de meme nom, invalide ou de definition differente, arrete la migration en le nommant (comme 029). CREATE INDEX simple (tables de quelques milliers de lignes au deploiement).
+
+### Retour
+- Down = `DROP INDEX IF EXISTS` des deux index ; rien a copier. Le code de BE-12 fonctionne sans eux (plus lent), l'ordre du retour est libre.
+
+## Non publie — P1.4 vague 3, DI-06 migration 032 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000032` (`UsersAccountOrigin`, ADR-022) : `users.account_origin text NOT NULL DEFAULT 'hors_site'`, CHECK `users_account_origin_chk`, declencheur
+  `users_account_origin_immutable` (tout changement de valeur leve `integrity_constraint_violation`). Remplissage a l'up = predicat actuel (numero non prouve ET adresse prouvee -> `site`) :
+  aucun compte ne gagne ni ne perd de SMS. Aucun index. **Deployer 032 AVANT le code de BE-MDP-04bis.**
+
+### Retour
+- Revenir d'abord au code sans BE-MDP-04bis, puis le down de 032 : il copie les id `site` vers `rf_backup_users.account_origin_site` (date de la copie en commentaire de table),
+  retire declencheur, fonction, CHECK et colonne ; il refuse si la copie existe deja. L'up suivant remet `site` aux id de la copie encore presents et aux comptes crees depuis la copie
+  qui satisfont le predicat (Q-V3-10), puis supprime la copie.
+- Entite `User.account_origin`.
+
+## Non publie — P1.4 vague 3, DI-04 migration 031 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000031` (`PurgeNoticeChannels`) : `account_purge_items.notice_sms_at`, `notice_email_at`, `notice_app_at` (timestamptz NULL). Aucune donnee modifiee ;
+  `notice_sent_at` et son index inchanges. Aucun index nouveau (lecture par `run_id`/`user_id`, deja indexes par 027).
+
+### Retour
+- Le down copie (id, trois horodatages) des seuls items horodates vers `rf_backup_trial.account_purge_items_notice` (rien n'est cree s'il n'y en a aucun), puis supprime les colonnes ;
+  il refuse si la copie existe deja. Le up suivant remet les horodatages pour les id encore presents (un horodatage deja ecrit est garde) puis supprime la copie.
+- Entite `AccountPurgeItem` : trois colonnes.
+## Non publie — P1.4 vague 3, BE-03 (branche feat/P1.4-v3-elevage-sync)
+
+### Ajoute
+- `POST /v1/sync/push` rend `held[]` (`SyncHeldEntryView` du fragment `inscription-essai` 0.5.0 : `id`, `entity`, `error` de ReadOnlyErrorView) : changement
+  vise sur une ferme en lecture seule, ni applique ni rejete, aucun accuse enregistre ; le meme changement est applique apres paiement. `held` est toujours
+  present (vide tant que `TRIAL_ENFORCEMENT=off`) ; les clients anterieurs l'ignorent (mobile MS-03 le lit deja).
+- Decision par changement (`src/sync/sync-write-gate.ts`) : droits de la ferme du changement (proprietaire ou organisation), de l'organisation d'une ferme
+  nouvelle, sinon du compte ; une seule decision par cible distincte et par action pour tout le lot ; fenetre de rejeu `sync_drain_hours` a l'heure du serveur.
+- `rappel_fait` par la synchro : un `health_events` nouveau dont `protocol_step` ferme une etape non faite et non annulee du moteur de rappels (quelle que
+  soit sa date, D-15 ; ni stock, ni cout, ni devise : `sync_act_restrictions` du fragment 0.5.4) est applique en
+  lecture seule, son rappel est confirme avec `confirmed_via = 'sync'` ; le meme identifiant deja enregistre par `/reminders/{id}/confirm` est acquitte sans effet.
+- `READ_ONLY_COVERAGE.sync_push = true` (reste `inbound`, `connectors`, `imports` avant `TRIAL_ENFORCEMENT=on`).
+
+### A verifier avant la mise a jour
+- Aucune migration. Avec `TRIAL_ENFORCEMENT=off` (production actuelle) le push ne lit rien de plus.
+
+## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000030` (`OutboundMessagesEmailRecipient`) : `outbound_messages.recipient_phone` nullable + CHECK `outbound_messages_phone_chk`. Aucune donnee modifiee.
+  **Mise en production en deux images : A = 030 seule, puis B = IN-EM-01bis** (qui ecrit NULL pour les e-mails) ; jamais les deux dans la meme image.
+
+### Retour
+- **Le down de 030 se lance avec une image qui CONTIENT 030** (l'image d'avant ne la connait pas) : arreter `api` et le planificateur, verifier la derniere migration,
+  lancer le revert par le service `migrate` (commande exacte : docs/DEPLOIEMENT.md 6.8), puis demarrer l'image precedente (`TAG=... up -d --no-build`). Le down copie les `id` des
+  lignes sans numero vers `rf_backup_outbound.email_phone_filled`, y met `'***'`, remet NOT NULL ; il refuse si la copie existe deja. Le up suivant remet NULL.
+- Entite `OutboundMessage.recipient_phone : string | null`.
+
+## Non publie — P1.4-email, DI-EM-01 migration 029 (branche feat/P1.4-email-donnees)
+
+### A verifier avant la mise a jour
+- Migration `1761500000029` (`OutboundMessagesEmailIndexes`) : deux index partiels sur `outbound_messages`, aucune donnee modifiee.
+  `outbound_recipient_user_idx (recipient_user_id, channel, queued_at) WHERE recipient_user_id IS NOT NULL` (dernier rebond d'un compte) et
+  `outbound_alert_channel_idx (alert_event_id, channel) WHERE alert_event_id IS NOT NULL` (idempotence des alertes). L'idempotence des rappels
+  `(reminder_id, plan_offset, channel)` a deja `outbound_reminder_idx` (InitSchema) : rien de neuf.
+- `CREATE INDEX` simple (pas CONCURRENTLY : impossible dans la transaction de la migration) ; la table compte quelques centaines de lignes en
+  production, la construction prend des millisecondes. Apres la creation, un index invalide ou de definition inattendue fait echouer la migration.
+
+### Retour
+- Le down supprime les deux index (`DROP INDEX IF EXISTS`), sans toucher aux lignes.
+
+## Non publie — P1.4-email IN-EM-01, accuses e-mail et flux Postmark (branche feat/P1.4-email-integrations)
+
+### Ajoute
+- Accuses de reception e-mail : `POST|GET /v1/connectors/{name}/dlr?channel=email`, format `connectors.<nom>.email.dlr` ; statut `rebondi`
+  (rebond definitif ou plainte), final, seul statut qui peut suivre `delivre` ; refuse pour les accuses SMS et WhatsApp. `dlr.status` accepte
+  une liste de chemins (premiere valeur non vide). `error_code` d'un rebond : valeur lue a `dlr.error`, sinon `rebond`.
+- `connectors.<nom>.email.streams` (`default`, `by_template`) et variable `{{stream}}` : le flux du fournisseur suit le code de gabarit du
+  message (`EmailMessage.template_code`, transmis par `MessagingService`).
+- Modele `infra/providers/modeles/postmark.json` 1.1.0 : webhooks Delivery, Bounce, SpamComplaint ; jeton d'en-tete `X-RecallFarm-Webhook-Token`
+  (`${env:POSTMARK_WEBHOOK_TOKEN}`) ; `rappel_email` et `alerte` sur `${env:POSTMARK_REMINDER_STREAM}`, le reste sur `outbound`.
+
+### Q-D14-IN-02 (TRANCHEE)
+- `email.bounce_codes` : un refus a l'envoi liste (Postmark `http_422:406`, destinataire desactive) est journalise `rebondi`, pas `echoue`
+  (`SendResult.status` peut valoir `rebondi`).
+
+### Revue IN-EM-01 (mineurs)
+- `GET /v1/connectors/{name}/dlr?channel=email` repond 404 (accuses e-mail en POST seulement).
+- Production : un jeton `inbound_auth` `header` ou `query` (valeur, `previous_value`) de moins de 32 caracteres bloque le demarrage ;
+  une cle HMAC plus courte (imposee par le fournisseur) donne seulement un avertissement au demarrage (contre-revue IN-EM-01).
+- `inbound_auth.previous_value` (header, query) : seconde valeur acceptee pendant une rotation.
+- Accuse sans message correspondant : une ligne de journal (avertissement), reponse inchangee.
+
+### A verifier avant la mise a jour
+- Production : AVANT la mise a jour, verifier que les jetons `inbound_auth` `header`/`query` de `providers.json` font 32 caracteres au moins
+  (sinon l'API refuse de demarrer : incident ; runbook docs/DEPLOIEMENT.md §8.1.1). Verifie en production le 2026-12-09 : aucun connecteur
+  n'y a d'`inbound_auth`.
+- Avec le bloc Postmark 1.1.0, l'API refuse de demarrer sans `POSTMARK_WEBHOOK_TOKEN` et `POSTMARK_REMINDER_STREAM` (`connectors.env`) ; creer
+  le flux et les webhooks chez Postmark : docs/DEPLOIEMENT.md §8.1.1. Un bloc 1.0.0 continue de marcher (tout sur `outbound`, accuses e-mail 404).
+- Aucune migration : `outbound_messages.status` n'a pas de CHECK.
 ## Non publie — P1.4 vague 2, inscription du site (D-13, branche feat/P1.4-v2-elevage)
 
 ### Ajouts

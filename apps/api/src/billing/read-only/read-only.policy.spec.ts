@@ -57,20 +57,21 @@ describe('ReadOnlyPolicy.decide', () => {
 
 describe('ReadOnlyPolicy.assertCovered: TRIAL_ENFORCEMENT=on is refused while a channel writes without the policy (M-E3)', () => {
   it('on with an unwired channel: start-up refused, naming the channels; all wired, or off: accepted', () => {
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: false, inbound: true, connectors: false, ingest: true })).toThrow(/sync_push, connectors ecrivent sans passer par ReadOnlyPolicy/);
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true })).not.toThrow();
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: false, inbound: true, connectors: false, imports: true })).toThrow(/sync_push, connectors ecrivent sans passer par ReadOnlyPolicy/);
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, imports: true })).not.toThrow();
     expect(() => ReadOnlyPolicy.assertCovered(false, { sync_push: false })).not.toThrow();
   });
 
-  it('the capability flags of the code are all false until BE-03 and BE-05 wire their channels: the real start-up check refuses `on` today', () => {
-    expect(() => ReadOnlyPolicy.assertCovered(true)).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
-    expect(() => make({}, true).policy.onModuleInit()).toThrow(/TRIAL_ENFORCEMENT=on refuse/);
+  it('every channel of the code is wired (BE-03 sync_push, BE-05 inbound and connectors, DI-05 imports): the real start-up check accepts `on`', () => {
+    expect(uncoveredChannels()).toEqual([]);
+    expect(() => ReadOnlyPolicy.assertCovered(true)).not.toThrow();
+    expect(() => make({}, true).policy.onModuleInit()).not.toThrow();
     expect(() => make({}, false).policy.onModuleInit()).not.toThrow();
   });
 
-  it('f-a: the multipart import is a channel of its own, not covered by the guard: its flag is false and named in the refusal', () => {
-    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, ingest: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
-    expect(uncoveredChannels()).toContain('imports');
+  it('f-a: the multipart import is a channel of its own, not covered by the guard: named in the refusal while false; wired since DI-05', () => {
+    expect(() => ReadOnlyPolicy.assertCovered(true, { sync_push: true, inbound: true, connectors: true, imports: false })).toThrow(/imports ecrivent sans passer par ReadOnlyPolicy/);
+    expect(uncoveredChannels()).not.toContain('imports');
   });
 
   it('a replay accepted inside the window is journaled (scope and window, no personal data)', async () => {

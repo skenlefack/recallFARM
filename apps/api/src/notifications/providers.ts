@@ -8,11 +8,15 @@ import { ConnectorHttp } from '../connectors/connector-http';
 import { EmailSpec, SmsSpec } from '../connectors/connector.types';
 import { attemptMs, DEFAULT_RETRY_CAP_MS, retryDelay, SEND_BUDGET_MS } from '../connectors/send-policy';
 import { providerCode, providerReason } from '../connectors/provider-reason';
+import { emailStream } from '../connectors/email-stream';
 import { envRefs, formatPhone, getPath, getString, smsSegments, TemplateError, Vars } from '../connectors/template';
 
 export interface SendResult {
-  /** "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). */
-  status: 'envoye' | 'echoue' | 'inconnu';
+  /**
+   * "inconnu": the provider answered a code declared in `unknown_http` (the message may have left). "rebondi" (e-mail only): a
+   * definitive refusal listed in `email.bounce_codes` (dead or deactivated address).
+   */
+  status: 'envoye' | 'echoue' | 'inconnu' | 'rebondi';
   provider_ref?: string;
   error_code?: string;
   /**
@@ -63,6 +67,8 @@ export interface EmailMessage {
   to: string;
   subject: string;
   text: string;
+  /** Template code of the message (journal `template_code`): chooses the provider stream (`email.streams`, IN-EM-01). */
+  template_code?: string;
 }
 
 /** E-mail adapter (simulator | declarative connector, ADR-002). The code knows "email", never a provider. */
@@ -293,6 +299,7 @@ export class ConnectorMessageProvider implements SmsProvider, WhatsAppProvider {
 export class ConnectorEmailProvider implements EmailProvider {
   readonly storesBody = false;
   private readonly core: ConnectorMessageProvider;
+  private readonly logger = new Logger('EmailConnector');
 
   constructor(
     client: ConnectorHttp,
@@ -312,9 +319,24 @@ export class ConnectorEmailProvider implements EmailProvider {
     return this.core.attemptMs;
   }
 
+  /**
+   * {{stream}}: the stream of the template code (`email.streams`, e.g. reminders apart from authentication e-mails). A stream variable
+   * unset at send time sends nothing: failed "template", not retryable, as any other template error.
+   */
   async send(message: EmailMessage, opts: SendOptions = {}): Promise<SendResult> {
-    const vars = { to: message.to, subject: message.subject, text: message.text, from: this.from, message_id: opts.message_id ?? randomUUID() };
-    return this.core.sendVars(vars, 1, opts);
+    let stream: string | undefined;
+    try {
+      stream = emailStream(this.spec, message.template_code);
+    } catch (e) {
+      if (!(e instanceof TemplateError)) throw e;
+      this.logger.error(`${this.name}: gabarit d'envoi invalide (${e.message})`);
+      return { status: 'echoue', error_code: 'template', retryable: false };
+    }
+    const vars = { to: message.to, subject: message.subject, text: message.text, from: this.from, message_id: opts.message_id ?? randomUUID(), stream };
+    const res = await this.core.sendVars(vars, 1, opts);
+    // A definitive refusal saying the address is dead (Q-D14-IN-02): a bounce, never retried, never a temporary failure.
+    if (res.status === 'echoue' && !res.retryable && res.error_code && this.spec.bounce_codes?.includes(res.error_code)) return { ...res, status: 'rebondi' };
+    return res;
   }
 }
 

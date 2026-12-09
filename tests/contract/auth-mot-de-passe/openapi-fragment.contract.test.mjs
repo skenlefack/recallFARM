@@ -45,9 +45,9 @@ const ruleOf = (view) => {
 };
 const responseSchema = (path, method, status) => op(path, method).responses[String(status)]?.content?.['application/json']?.schema;
 
-test('structure : OpenAPI 3.1, version 0.2.0, operationId uniques, 10 operations dont 2 existantes', () => {
+test('structure : OpenAPI 3.1, version 0.4.2, operationId uniques, 10 operations dont 2 existantes', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.2.0');
+  assert.equal(F.info.version, '0.4.2');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);

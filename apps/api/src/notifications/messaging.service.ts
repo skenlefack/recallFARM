@@ -8,7 +8,8 @@ import { isEmailAddress, maskEmail } from '../common/text';
 import { SITE_ACCOUNT_SQL } from '../common/site-account';
 import { EMAIL_PROVIDER, EmailProvider, SendOptions, SendResult, SMS_PROVIDER, SmsProvider, WHATSAPP_PROVIDER, WhatsAppProvider } from './providers';
 
-export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye';
+/** Statuses a delivery report writes; `rebondi` (definitive bounce) is reported for e-mails only (connector validation). */
+export type DeliveryStatus = 'delivre' | 'echoue' | 'envoye' | 'rebondi';
 
 /** A journaled message, with whether its failure is temporary (from the provider; not a column). */
 export type SentMessage = OutboundMessage & { retryable?: boolean };
@@ -96,7 +97,11 @@ export class MessagingService {
   private emailSender(): ChannelSender | null {
     const email = this.email;
     if (!email) return null;
-    return { name: email.name, send: (input, opts) => email.send({ to: input.email ?? '', subject: input.subject ?? '', text: input.text }, opts) };
+    return {
+      name: email.name,
+      // The template code chooses the provider stream (reminders apart from authentication e-mails, IN-EM-01).
+      send: (input, opts) => email.send({ to: input.email ?? '', subject: input.subject ?? '', text: input.text, template_code: input.template_code }, opts),
+    };
   }
 
   /** An SMS or WhatsApp adapter behind the common shape. */
@@ -261,23 +266,38 @@ export class MessagingService {
   /**
    * Applies a delivery report (DLR) to the message sent by `provider` on `channel` whose provider
    * reference, or our own id (message_id), is `ref`. Statuses never go back (m5):
-   * en_file < envoye < echoue | delivre; "delivre" is final. Returns the rows updated.
+   * en_file < envoye < echoue | delivre < rebondi. "rebondi" (definitive bounce of an e-mail: dead address, complaint) is final and
+   * may follow "delivre" (a bounce or a complaint can arrive after the receiving server accepted the message); "delivre" is final
+   * otherwise. A failure or a bounce keeps its code (`errorCode`, else the stored one, else non_delivre / rebond). Returns the rows updated.
    */
-  async applyDeliveryReport(provider: string, channel: 'sms' | 'whatsapp', ref: string, status: DeliveryStatus, errorCode?: string): Promise<number> {
+  async applyDeliveryReport(provider: string, channel: 'sms' | 'whatsapp' | 'email', ref: string, status: DeliveryStatus, errorCode?: string): Promise<number> {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
     const res: [unknown[], number] = await this.db.query(
       `UPDATE outbound_messages
           SET status = $4,
               delivered_at = CASE WHEN $4 = 'delivre' THEN now() ELSE delivered_at END,
-              error_code = CASE WHEN $4 = 'echoue' THEN COALESCE($5, error_code, 'non_delivre') ELSE error_code END
+              error_code = CASE WHEN $4 = 'echoue' THEN COALESCE($5, error_code, 'non_delivre')
+                                WHEN $4 = 'rebondi' THEN COALESCE($5, error_code, 'rebond')
+                                ELSE error_code END
         WHERE provider = $1 AND channel = $2
           AND (provider_ref = $3 ${isUuid ? 'OR id = $3::uuid' : ''})
-          AND status <> 'delivre'
+          AND status <> 'rebondi'
+          AND NOT (status = 'delivre' AND $4 <> 'rebondi')
           AND NOT ($4 = 'envoye' AND status = 'echoue')
           AND NOT ($4 = status)`,
       [provider, channel, ref, status, errorCode ?? null],
     );
     return res[1] ?? 0;
+  }
+
+  /** True when `provider` journaled a message on `channel` whose provider reference, or our id, is `ref` (unmatched delivery reports). */
+  async hasJournaledMessage(provider: string, channel: 'sms' | 'whatsapp' | 'email', ref: string): Promise<boolean> {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
+    const rows: unknown[] = await this.db.query(
+      `SELECT 1 FROM outbound_messages WHERE provider = $1 AND channel = $2 AND (provider_ref = $3 ${isUuid ? 'OR id = $3::uuid' : ''}) LIMIT 1`,
+      [provider, channel, ref],
+    );
+    return rows.length > 0;
   }
 
   async smsSentToday(phone: string, sinceIso: string): Promise<{ total: number; high: number }> {

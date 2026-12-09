@@ -2305,15 +2305,32 @@
         "title": "Descripteur d'agregateur de paiement (ADR-002 etendu par ADR-017)",
         "type": "object"
       },
+      "AnalyticsAcceptedView": {
+        "properties": {
+          "accepted": {
+            "maximum": 200,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted"
+        ],
+        "type": "object"
+      },
       "AnalyticsDto": {
         "properties": {
           "device_id_hash": {
+            "deprecated": true,
+            "description": "Transition 0.1.0 : accepte et IGNORE (jamais enregistre) ; refuse a partir de la version minimale suivante de l application.",
             "type": "string"
           },
           "events": {
             "items": {
               "$ref": "#/components/schemas/AnalyticsEventDto"
             },
+            "maxItems": 200,
+            "minItems": 1,
             "type": "array"
           }
         },
@@ -2325,14 +2342,32 @@
       "AnalyticsEventDto": {
         "properties": {
           "name": {
+            "enum": [
+              "screen_view",
+              "reminder_confirmed",
+              "reminder_snoozed",
+              "login",
+              "signup",
+              "animal_added",
+              "batch_created",
+              "health_event_created",
+              "sale_recorded",
+              "sync_completed",
+              "subscription_started",
+              "app_opened",
+              "app_backgrounded"
+            ],
             "example": "reminder_confirmed",
             "type": "string"
           },
           "props": {
             "additionalProperties": true,
+            "description": "Props de l evenement, liste fermee par evenement (EVENT_PROPS ; fragment analytique-usage) : cle inconnue ou valeur hors regle -> 422.",
             "type": "object"
           },
           "ts": {
+            "description": "Horodatage UTC de l evenement sur l appareil (ISO 8601).",
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -2341,6 +2376,45 @@
           "ts"
         ],
         "type": "object"
+      },
+      "AnalyticsOptOutErrorView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ErrorView"
+          },
+          {
+            "properties": {
+              "error": {
+                "properties": {
+                  "code": {
+                    "const": "FORBIDDEN"
+                  },
+                  "details": {
+                    "properties": {
+                      "rule": {
+                        "const": "ANALYTICS-OPT-OUT"
+                      }
+                    },
+                    "required": [
+                      "rule"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "code",
+                  "details"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "403 FORBIDDEN, details.rule = ANALYTICS-OPT-OUT : le compte s'est desinscrit (users.analytics_opt_out). Seul 403 qui coupe la mesure d'usage sur le telephone (AnalyticsService.ruleOptedOut) : le mobile vide son tampon local et n'envoie plus rien. Aucun code nouveau (ErrorView)."
       },
       "AnimalDto": {
         "properties": {
@@ -3130,11 +3204,11 @@
       "ConsentDto": {
         "properties": {
           "channel": {
+            "description": "Canal declare par le client (defaut app). web est ecrit par le serveur seulement (creation d un compte par le site) : refuse ici (422 fields.channel).",
             "enum": [
               "app",
               "ussd",
-              "agent",
-              "web"
+              "agent"
             ],
             "type": "string"
           },
@@ -3632,7 +3706,7 @@
         ],
         "type": "object"
       },
-      "CurrentSubscriptionView": {
+      "CurrentSubscriptionV2View": {
         "properties": {
           "account_id": {
             "format": "uuid",
@@ -3645,10 +3719,19 @@
             ],
             "type": "string"
           },
+          "country": {
+            "description": "Pays du compte payeur (ISO 3166 alpha-2 : users.country, ou organisations.country) : le client lit GET /v1/plans?country= de ce pays, jamais un pays ecrit dans son code (BB-08). Absent seulement pour un compte introuvable.",
+            "example": "CM",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
           "entitlements": {
-            "additionalProperties": true,
-            "description": "Droits effectifs (formule, fonctions, quotas, source, jeton signe pour une organisation)",
-            "type": "object"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EntitlementsView"
+              }
+            ],
+            "description": "Droits effectifs (EntitlementsView du fragment, jeton signe pour une organisation)"
           },
           "expires_at": {
             "format": "date-time",
@@ -3673,7 +3756,10 @@
           },
           "plan": {
             "example": "pro",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price": {
             "description": "null : abonnement gratuit, ou devise introuvable dans le pack pays (avertissement journalise)",
@@ -3695,9 +3781,10 @@
           },
           "status": {
             "enum": [
+              "essai",
               "actif",
               "grace",
-              "expire",
+              "lecture_seule",
               "gratuit"
             ],
             "type": "string"
@@ -5433,6 +5520,29 @@
         },
         "type": "object"
       },
+      "HeldDto": {
+        "properties": {
+          "entity": {
+            "example": "daily_logs",
+            "type": "string"
+          },
+          "error": {
+            "additionalProperties": true,
+            "description": "Objet `error` de ReadOnlyErrorView : `code` PLAN_REQUIRED, `message`, `details` { `rule` : SUB-READ-ONLY, `reason` (essai_termine, abonnement_termine, aucun_droit), `read_only_since` (date-heure UTC ou null), `scope` (ferme, organisation, compte), `required_plan` }.",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "entity",
+          "error"
+        ],
+        "type": "object"
+      },
       "IdentifierDto": {
         "properties": {
           "identifier": {
@@ -6120,6 +6230,10 @@
       },
       "PatchMeDto": {
         "properties": {
+          "analytics_opt_out": {
+            "description": "EF-ANA-01 (analytique-usage 0.1.0) : true, plus aucun evenement de mesure d usage enregistre pour ce compte (403 ANALYTICS-OPT-OUT) ; false, reprise. Modele de refus (defaut false).",
+            "type": "boolean"
+          },
           "country": {
             "description": "Pays du compte (ISO 3166 alpha-2) : un pack pays publie",
             "example": "SN",
@@ -7143,6 +7257,42 @@
         ],
         "type": "object"
       },
+      "PurgeNoticeSeenDto": {
+        "properties": {
+          "run_id": {
+            "description": "Passe de purge du message affiche (rendue avec le message de preavis, GET /v1/me purge_notice.run_id).",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "type": "object"
+      },
+      "PurgeNoticeView": {
+        "properties": {
+          "delete_not_before": {
+            "description": "Date metier (YYYY-MM-DD, fuseau du pays du compte) avant laquelle le compte ne sera pas supprime : (notice_sent_at, ou maintenant) + notice.days_before jours.",
+            "example": "2027-01-15",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "Passe de purge (account_purge_runs.id) : a renvoyer tel quel dans POST /v1/me/purge-notice/seen.",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "delete_not_before"
+        ],
+        "type": "object"
+      },
       "PushDto": {
         "properties": {
           "changes": {
@@ -7176,6 +7326,13 @@
             },
             "type": "array"
           },
+          "held": {
+            "description": "Changements retenus parce que la ferme visée (son propriétaire ou son organisation ; pour une ferme nouvelle : son organisation, sinon le compte) est en lecture seule (D-11 point 4) : ni appliqués ni rejetés, aucun accusé enregistré. L'appareil les garde dans sa file sans compter de tentative, les compte comme traités et les renvoie quand les droits changent (paiement, essai). Toujours vide quand TRIAL_ENFORCEMENT=off. Le push est toujours un rejeu : un changement est appliqué si l'heure du serveur à la réception est antérieure à read_only_since + sync_drain_hours (pack entitlement_policy). Confirmation de rappel (rappel_fait) : un health_events nouveau dont protocol_step ferme une étape non faite et non annulée du moteur de rappels pour ce sujet, quelle que soit sa date (même maladie, même protocole ; ni stock, ni coût, ni devise : sinon c'est un acte ordinaire), est appliqué et son rappel confirmé (confirmed_via = sync) ; le même identifiant déjà enregistré par POST /reminders/{id}/confirm est acquitté sans effet ; tout autre changement de la ferme est retenu. Une seule lecture des droits par ferme distincte du lot.",
+            "items": {
+              "$ref": "#/components/schemas/HeldDto"
+            },
+            "type": "array"
+          },
           "rejected": {
             "items": {
               "$ref": "#/components/schemas/RejectedDto"
@@ -7190,6 +7347,7 @@
           "applied",
           "conflicts",
           "rejected",
+          "held",
           "server_version"
         ],
         "type": "object"
@@ -12670,7 +12828,54 @@
         },
         "responses": {
           "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsAcceptedView"
+                }
+              }
+            },
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsOptOutErrorView"
+                }
+              }
+            },
+            "description": "FORBIDDEN, rule ANALYTICS-OPT-OUT : compte desinscrit, rien n est enregistre."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR : lot refuse en entier (fields : events[i].name, events[i].props.cle...)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
           }
         },
         "security": [
@@ -12678,6 +12883,7 @@
             "bearer": []
           }
         ],
+        "summary": "Envoyer un lot d'evenements de mesure d'usage",
         "tags": [
           "misc"
         ]
@@ -13438,7 +13644,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception en GET (parametres d’URL)",
+        "summary": "Accuse de reception en GET (parametres d’URL) ; jamais pour l’e-mail (POST seulement)",
         "tags": [
           "connectors"
         ]
@@ -13461,7 +13667,8 @@
             "schema": {
               "enum": [
                 "sms",
-                "whatsapp"
+                "whatsapp",
+                "email"
               ],
               "type": "string"
             }
@@ -13483,7 +13690,7 @@
             "description": ""
           }
         },
-        "summary": "Accuse de reception d’un SMS ou d’un message WhatsApp (?channel=whatsapp)",
+        "summary": "Accuse de reception d’un SMS, d’un message WhatsApp (?channel=whatsapp) ou d’un e-mail (?channel=email : remis, rebondi, echoue)",
         "tags": [
           "connectors"
         ]
@@ -15595,6 +15802,13 @@
             "description": ""
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
             "description": "Aucun texte publie pour ce type et cette langue."
           }
         },
@@ -15669,7 +15883,31 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "purge_notice": {
+                      "description": "Preavis de suppression du compte gratuit en cours (x-purge-notice-source) ; null hors preavis ou si le compte est devenu actif pendant le preavis.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/PurgeNoticeView"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "purge_notice"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Profil du compte (id, phone, name, language, country, default_currency, platform_roles, has_password, phone_verified, email_verified, memberships, farms, entitlements) et purge_notice (BE-14)."
           }
         },
         "security": [
@@ -15974,6 +16212,66 @@
         "summary": "Changer (ou creer) son mot de passe",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/v1/me/purge-notice/seen": {
+      "post": {
+        "operationId": "PurgeNotice_seen",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeNoticeSeenDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Toujours, pour un corps valide."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR : run_id absent ou pas un UUID."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "RATE_LIMITED : plus de 30 appels par heure pour ce compte."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accuser l'affichage du message de preavis de suppression",
+        "tags": [
+          "billing"
         ]
       }
     },
@@ -17053,6 +17351,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-rf-replay",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17918,11 +18224,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CurrentSubscriptionView"
+                  "$ref": "#/components/schemas/CurrentSubscriptionV2View"
                 }
               }
             },
             "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorView"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED"
           }
         },
         "security": [

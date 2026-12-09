@@ -11,6 +11,8 @@ import { decodeKeyset, encodeKeyset } from '../common/pagination';
 import { config } from '../config';
 import { ParamsService } from '../params/params.service';
 import { toCsv } from '../common/text';
+import { addDays, dateIn } from '../common/dates';
+import { activeDuringNoticeSql, PURGE_CRITERIA } from '../database/purge';
 import { AccountRequest, Consent, User } from '../database/entities';
 
 /** Tables of the farms owned by the user, exported as they are stored (dossier 03). */
@@ -18,12 +20,52 @@ export const EXPORT_DATA_TABLES = ['farms', 'batches', 'dogs', 'animals', 'daily
 /** Every part of the export, one CSV file each (EF-CON-03). */
 export const EXPORT_CSV_TABLES = ['user', 'consents', ...EXPORT_DATA_TABLES] as const;
 
-/** Canaux d'un consentement (EF-CON-01) : `web` = inscription du site (BE-04, D-13). */
+/** Canaux d'un consentement stocke (EF-CON-01) : `web` = inscription du site (BE-04, D-13), ecrit par le serveur seulement. */
 export const CONSENT_CHANNELS = ['app', 'ussd', 'agent', 'web'] as const;
+/**
+ * Canaux qu'un client peut declarer a POST /v1/me/consents (BE-04bis, inscription-essai 0.5.0) : `web` n'est ecrit que par
+ * POST /v1/auth/email/verify ; un client ne peut pas se declarer « site » (422 fields.channel).
+ */
+export const CLIENT_CONSENT_CHANNELS = ['app', 'ussd', 'agent'] as const;
 
 export const CONSENT_SCOPES = [
   'cgu_confidentialite', 'surveillance_agregats', 'partage_organisation', 'partage_veterinaire', 'partage_prestataire', 'messages_whatsapp', 'messages_sms',
 ];
+
+/** PurgeNoticeView (inscription-essai 0.5.0) : passe de purge et date metier « pas avant le ». */
+export interface PurgeNotice {
+  run_id: string;
+  delete_not_before: string;
+}
+
+/** Item ouvert le plus recent du compte, lu par `UsersService.purgeNotice` (une lecture). */
+export interface OpenPurgeItem {
+  run_id: string;
+  notice_sent_at: Date | null;
+  /** X-ACTIVE-DURING-NOTICE depuis notice_sent_at (activeDuringNoticeSql de DI-02). */
+  active: boolean;
+}
+
+/**
+ * BE-14 (x-purge-notice-source) : vue du preavis, ou null (aucun item ouvert, ou compte actif pendant le preavis). `delete_not_before` = jour local
+ * (fuseau du pays du compte) de (notice_sent_at, ou maintenant s'il est nul) + notice.days_before jours (purge-decouverte, PURGE_CRITERIA). Pure.
+ */
+export function purgeNoticeView(item: OpenPurgeItem | undefined, tz: string, now: Date, daysBefore = PURGE_CRITERIA.noticeDaysBefore): PurgeNotice | null {
+  if (!item || item.active) return null;
+  return { run_id: item.run_id, delete_not_before: addDays(dateIn(item.notice_sent_at ?? now, tz), daysBefore) };
+}
+
+/**
+ * Une lecture par cle (account_purge_items_user_idx), jointe a la passe par cle primaire : item ouvert (a_traiter, reporte) d'une passe en cours
+ * (preavis, attente, execution), le plus recent ; l'activite pendant le preavis est evaluee par la MEME fonction que DI-02 (jamais une copie).
+ */
+export const OPEN_PURGE_ITEM_SQL = `SELECT i.run_id, i.notice_sent_at, ${activeDuringNoticeSql('u', 'i.notice_sent_at')} AS active
+   FROM account_purge_items i
+   JOIN account_purge_runs r ON r.id = i.run_id
+   JOIN users u ON u.id = i.user_id
+  WHERE i.user_id = $1 AND r.status IN ('preavis', 'attente', 'execution') AND i.status IN ('a_traiter', 'reporte')
+  ORDER BY r.created_at DESC, r.id DESC
+  LIMIT 1`;
 
 @Injectable()
 export class UsersService {
@@ -65,10 +107,18 @@ export class UsersService {
       memberships,
       farms,
       entitlements: await this.entitlements.forUser(u.id),
+      purge_notice: await this.purgeNotice(u.id, u.country),
     };
   }
 
-  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string }) {
+  /** BE-14 : preavis de purge en cours du compte (PurgeNoticeView) ou null ; independant de TRIAL_ENFORCEMENT. */
+  async purgeNotice(userId: string, country: string): Promise<PurgeNotice | null> {
+    const rows: OpenPurgeItem[] = await this.ds.query(OPEN_PURGE_ITEM_SQL, [userId]);
+    if (!rows[0] || rows[0].active) return null;
+    return purgeNoticeView(rows[0], await this.params.countryTimezone(country), new Date());
+  }
+
+  async patch(user: AuthUser, body: { name?: string; language?: string; default_currency?: string; country?: string; analytics_opt_out?: boolean }) {
     const repo = this.ds.getRepository(User);
     const u = (await repo.findOne({ where: { id: user.id } }))!;
     if (body.country !== undefined && body.country !== u.country) {
@@ -94,7 +144,15 @@ export class UsersService {
     if (body.name !== undefined) u.full_name = body.name;
     if (body.language !== undefined) u.locale = body.language;
     if (body.default_currency !== undefined) u.default_currency = body.default_currency;
-    await repo.save(u);
+    // EF-ANA-01 (BE-13): opting out of (or back into) usage measurement is traced, the field only (never its value nor other data).
+    const optOutChanged = body.analytics_opt_out !== undefined && body.analytics_opt_out !== u.analytics_opt_out;
+    if (body.analytics_opt_out !== undefined) u.analytics_opt_out = body.analytics_opt_out;
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(User).save(u);
+      if (optOutChanged) {
+        await this.audit.record({ entity: 'users', entity_id: u.id, action: 'update', actor: user, actor_role: 'utilisateur', diff: { field: 'analytics_opt_out' } }, m);
+      }
+    });
     return this.me(user.id);
   }
 
@@ -125,6 +183,10 @@ export class UsersService {
   }
 
   async addConsent(user: AuthUser, body: { id?: string; scope: string; granted: boolean; text_version: string; organisation_id?: string; farm_id?: string; channel?: string }) {
+    // BE-04bis : guard behind the DTO, before any read (web is written by email/verify only).
+    if (body.channel !== undefined && !(CLIENT_CONSENT_CHANNELS as readonly string[]).includes(body.channel)) {
+      throw Errors.validation({ channel: `channel must be one of the following values: ${CLIENT_CONSENT_CHANNELS.join(', ')}` });
+    }
     const repo = this.ds.getRepository(Consent);
     // The consent only refers to an organisation the user belongs to and to a farm the user owns (revue securite v5 m6).
     if (body.organisation_id) {

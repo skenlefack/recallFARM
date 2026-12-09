@@ -17,6 +17,7 @@ import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 class _BatchDetail {
   _BatchDetail(this.batch, this.logs, this.events);
@@ -67,7 +68,7 @@ class BatchDetailScreen extends ConsumerWidget {
     final reminders = ref.watch(remindersProvider).valueOrNull ?? const <ReminderView>[];
     final lang = context.lang;
     final locked = ref.watch(writeLockedProvider); // ME-01: entries locked in read-only
-    return Scaffold(
+    return TrackedScreen('E14', Scaffold(
       body: SafeArea(
         child: AsyncBuilder<_BatchDetail?>(
           value: detail,
@@ -198,7 +199,7 @@ class BatchDetailScreen extends ConsumerWidget {
           },
         ),
       ),
-    );
+    ));
   }
 
   Widget _kpiGrid(BuildContext context, Resolution? res, Batch b, List<Map<String, dynamic>> logs, String lang, String? species) {

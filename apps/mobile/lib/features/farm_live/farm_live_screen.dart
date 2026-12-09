@@ -11,6 +11,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
+import '../usage_events.dart';
 
 /// Last `GET /farms/:id/live` response cached for offline display.
 Future<List<Map<String, dynamic>>> cachedLiveTiles(LocalDb db, String farmId) async {
@@ -100,7 +101,7 @@ class FarmLiveScreen extends ConsumerWidget {
     final live = ref.watch(liveProvider);
     final res = ref.watch(resolutionProvider).valueOrNull;
     final lang = context.lang;
-    return ListView(
+    return TrackedScreen('E70', ListView(
       padding: const EdgeInsets.fromLTRB(RfSpace.gutter, 10, RfSpace.gutter, 24),
       children: [
         Row(
@@ -163,7 +164,7 @@ class FarmLiveScreen extends ConsumerWidget {
           },
         ),
       ],
-    );
+    ));
   }
 
   Widget _gateway(BuildContext context, LiveSnapshot snap) {

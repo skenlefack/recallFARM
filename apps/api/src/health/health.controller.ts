@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { DataSource } from 'typeorm';
+import { REPLAY_HEADER } from '../billing/read-only';
 import { AccessService } from '../common/access.service';
 import { AuthUser, CurrentUser, Public } from '../common/auth';
 import { addDays, isDateString, todayIn } from '../common/dates';
@@ -141,8 +142,9 @@ export class HealthController {
 
   @Post('reminders/:id/confirm')
   @HttpCode(200)
-  confirm(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ConfirmReminderDto) {
-    return this.events.confirmReminder(user, id, (dto.health_event ?? {}) as Partial<HealthEventInput>, 'app');
+  confirm(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ConfirmReminderDto, @Headers(REPLAY_HEADER) replay?: string) {
+    // In read-only mode the service applies the policy itself (this route is an exception of the global guard): X-RF-Replay opens the replay window.
+    return this.events.confirmReminder(user, id, (dto.health_event ?? {}) as Partial<HealthEventInput>, 'app', { replay: replay === '1' });
   }
 
   @Post('reminders/:id/snooze')

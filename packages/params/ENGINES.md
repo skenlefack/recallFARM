@@ -167,7 +167,8 @@ enregistrés (`health_events` avec `protocol_step` ou `disease` + `event_date`),
    **révisée D-14, 2026-12-08, texte imposé par l'architecte**). `notificationPlan(plan, due_date, entitlements, contact)`,
    pur, TS et Dart, vecteurs `reminders.json` groupes `notification_plan` (inchangé) et `delivery_plan` :
    a. Décalages : les entiers de `plan.offsets_days` (autre valeur ignorée), sans doublon, **triés par ordre croissant** ;
-      une entrée par décalage, `send_date = due_date + offset`.
+      une entrée par décalage, `send_date = due_date + offset`. Une `due_date` qui n'est pas une date `YYYY-MM-DD`
+      valide du calendrier (même test que la règle 8) donne un plan vide `[]`, jamais une exception (revue MP-EM-01).
    b. Canaux déclarés : `plan.channels[String(offset)]` s'il s'agit d'un tableau, sinon `['app']` ; seuls `app`, `email`,
       `sms`, `whatsapp` sont lus (autre valeur ignorée), premier exemplaire gardé.
    c. Canaux permis : `app` toujours ; `email` si `contact.email_verified === true` (aucune fonction exigée, D-14 points 2
@@ -837,5 +838,20 @@ affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
   `{{code}}`, `{{minutes}}`), `signup_existing_sms` (SMS, sans variable), `trial_notice` (app et e-mail,
   `{{last_day}}`), `read_only_notice` (app et e-mail, sans variable). SMS sans accent (GSM-7). Libellé `trial.label`
   (i18n, `{{duration_days}}`). Un pack pays peut les surcharger (même code, canal et langue).
+- Gabarits de `global.core` 1.3.0 (MP-05, D-11 point 10, Q-D14-02, `purge-decouverte.criteria.json` 1.3.0) :
+  `purge_notice_email` (e-mail avec `subject`, fr et en) et `purge_notice_sms` (SMS, fr et en), variables `{{date}}`
+  (date du préavis, JJ/MM/AAAA pour le SMS) et `{{link}}` (URL fixe de l'espace de connexion, sans jeton, 40 caractères
+  au plus) ; aucune donnée du compte. Avis de compte (T-01), pas un rappel. m4 : le SMS rendu tient en un segment
+  (<= 160 caractères, alphabet GSM-7 sans accent), contrôlé par `packages/params/tests/packs-schema.test.mjs`. Seuls
+  ces quatre objets s'ajoutent à 1.2.0 (publiée, fixture `packs-published/global.core@1.2.0.json`), avec la clé i18n
+  `lecture_seule_canal` : rien à recalculer.
+- Clé i18n `lecture_seule_canal` de `global.core` 1.3.0 (BE-05, fr et en) : texte court qui clôt une écriture refusée en
+  lecture seule sur un canal entrant (réponse SMS préfixée « RecallFarm: », fin de session USSD), lu par
+  `InboundService.readOnlyText` (`label`, français par défaut) ; français identique au repli du code
+  (`READ_ONLY_INBOUND_DEFAULT`), un segment GSM-7 (`à` est dans l'alphabet de base GSM 03.38).
+- Gabarit de `global.core` 1.4.0 (MP-06, SEC-05 C24) : `auth_password_changed` canal `sms` (fr, en), textes exacts de
+  `auth-mot-de-passe` 0.4.0 `x-sms.auth_password_changed`, sans variable ni lien ni donnée du compte, un segment GSM-7 ;
+  lu par `ParamsService.template` (repli français) au reset d'un compte `hors_site`. Seuls ces deux objets s'ajoutent
+  à 1.3.0 (fixture `packs-published/global.core@1.3.0.json`) : rien à recalculer.
 
 Contre-signature de l'architecte : à demander (requests.md, MP-04).

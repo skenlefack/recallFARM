@@ -36,11 +36,13 @@ function fakeFetch(responses: Array<{ status?: number; body?: unknown } | Error>
 
 const ENV = {
   AGREGATEUR_API_TOKEN: 'tok-123',
-  AGREGATEUR_CALLBACK_TOKEN: 'cb-456',
+  AGREGATEUR_CALLBACK_TOKEN: 'cb-456-jeton-factice-0000000000000',
   OPERATEUR_CLIENT_ID: 'cid',
   OPERATEUR_CLIENT_SECRET: 'csecret',
-  OPERATEUR_WEBHOOK_SECRET: 'whsecret',
+  OPERATEUR_WEBHOOK_SECRET: 'whsecret-cle-factice-000000000000000',
   POSTMARK_SERVER_TOKEN: 'pm-token-factice',
+  POSTMARK_WEBHOOK_TOKEN: 'pm-webhook-token-factice-00000000000',
+  POSTMARK_REMINDER_STREAM: 'rappels',
 };
 
 describe('template helpers', () => {
@@ -458,7 +460,7 @@ describe('ConnectorHttp', () => {
 
 describe('verifyInbound', () => {
   const body = Buffer.from('{"status":"SUCCESS"}');
-  const sig = createHmac('sha256', 'whsecret').update(body).digest('hex');
+  const sig = createHmac('sha256', 'whsecret-cle-factice-000000000000000').update(body).digest('hex');
   const env = process.env;
   beforeAll(() => {
     process.env = { ...env, ...ENV };
@@ -471,8 +473,8 @@ describe('verifyInbound', () => {
     expect(verifyInbound(undefined, { headers: {}, query: {} })).toBe(true);
     expect(verifyInbound({ type: 'none' }, { headers: {}, query: {} })).toBe(true);
     const h = { type: 'header' as const, name: 'X-Token', value: '${env:AGREGATEUR_CALLBACK_TOKEN}' };
-    expect(verifyInbound(h, { headers: { 'x-token': 'cb-456' }, query: {} })).toBe(true);
-    expect(verifyInbound(h, { headers: { 'x-token': ['cb-456'] }, query: {} })).toBe(true);
+    expect(verifyInbound(h, { headers: { 'x-token': 'cb-456-jeton-factice-0000000000000' }, query: {} })).toBe(true);
+    expect(verifyInbound(h, { headers: { 'x-token': ['cb-456-jeton-factice-0000000000000'] }, query: {} })).toBe(true);
     expect(verifyInbound(h, { headers: { 'x-token': 'cb-45' }, query: {} })).toBe(false);
     expect(verifyInbound(h, { headers: {}, query: {} })).toBe(false);
     const q = { type: 'query' as const, name: 'token', value: 'abc' };

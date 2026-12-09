@@ -218,13 +218,13 @@ export function inspectInbound(auth: InboundAuthSpec | undefined, req: InboundRe
     const y = Buffer.from(b);
     return x.length === y.length && timingSafeEqual(x, y);
   };
-  if (auth.type === 'header') {
-    const v = header(auth.name);
-    return typeof v === 'string' && same(v, resolveEnv(auth.value)) ? { ok: true } : { ok: false, reason: 'secret' };
-  }
-  if (auth.type === 'query') {
-    const v = req.query[auth.name];
-    return typeof v === 'string' && same(v, resolveEnv(auth.value)) ? { ok: true } : { ok: false, reason: 'secret' };
+  if (auth.type === 'header' || auth.type === 'query') {
+    const v = auth.type === 'header' ? header(auth.name) : req.query[auth.name];
+    if (typeof v !== 'string') return { ok: false, reason: 'secret' };
+    // Both values are always compared (no early exit on the first match): same work whichever is right.
+    const current = same(v, resolveEnv(auth.value));
+    const previous = auth.previous_value !== undefined && same(v, resolveEnv(auth.previous_value));
+    return current || previous ? { ok: true } : { ok: false, reason: 'secret' };
   }
   const given = header(auth.header);
   if (!given || !req.rawBody) return { ok: false, reason: 'signature' };

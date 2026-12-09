@@ -45,6 +45,7 @@ const today: string = todayIn('Africa/Douala');
 const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 const IMPORTED = '+237690009951';
 const SITE_LIKE = '+237690009952';
+const SITE = '+237690009954';
 
 beforeAll(async () => {
   reloadConfig();
@@ -79,18 +80,38 @@ const reminderFor = async (ownerId: string): Promise<string> => {
   );
   return id;
 };
+// Compte du site (ADR-022) : cree par email/verify avec account_origin = 'site' (immuable, migration 032), numero jamais prouve ; sans smartphone
+// pour que le plan d'envoi choisisse le SMS, comme le compte importe : c'est le filtre du numero non prouve qui doit l'arreter.
+let siteId: string | undefined;
+const siteAccount = async (): Promise<string> => {
+  if (siteId) return siteId;
+  const id = randomUUID();
+  await db.query(
+    `INSERT INTO users (id, phone, email, email_verified_at, account_origin, country, account_status, has_smartphone) VALUES ($1, $2, 'eleveur.site@exemple.cm', now(), 'site', 'CM', 'actif', false)`,
+    [id, SITE],
+  );
+  // Ferme rattachee a la cooperative de demonstration, comme celles de l'import : memes droits (SMS compris), seule l'origine du compte differe.
+  await db.query(
+    `INSERT INTO farms (id, owner_id, organisation_id, name, speculations, country, currency) VALUES ($1, $2, $3, 'Ferme Site', ARRAY['volaille'], 'CM', 'XAF')`,
+    [randomUUID(), id, DEMO.orgId],
+  );
+  siteId = id;
+  return id;
+};
 const journal = async (reminderId: string) =>
   (await db.query(`SELECT channel, status, error_code, recipient_phone FROM outbound_messages WHERE reminder_id = $1 AND channel IN ('sms', 'whatsapp')`, [reminderId])).rows;
 
 describe('Q-MDP-01bis : SMS des comptes importes, invites et du site', () => {
-  it('compte importe provisoire sans smartphone (aucune preuve) : le SMS de rappel part ; compte du site (adresse prouvee, numero non) : ignore', async () => {
+  it('compte importe provisoire sans smartphone (aucune preuve) : le SMS de rappel part ; importe dont l adresse est prouvee : part aussi (ADR-022) ; compte du site (origine site, numero non prouve) : ignore', async () => {
     const imported = await userOf(IMPORTED);
     expect(imported).toMatchObject({ account_status: 'provisoire', has_smartphone: false, phone_verified_at: null, email_verified_at: null, otp_verified: false });
-    const site = await userOf(SITE_LIKE);
-    // Etat d'un compte du site : adresse prouvee par le lien, numero jamais prouve.
-    await db.query(`UPDATE users SET email = 'eleveur.site@exemple.cm', email_verified_at = now() WHERE id = $1`, [site.id]);
+    // Compte importe qui a prouve son adresse (reset par lien, BE-MDP-04bis) : reste hors_site et garde ses SMS (MAJEUR du relecteur, revue vague 2).
+    const importedWithEmail = await userOf(SITE_LIKE);
+    await db.query(`UPDATE users SET email = 'eleveur.importe@exemple.cm', email_verified_at = now() WHERE id = $1`, [importedWithEmail.id]);
+    const site = await siteAccount();
     const r1 = await reminderFor(imported.id);
-    const r2 = await reminderFor(site.id);
+    const r2 = await reminderFor(site);
+    const r3 = await reminderFor(importedWithEmail.id);
 
     await app.get(NotificationsScheduler).runOnce(new Date(`${today}T09:00:00+01:00`));
 
@@ -98,6 +119,7 @@ describe('Q-MDP-01bis : SMS des comptes importes, invites et du site', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ status: 'envoye', recipient_phone: IMPORTED });
     expect(await journal(r2)).toEqual([expect.objectContaining({ status: 'ignore', error_code: 'phone_unproven', recipient_phone: '-' })]);
+    expect(await journal(r3)).toEqual([expect.objectContaining({ status: 'envoye', recipient_phone: SITE_LIKE })]);
   });
 
   it('reponse a un SMS entrant d un compte importe : part (journal reponse_sms envoye)', async () => {
@@ -114,8 +136,8 @@ describe('Q-MDP-01bis : SMS des comptes importes, invites et du site', () => {
     const messaging = app.get(MessagingService);
     const base = { text: 'Rappel : rage', lang: 'fr', channel: 'sms' as const, template_code: 'rappel_sms' };
     expect((await messaging.send({ ...base, phone: '+237690009953', user_id: invited })).status).toBe('envoye');
-    const site = await userOf(SITE_LIKE);
-    expect((await messaging.send({ ...base, phone: SITE_LIKE, user_id: site.id })).status).toBe('ignore');
-    expect((await messaging.send({ ...base, phone: SITE_LIKE, user_id: site.id, template_code: 'otp_sms' })).status).toBe('envoye');
+    const site = await siteAccount();
+    expect((await messaging.send({ ...base, phone: SITE, user_id: site })).status).toBe('ignore');
+    expect((await messaging.send({ ...base, phone: SITE, user_id: site, template_code: 'otp_sms' })).status).toBe('envoye');
   });
 });

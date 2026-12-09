@@ -1,20 +1,25 @@
 {
   "template": {
     "code": "postmark",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "label": "Postmark (e-mail)",
-    "description": "Envoi d'e-mails transactionnels (codes de connexion) par l'API Email de Postmark. Envoi seulement : ni accuse de remise ni e-mail entrant branches.",
+    "description": "Envoi d'e-mails transactionnels par l'API Email de Postmark : codes et liens de connexion sur le flux « outbound », rappels et alertes sur un flux separe (POSTMARK_REMINDER_STREAM) ; accuses de remise, rebonds et plaintes recus par webhook (/v1/connectors/postmark/dlr?channel=email).",
     "docs_url": "https://postmarkapp.com/developer/api/email-api",
-    "docs_read_at": "2026-12-06",
+    "docs_read_at": "2026-12-08",
     "hosts": ["api.postmarkapp.com"],
     "default_code": "postmark",
-    "callbacks": [],
+    "callbacks": ["dlr"],
     "notes": [
       "Pages lues le 2026-12-06 : https://postmarkapp.com/developer/api/email-api (POST /email, champs From, To, Subject, TextBody, MessageStream, TrackLinks, Metadata ; reponse To, SubmittedAt, MessageID, ErrorCode, Message) et https://postmarkapp.com/developer/api/overview (codes HTTP 200, 401, 404, 413, 415, 422, 429, 500, 503 ; corps d'erreur ErrorCode + Message ; en-tete X-Postmark-Server-Token ; table des codes d'erreur 10, 300, 406, 412, 413).",
+      "Pages lues le 2026-12-08 (IN-EM-01) : https://postmarkapp.com/developer/webhooks/webhooks-overview (Postmark ne signe pas ses webhooks : ni HMAC ni horodatage ; protection par authentification HTTP et liste d'adresses IP ; nouvel essai apres 5xx, 408, 429 et erreur reseau a 1, 5, 10, 10, 10 et 15 minutes ; un autre 4xx, dont 401 et 403, n'est jamais retente), https://postmarkapp.com/developer/webhooks/delivery-webhook (RecordType Delivery, MessageID, DeliveredAt, Metadata ; un meme evenement peut arriver plusieurs fois), https://postmarkapp.com/developer/webhooks/bounce-webhook (RecordType Bounce, Type, TypeCode, Inactive, CanActivate, MessageID, Metadata), https://postmarkapp.com/developer/webhooks/spam-complaint-webhook (RecordType et Type SpamComplaint, TypeCode 100001 ; l'adresse est desactivee et ne peut pas etre reactivee), https://postmarkapp.com/developer/api/bounce-api (table des types de rebond), https://postmarkapp.com/developer/api/webhooks-api (un webhook par flux, champ MessageStream ; HttpAuth ; HttpHeaders en-tetes personnalises ; declencheurs Delivery, Bounce, SpamComplaint) et https://postmarkapp.com/developer/api/message-streams-api (flux Transactional ou Broadcasts, 10 flux au plus par serveur, ID donne a la creation et repris dans MessageStream).",
       "Authentification : en-tete X-Postmark-Server-Token (jeton de serveur) ; il reste dans infra/providers/connectors.env (POSTMARK_SERVER_TOKEN), jamais dans ce fichier.",
+      "Webhooks : Postmark ne signe pas ses appels. Le webhook de CHAQUE flux (outbound et rappels) porte un en-tete personnalise (HttpHeaders) X-RecallFarm-Webhook-Token egal a POSTMARK_WEBHOOK_TOKEN (32 caracteres aleatoires au moins, dans connectors.env), compare en temps constant (inbound_auth header) ; HTTPS seulement. Pas d'anti-rejeu par signature (aucun horodatage signe) : un accuse rejoue ne change rien (statut jamais en recul, meme statut sans effet).",
+      "Accuses : status lu sur Type (rebonds, plaintes) puis RecordType (Delivery). Delivery -> delivre ; HardBounce, BadEmailAddress, SpamComplaint, ManuallyDeactivated -> rebondi (definitif : l'adresse n'est plus utilisable 30 jours, contact.usable_email) ; SoftBounce, Blocked, DMARCPolicy, SMTPApiError, TemplateRenderingFailed -> echoue (repli du meme jour permis). Transient et DnsError (temporaires : Postmark peut encore remettre le message), AutoResponder, Unknown, Unsubscribe, Subscribe et autres : non listes, accuse recu et ignore, aucun repli (jamais de double envoi a l'aveugle). error = Type, garde dans outbound_messages.error_code. ref = MessageID (provider_ref de la ligne).",
+      "Flux : streams.default = outbound (codes et liens de connexion, ADR-020) ; rappel_email, alerte, trial_notice, read_only_notice et purge_notice_email (avis de compte et preavis de purge, P1.4 vague 3, demande BB-04) -> ${env:POSTMARK_REMINDER_STREAM} (flux Transactional cree chez Postmark par l'exploitant) : un pic ou un taux de rebond des rappels ne degrade pas la delivrabilite des liens de connexion. Un code de gabarit non liste part sur outbound.",
       "Expediteur : no-reply@recallfarm.com, signature d'expediteur (ou domaine) a confirmer chez Postmark, sinon refus 422. Il est dans email.from du connecteur (ou EMAIL_FROM), pas dans le code.",
+      "Refus immediat 422 / ErrorCode 406 (destinataire desactive chez Postmark apres un rebond definitif ou une plainte) : bounce_codes -> ligne rebondi, pas echoue (Q-D14-IN-02 TRANCHEE) : l'adresse redevient inutilisable 30 jours au lieu d'une tentative par jour.",
       "Succes : HTTP 200 ET ErrorCode = 0 ; reference gardee = MessageID. Refus : outbound_messages.error_code = http_<code>:<ErrorCode> (ex. http_422:300 adresse ou contenu invalide, http_422:406 destinataire desactive, http_422:412 compte en attente d'approbation, http_401:10 jeton invalide) ; le motif (Message) est masque (adresses comprises), coupe a 200 caracteres et journalise, jamais stocke.",
-      "Idempotence : Postmark ne documente aucune cle d'idempotence. Notre identifiant de message part dans Metadata.message_id (retrouvable dans l'activite Postmark) mais ne protege pas d'un double envoi : AUCUNE reprise immediate (pas de bloc retry). Un 429 ou un 5xx donne un echec temporaire (retryable), l'utilisateur redemande un code.",
+      "Idempotence : Postmark ne documente aucune cle d'idempotence. Notre identifiant de message part dans Metadata.message_id (retrouvable dans l'activite Postmark et dans les webhooks) mais ne protege pas d'un double envoi : AUCUNE reprise immediate (pas de bloc retry). Un 429 ou un 5xx donne un echec temporaire (retryable), l'utilisateur redemande un code.",
       "TrackLinks: None : Postmark ne reecrit pas les liens (pas de redirection par un domaine tiers ni de comptage de clics) ; indispensable pour les liens a usage unique de mot de passe (le jeton est dans le fragment #t=, D-13) : un lien reecrit perdrait le fragment et passerait par un tiers.",
       "Delai : 10 s par envoi (budget 30 s).",
       "Cout : facturation au volume mensuel, pas par message : aucun cout enregistre.",
@@ -30,14 +35,43 @@
       "required": true,
       "min_length": 16,
       "env": "POSTMARK_SERVER_TOKEN"
+    },
+    {
+      "name": "webhook_token",
+      "kind": "secret",
+      "label": "Jeton des webhooks (en-tete X-RecallFarm-Webhook-Token)",
+      "help": "Valeur aleatoire (openssl rand -hex 32) posee dans l'en-tete personnalise du webhook de chaque flux chez Postmark. Traite comme un secret.",
+      "required": true,
+      "min_length": 32,
+      "env": "POSTMARK_WEBHOOK_TOKEN"
+    },
+    {
+      "name": "reminder_stream",
+      "kind": "param",
+      "label": "Flux Postmark des rappels (ID du message stream)",
+      "help": "ID du flux Transactional cree chez Postmark pour les rappels et les alertes (ex. rappels). Les e-mails de connexion restent sur outbound.",
+      "required": true,
+      "env": "POSTMARK_REMINDER_STREAM"
     }
   ],
-  "secret_paths": ["email.send.headers.X-Postmark-Server-Token"],
+  "secret_paths": ["email.send.headers.X-Postmark-Server-Token", "inbound_auth.value"],
   "descriptor": {
     "label": "Postmark (e-mail)",
     "base_url": "https://api.postmarkapp.com",
+    "inbound_auth": { "type": "header", "name": "X-RecallFarm-Webhook-Token", "value": "${env:POSTMARK_WEBHOOK_TOKEN}" },
     "email": {
       "from": "no-reply@recallfarm.com",
+      "bounce_codes": ["http_422:406"],
+      "streams": {
+        "default": "outbound",
+        "by_template": {
+          "rappel_email": "${env:POSTMARK_REMINDER_STREAM}",
+          "alerte": "${env:POSTMARK_REMINDER_STREAM}",
+          "trial_notice": "${env:POSTMARK_REMINDER_STREAM}",
+          "read_only_notice": "${env:POSTMARK_REMINDER_STREAM}",
+          "purge_notice_email": "${env:POSTMARK_REMINDER_STREAM}"
+        }
+      },
       "send": {
         "method": "POST",
         "url": "/email",
@@ -49,12 +83,29 @@
           "To": "{{to}}",
           "Subject": "{{subject}}",
           "TextBody": "{{text}}",
-          "MessageStream": "outbound",
+          "MessageStream": "{{stream}}",
           "TrackLinks": "None",
           "Metadata": { "message_id": "{{message_id}}" }
         },
         "success": { "http": [200], "path": "ErrorCode", "equals": [0] },
         "result": { "ref": "MessageID", "error_code": ["ErrorCode"], "error_message_paths": ["Message"] }
+      },
+      "dlr": {
+        "ref": "MessageID",
+        "status": ["Type", "RecordType"],
+        "status_map": {
+          "Delivery": "delivre",
+          "HardBounce": "rebondi",
+          "BadEmailAddress": "rebondi",
+          "SpamComplaint": "rebondi",
+          "ManuallyDeactivated": "rebondi",
+          "SoftBounce": "echoue",
+          "Blocked": "echoue",
+          "DMARCPolicy": "echoue",
+          "SMTPApiError": "echoue",
+          "TemplateRenderingFailed": "echoue"
+        },
+        "error": "Type"
       }
     }
   }

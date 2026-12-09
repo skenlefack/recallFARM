@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +17,7 @@ import '../access/purge_notice.dart';
 import '../health/reminder_actions.dart';
 import '../species_ui.dart' show countLabel;
 import 'home_data.dart';
+import '../usage_events.dart';
 
 /// Labels shared by home, health and notifications.
 class ReminderTexts {
@@ -74,7 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final res = ref.watch(resolutionProvider).valueOrNull;
     final lang = context.lang;
 
-    return RefreshIndicator(
+    return TrackedScreen('E10', RefreshIndicator(
       color: RfColors.lime,
       backgroundColor: RfColors.panel,
       onRefresh: () => ref.read(syncEngineProvider).sync(manual: true),
@@ -141,7 +143,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
-    );
+    ));
   }
 
   Widget _todayCard(BuildContext context, HomeData d, ReminderTexts? texts) {
@@ -269,7 +271,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           await ref.read(repositoryProvider).completeTask(item.task!);
         }
       });
-      if (ok) messenger.showSnackBar(SnackBar(content: Text(msg)));
+      if (ok) {
+        if (r != null) unawaited(UsageEvents.reminderConfirmed(ref));
+        messenger.showSnackBar(SnackBar(content: Text(msg)));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -286,6 +291,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         await ref.read(repositoryProvider).saveTask({...t.data, 'due_date': tomorrow});
       }
     });
+    if (ok && r != null) unawaited(UsageEvents.reminderSnoozed(ref, days: 1));
     if (ok && mounted) setState(() => _index = 0);
   }
 

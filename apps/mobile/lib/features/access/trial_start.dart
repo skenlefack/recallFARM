@@ -9,11 +9,12 @@ import '../../core/entitlements/entitlements.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import '../subscription/plans.dart';
+import '../usage_events.dart';
 import 'access_strings.dart';
 import 'account_profile.dart';
+import 'rights_date.dart';
 
 /// « Demarrer mon essai gratuit » (lot P1.4 ME-03, EF-ABO-01, D-11 point 10, Q-SEC01-01): on the E50 trial card, on
 /// the read-only banner and in the purge notice. The start itself is the socle's ([TrialClient.startTrial], MS-07:
@@ -114,7 +115,16 @@ class TrialStartAction extends ConsumerStatefulWidget {
     this.showRunning = false,
     this.textColor = RfColors.textSoft,
     this.fontSize = 14,
+    this.offlineAsText = false,
+    this.onStarted,
   });
+
+  /// Offline: the reason alone replaces the button (purge notice, mock-up MobilePreavis) instead of a readable inactive
+  /// button with the reason under it (read-only banner and E50, mock-up MobileBandeaux, opacity 0.6).
+  final bool offlineAsText;
+
+  /// Called once when the trial is started by this button (201 or 200), e.g. to close a sheet.
+  final VoidCallback? onStarted;
 
   /// Label size (the purge notice uses a smaller one to stay short).
   final double fontSize;
@@ -157,6 +167,8 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       });
     }
     if (!mounted) return;
+    if (r is TrialStarted && r.created) unawaited(UsageEvents.subscriptionStarted(ref, trial: true)); // ME-05: 201 only
+    if (r is TrialStarted) widget.onStarted?.call();
     setState(() => _result = r);
   }
 
@@ -167,7 +179,7 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       );
 
   String _lastDayText(BuildContext context, String? lastDay) =>
-      context.trM('trial_banner', {'last_day': Fmt.date(lastDay, context.lang)});
+      context.trM('trial_banner', {'last_day': rightsDate(lastDay, context.lang)});
 
   @override
   Widget build(BuildContext context) {
@@ -220,9 +232,29 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (!online)
-          // Fidelity 1: a readable inactive button (outline + icon), its reason in the hint and under it.
-          _OfflineAction(label: label, hint: context.trM('trial_needs_network'), color: widget.textColor)
+        if (!online && widget.offlineAsText)
+          _text(context.trM('trial_needs_network'))
+        else if (!online)
+          Semantics(
+            button: true,
+            enabled: false,
+            label: label,
+            excludeSemantics: true,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.6,
+                child: PillButton(
+                  label: label,
+                  kind: widget.kind,
+                  expand: true,
+                  fontSize: widget.fontSize,
+                  padding: EdgeInsets.symmetric(
+                      horizontal: widget.fontSize < 14 ? 10 : 16, vertical: widget.fontSize < 14 ? 8 : 12),
+                  onPressed: () {},
+                ),
+              ),
+            ),
+          )
         else
           PillButton(
             label: label,
@@ -235,45 +267,20 @@ class _TrialStartActionState extends ConsumerState<TrialStartAction> {
             onPressed: gate.inFlight || waiting ? null : _start,
             semanticsHint: waiting ? transient : null,
           ),
-        if (!online) ...[const SizedBox(height: 6), _text(context.trM('trial_needs_network'))],
+        if (!online && !widget.offlineAsText) ...[const SizedBox(height: 6), _text(context.trM('trial_needs_network'))],
         if (online && transient != null) ...[const SizedBox(height: 6), _text(transient, color: RfColors.coral)],
       ],
     );
   }
 }
 
-/// Inactive trial button while offline: outline, « no network » icon, label, and the reason as semantics hint.
-class _OfflineAction extends StatelessWidget {
-  const _OfflineAction({required this.label, required this.hint, required this.color});
-  final String label;
-  final String hint;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        enabled: false,
-        label: label,
-        hint: hint,
-        excludeSemantics: true,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: RfSpace.minTouch),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(RfRadii.pill),
-            border: Border.all(color: color.withValues(alpha: 0.7)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.wifi_off_rounded, size: 18, color: color),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(label,
-                    textAlign: TextAlign.center, style: RfType.body(size: 14, weight: FontWeight.w600, color: color)),
-              ),
-            ],
-          ),
-        ),
-      );
+/// True when [TrialStartAction] would show its button (the same conditions as ME-03): the notice texts must not promise
+/// a trial that is not offered. Watches the same providers.
+bool trialButtonOffered(WidgetRef ref) {
+  final ent = ref.watch(entitlementsProvider).state;
+  final byRights = trialStatusFromRights(ent);
+  if (byRights != null) return false;
+  final offer = ref.watch(trialOfferProvider).valueOrNull;
+  final profile = ref.watch(accountProfileProvider).valueOrNull;
+  return trialOfferStatus(ent: ent, offer: offer, profile: profile) == TrialOfferStatus.available;
 }

@@ -54,7 +54,7 @@ describe('vectors/resolution.json', () => {
   it('records provenance per property', () => {
     const r = resolvePacks(selectPacks(basePacks, { country: 'CM', speculations: ['chien'] }));
     expect(r.provenance['vaccination_protocol:chien_cm'].steps).toBe('pays.CM@1.4.0');
-    expect(r.provenance['species_profile:chien'].gestation_days).toBe('global.core@1.2.0');
+    expect(r.provenance['species_profile:chien'].gestation_days).toBe('global.core@1.4.0');
   });
 });
 
@@ -82,6 +82,18 @@ describe('vectors/reminders.json', () => {
     const np = v.notification_plan;
     expect(notificationPlan(plan, np.reminder_due_date, np.entitlements)).toEqual(np.expected);
     expect(notificationPlan(plan, np.reminder_due_date, [])).toEqual(np.expected_without_sms);
+  });
+
+  // Rule 6 revised (D-14, MP-EM-01): `plan` names `base_plan` or carries its own object; `contact` may be absent.
+  describe('delivery_plan', () => {
+    const dp = v.delivery_plan;
+    it('has the 11 cases of the architect', () => expect(dp.cases).toHaveLength(11));
+    for (const c of dp.cases as any[]) {
+      it(c.name, () => {
+        const plan = (c.plan === 'base_plan' ? dp.base_plan : c.plan) as ReminderPlan;
+        expect(notificationPlan(plan, c.reminder_due_date, c.entitlements, c.contact)).toEqual(c.expected);
+      });
+    }
   });
 });
 

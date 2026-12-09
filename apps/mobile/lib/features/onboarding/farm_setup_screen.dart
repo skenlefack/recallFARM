@@ -10,6 +10,7 @@ import '../../core/util/dates.dart';
 import '../../core/util/ids.dart';
 import '../../core/widgets/common.dart';
 import 'onboarding_scaffold.dart';
+import '../usage_events.dart';
 
 const _draftKey = 'farm_setup_draft';
 
@@ -137,7 +138,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
     final country = _country;
     final currency = country == null ? null : countryCurrency(packs, country);
     final currencyMissing = country != null && currency == null;
-    return OnboardingScaffold(
+    return TrackedScreen('E04', OnboardingScaffold(
       step: 4,
       title: context.tr('onb_farm_title'),
       subtitle: context.tr('onb_farm_subtitle'),
@@ -210,7 +211,7 @@ class _FarmSetupScreenState extends ConsumerState<FarmSetupScreen> {
         busy: _busy,
         onPressed: currencyMissing ? null : () => _save(packs),
       ),
-    );
+    ));
   }
 }
 

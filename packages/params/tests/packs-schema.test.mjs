@@ -59,3 +59,89 @@ test('contre-epreuve : le validateur refuse un trial ou une politique hors borne
   assert.equal(makeValidator(POLICY).valid({ kind: 'entitlement_policy', code: 'p', sync_drain_hours: 72, read_only_allowed_actions: ['ecriture'] }), false);
   assert.equal(makeValidator(ENVELOPE).valid({ pack: 'global.core', version: '1.2', level: 'global', objects: [] }), false);
 });
+
+// MP-05 (D-11 point 10, Q-D14-02, purge-decouverte.criteria.json 1.3.0) : gabarits du preavis de purge dans global.core 1.3.0.
+const TEMPLATE = readJson('docs/contracts/schemas/pack-objet-gabarit-message.schema.json');
+const PURGE = readJson('docs/contracts/purge-decouverte.criteria.json');
+const GSM7 = /^[A-Za-z0-9 @£$¥\n!"#%&'()*+,\-.\/:;<=>?_]*$/;
+
+test('global.core 1.4.0 : chaque message_template est conforme a pack-objet-gabarit-message.schema.json, un seul par (code, canal, langue)', () => {
+  assert.deepEqual(unknownKeywords(TEMPLATE), []);
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  assert.equal(global.version, '1.4.0');
+  const V = makeValidator(TEMPLATE);
+  const tpls = global.objects.filter((o) => o.kind === 'message_template');
+  for (const t of tpls) assert.deepEqual([`${t.code}/${t.channel}/${t.lang}`, V.errors(t)], [`${t.code}/${t.channel}/${t.lang}`, []]);
+  const keys = tpls.map((t) => `${t.code}/${t.channel}/${t.lang}`);
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test('global.core 1.3.0 : purge_notice_email et purge_notice_sms en fr et en, memes cles que notice.templates_example', () => {
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  const purge = global.objects.filter((o) => o.kind === 'message_template' && o.code.startsWith('purge_notice_'));
+  const key = (t) => `${t.code}/${t.channel}/${t.lang}`;
+  assert.deepEqual(purge.map(key).sort(), PURGE.notice.templates_example.map(key).sort());
+  assert.match(PURGE.notice.templates, /global\.core 1\.3\.0/);
+  for (const t of purge) {
+    // Variables : la date et le lien fixe seulement (aucune donnee du compte, lien sans jeton : link_carries_token = false).
+    const vars = [...new Set(`${t.subject ?? ''} ${t.text}`.match(/\{\{[^}]*\}\}/g))].sort();
+    assert.deepEqual([key(t), vars.filter((v) => !['{{date}}', '{{link}}'].includes(v))], [key(t), []]);
+    assert.match(t.text, /\{\{date\}\}/, key(t));
+    assert.match(t.text, /\{\{link\}\}/, key(t));
+    assert.match(t.text, /essai|trial/i, `${key(t)} : proposition d essai en un geste`);
+    assert.match(t.text, /export/i, `${key(t)} : export propose`);
+    assert.doesNotMatch(`${t.subject ?? ''} ${t.text}`, /FCFA|XAF|\d+\s*(F|francs)|inscri|sign up/i, `${key(t)} : ni montant ni inscription du site (D-13)`);
+    if (t.channel === 'email') assert.match(t.subject, /\{\{date\}\}/, key(t));
+  }
+  assert.equal(PURGE.notice.link_carries_token, false);
+});
+
+test('D-15 Q-V3-MP05-01 : purge_notice_* du pack = templates_example du contrat (accents de l e-mail francais mis a part), ecran Formules / Plans', () => {
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  const plain = (t) => (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const ex of PURGE.notice.templates_example) {
+    const t = global.objects.find((o) => o.kind === 'message_template' && o.code === ex.code && o.channel === ex.channel && o.lang === ex.lang);
+    const k = `${ex.code}/${ex.channel}/${ex.lang}`;
+    assert.deepEqual([k, plain(t.subject), plain(t.text)], [k, plain(ex.subject), plain(ex.text)]);
+    if (ex.lang === 'en' || ex.channel === 'sms') assert.deepEqual([k, t.subject, t.text], [k, ex.subject, ex.text]);
+  }
+  const all = JSON.stringify(global.objects.filter((o) => o.code === 'purge_notice_email'));
+  assert.ok(!all.includes('Mes formules') && !all.includes('My plans'));
+  assert.ok(all.includes('(Formules)') && all.includes('(Plans)'));
+});
+
+test('m4 : purge_notice_sms tient en un segment GSM-7 (date JJ/MM/AAAA, lien fixe de 40 caracteres) ; contre-epreuve', () => {
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  const sms = global.objects.filter((o) => o.kind === 'message_template' && o.code === 'purge_notice_sms');
+  assert.equal(sms.length, 2);
+  const render = (text) => text.replaceAll('{{date}}', '31/12/2027').replaceAll('{{link}}', 'https://recallfarm.com/c'.padEnd(40, 'x'));
+  for (const t of sms) {
+    assert.equal(t.channel, 'sms');
+    const out = render(t.text);
+    assert.ok(out.length <= 160, `${t.lang} : ${out.length} caracteres`);
+    assert.match(out, GSM7, `${t.lang} : GSM-7`);
+    assert.ok(!out.includes('{{'), `${t.lang} : variable inconnue`);
+  }
+  assert.doesNotMatch(render('supprimé le {{date}}'), GSM7);
+  assert.ok(render(`${sms[0].text} ${'x'.repeat(160)}`).length > 160);
+});
+
+// MP-06 (SEC-05 C24, auth-mot-de-passe 0.4.0 x-sms.auth_password_changed) : SMS d'avertissement au reset d'un compte hors_site.
+const AUTH = readJson('docs/contracts/auth-mot-de-passe.openapi.json');
+
+test('global.core 1.4.0 : auth_password_changed canal sms, fr et en, textes exacts du contrat, un segment GSM-7, aucune donnee', () => {
+  const global = packs.find((p) => p.file === 'global.core.json').doc;
+  const spec = AUTH['x-sms'].auth_password_changed;
+  assert.match(spec.source, /global\.core 1\.4\.0 \(tache MP-06\)/);
+  const tpls = global.objects.filter((o) => o.kind === 'message_template' && o.code === 'auth_password_changed');
+  assert.deepEqual(tpls.map((t) => `${t.channel}/${t.lang}`), ['sms/fr', 'sms/en']);
+  const V = makeValidator(TEMPLATE);
+  for (const t of tpls) {
+    assert.deepEqual(V.errors(t), [], t.lang);
+    assert.equal(t.text, spec[t.lang], `${t.lang} : texte exact du contrat`);
+    assert.equal(t.subject, undefined);
+    assert.ok(t.text.length <= 160, `${t.lang} : ${t.text.length} caracteres`);
+    assert.match(t.text, GSM7, `${t.lang} : GSM-7`);
+    assert.doesNotMatch(t.text, /\{\{|https?:|@/, `${t.lang} : aucune variable, aucun lien, aucune adresse`);
+  }
+});

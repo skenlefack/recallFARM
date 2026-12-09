@@ -228,4 +228,16 @@ envcase env_dev_puis_export_prod 1 'TRIAL_HASH_PEPPER absent' 'TRIAL_HASH_PEPPER
 envcase env_development_espace 0 '' 'TRIAL_HASH_PEPPER|NODE_ENV' 'NODE_ENV=development '
 envcase env_Development_crlf 0 '' 'TRIAL_HASH_PEPPER|NODE_ENV' "NODE_ENV=Development$CRc"
 envcase env_test 0 '' 'TRIAL_HASH_PEPPER|NODE_ENV' 'NODE_ENV=test'
+# Garde-fou de la vague 3 (DEPLOIEMENT 6.11) : TRIAL_ENFORCEMENT=on en production seulement avec la reference ecrite de l'accord du PO.
+envcase enforcement_absent 0 '' 'TRIAL_ENFORCEMENT' 'AUCUNE=1'
+envcase enforcement_off 0 '' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=off'
+envcase enforcement_vide 0 '' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT='
+envcase enforcement_on_sans_accord 1 'TRIAL_ENFORCEMENT=on sans TRIAL_ENFORCEMENT_ACCORD_PO' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=on'
+envcase enforcement_On_espace 1 'TRIAL_ENFORCEMENT=on sans TRIAL_ENFORCEMENT_ACCORD_PO' 'TRIAL_ENFORCEMENT' 'export TRIAL_ENFORCEMENT = On '
+envcase enforcement_off_puis_on 1 'TRIAL_ENFORCEMENT=on sans TRIAL_ENFORCEMENT_ACCORD_PO' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=off' 'TRIAL_ENFORCEMENT=on'
+envcase enforcement_on_accord_vide 1 'TRIAL_ENFORCEMENT=on sans TRIAL_ENFORCEMENT_ACCORD_PO' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=on' 'TRIAL_ENFORCEMENT_ACCORD_PO='
+envcase enforcement_on_accord_invalide 1 'TRIAL_ENFORCEMENT_ACCORD_PO : reference' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=on' 'TRIAL_ENFORCEMENT_ACCORD_PO=oui'
+envcase enforcement_on_accord 0 'TRIAL_ENFORCEMENT=on (accord du PO : PO-2027-01-15)' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=on' 'TRIAL_ENFORCEMENT_ACCORD_PO=PO-2027-01-15'
+envcase enforcement_invalide 1 'TRIAL_ENFORCEMENT invalide' 'TRIAL_ENFORCEMENT' 'TRIAL_ENFORCEMENT=oui'
+envcase enforcement_on_dev 0 '' 'TRIAL_ENFORCEMENT|NODE_ENV' 'NODE_ENV=development' 'TRIAL_ENFORCEMENT=on'
 echo "[test] OK"

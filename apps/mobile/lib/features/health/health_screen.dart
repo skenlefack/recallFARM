@@ -13,6 +13,7 @@ import '../access/access.dart';
 import '../access/access_strings.dart';
 import '../home/home_screen.dart' show ReminderTexts;
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 /// E20 — health & vaccination: upcoming reminders (coloured) and recent history, filtered by subject and by disease
 /// (dossier 02 E20). The filters only narrow the lists; labels come from the packs.
@@ -89,7 +90,7 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
     if (_disease != null && !diseases.contains(_disease)) _disease = null;
     final shownEvents = events.where((e) => _keep(e.subjectId, e.disease)).toList();
 
-    return Scaffold(
+    return TrackedScreen('E20', Scaffold(
       body: SafeArea(
         child: Column(
           children: [
@@ -159,6 +160,6 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }

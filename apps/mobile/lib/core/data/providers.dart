@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analytics/analytics_service.dart';
+import '../analytics/usage_recorder.dart';
 import '../api/api_client.dart';
 import '../api/password_auth_client.dart';
 import '../api/purge_notice_client.dart';
@@ -17,6 +18,7 @@ import '../entitlements/write_gate.dart';
 import '../notifications/notification_service.dart';
 import '../params/params_repository.dart';
 import '../params/resolution.dart';
+import '../session/purge_notice_source.dart';
 import '../session/session.dart';
 import '../sync/connectivity_service.dart';
 import '../sync/held_entries.dart';
@@ -263,6 +265,7 @@ final passwordAuthClientProvider = Provider<PasswordAuthClient>((ref) => Passwor
       connectivity: ref.read(connectivityProvider),
       params: ref.read(paramsRepositoryProvider),
       onSignedIn: () => ref.read(syncEngineProvider).sync(manual: true),
+      usage: UsageRecorder.of(ref.watch(localDbProvider)),
     ));
 
 /// Acknowledgement of the purge notice (ME-04): once per run, queued offline.
@@ -272,8 +275,34 @@ final purgeNoticeClientProvider = Provider<PurgeNoticeClient>((ref) => PurgeNoti
       connectivity: ref.read(connectivityProvider),
     ));
 
-/// Usage events with the off switch (EF-ANA-01).
-/// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).
+/// Pending purge notice of the account (MS-09, `purge_notice` of `GET /v1/me`, inscription-essai 0.5.0), or null. The
+/// value is the last one read by the sync engine, kept in kv: available offline at each opening, null as soon as `/me`
+/// answers null, and after a sign-out. Emits only when the notice changes (a kv write elsewhere emits nothing). Screens
+/// read `ref.watch(purgeNoticeProvider).valueOrNull` (loading = no notice yet: nothing shown, nothing acknowledged).
+final purgeNoticeProvider = StreamProvider<PurgeNoticeView?>((ref) async* {
+  final db = ref.watch(localDbProvider);
+  final source = PurgeNoticeSource(db);
+  // Subscribed before the first read: a write between the read and the subscription is not missed.
+  final kvChanges = db.changes.where((t) => t == 'kv');
+  final queue = StreamController<void>();
+  final sub = kvChanges.listen((_) => queue.add(null));
+  ref.onDispose(() {
+    unawaited(sub.cancel());
+    unawaited(queue.close());
+  });
+  var last = await source.read();
+  yield last;
+  await for (final _ in queue.stream) {
+    final next = await source.read();
+    if (next == last) continue;
+    last = next;
+    yield next;
+  }
+});
+
+/// Usage events of the screens with the off switch (EF-ANA-01, ME-05) ; `setEnabled` also queues the server opt-out
+/// (`PATCH /v1/me {analytics_opt_out}`, MS-08). The buffer is shared with the socle events ([UsageRecorder.of]) and sent
+/// by the sync engine after each successful cycle (the flush registered here joins the same single request).
 final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
   final service = AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider));
   unawaited(service.load());

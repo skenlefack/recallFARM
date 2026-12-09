@@ -7,11 +7,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/data/providers.dart';
 import '../../core/i18n/strings.dart';
+import '../../core/session/purge_notice_source.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import 'access_strings.dart';
+import 'rights_date.dart';
 import 'trial_start.dart';
 
 /// Purge notice of a free account (lot P1.4 ME-04, D-11 points 9, 10 and 13, EF-CON-04, purge-decouverte.criteria
@@ -19,21 +20,7 @@ import 'trial_start.dart';
 /// (ME-03) and the export. When it is ACTUALLY displayed on screen (not when it is received), the socle acknowledges
 /// it once per run (`PurgeNoticeClient.markSeen`, queued offline with `X-RF-Replay: 1`).
 
-/// A purge notice: run of the purge ([runId], UUID v4 to acknowledge) and the date of the deletion (YYYY-MM-DD,
-/// country date given by the server).
-@immutable
-class PurgeNotice {
-  const PurgeNotice({required this.runId, this.deleteOn});
-  final String runId;
-  final String? deleteOn;
-}
-
-/// Pending purge notice of the account, or null. No source exists yet in the contract nor in the socle
-/// (Q-MOBFIN-E01, docs/plan/requests.md « mobile-ecrans -> mobile-socle », 2026-12-08): null until the socle
-/// provides it, so nothing is shown and nothing is acknowledged. Never a made-up notice.
-final pendingPurgeNoticeProvider = Provider<PurgeNotice?>((ref) => null);
-
-/// Shows [pendingPurgeNoticeProvider] (nothing when null) and acknowledges it after its first frame on screen.
+/// Shows [purgeNoticeProvider] (MS-09; nothing when null) and acknowledges it after its first frame on screen.
 class PurgeNoticeBanner extends ConsumerWidget {
   const PurgeNoticeBanner({super.key, this.padding = EdgeInsets.zero});
 
@@ -42,7 +29,7 @@ class PurgeNoticeBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final notice = ref.watch(pendingPurgeNoticeProvider);
+    final notice = ref.watch(purgeNoticeProvider).valueOrNull;
     if (notice == null) return const SizedBox.shrink();
     return Padding(padding: padding, child: _PurgeNoticeCard(key: ValueKey(notice.runId), notice: notice));
   }
@@ -50,7 +37,7 @@ class PurgeNoticeBanner extends ConsumerWidget {
 
 class _PurgeNoticeCard extends ConsumerStatefulWidget {
   const _PurgeNoticeCard({super.key, required this.notice});
-  final PurgeNotice notice;
+  final PurgeNoticeView notice;
 
   @override
   ConsumerState<_PurgeNoticeCard> createState() => _PurgeNoticeCardState();
@@ -93,17 +80,28 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
     }
   }
 
+  void _openFull() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => _PurgeNoticeSheet(notice: widget.notice, router: GoRouter.maybeOf(context)),
+      );
+
+  /// Compact version for the home (E10): the first task of the day stays in view without scrolling. It carries the
+  /// message and BOTH actions (contract `notice.app_message`: shown with « Garder mes donnees : essai gratuit »), so it
+  /// is the one that is acknowledged. « En savoir plus » opens the full mock-up version (body, stacked buttons).
   @override
   Widget build(BuildContext context) {
     if (!_acknowledged) SchedulerBinding.instance.addPostFrameCallback((_) => unawaited(_acknowledgeIfShown()));
-    final date = Fmt.date(widget.notice.deleteOn, context.lang);
+    final title = context.trM('purge_title');
     return Semantics(
       container: true,
+      label: title,
       child: Panel(
         color: RfColors.alertBg,
         borderColor: RfColors.coral,
-        radius: RfRadii.input,
-        padding: const EdgeInsets.fromLTRB(14, 8, 4, 2),
+        radius: RfRadii.tile,
+        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -111,50 +109,145 @@ class _PurgeNoticeCardState extends ConsumerState<_PurgeNoticeCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      widget.notice.deleteOn == null
-                          ? context.trM('purge_title_nodate')
-                          : context.trM('purge_title', {'date': date}),
-                      style: RfType.body(size: 15, weight: FontWeight.w600, color: RfColors.alertText),
+                  child: ExcludeSemantics(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(title,
+                          style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.15, color: RfColors.alertText)),
                     ),
                   ),
                 ),
+                IconButton(
+                  tooltip: context.trM('purge_more'),
+                  constraints: const BoxConstraints(minWidth: RfSpace.minTouch, minHeight: RfSpace.minTouch),
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.info_outline, color: RfColors.alertText, size: 22),
+                  onPressed: _openFull,
+                ),
               ],
             ),
-            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(_notBefore(context, widget.notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
+            ),
+            const SizedBox(height: 1),
             // Trial and export side by side: the notice stays short so that « C'est fait » is in view (revue fidelite).
             Padding(
-              padding: const EdgeInsets.only(right: 8, bottom: 8),
+              padding: const EdgeInsets.only(right: 10),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Expanded(
                     flex: 3,
-                    child: TrialStartAction(labelKey: 'trial_keep_data_cta', textColor: RfColors.alertText, fontSize: 12),
+                    child: TrialStartAction(
+                        labelKey: 'trial_keep_data_cta',
+                        textColor: RfColors.alertMuted,
+                        fontSize: 12,
+                        offlineAsText: true),
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     flex: 2,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(RfSpace.minTouch, RfSpace.minTouch),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                        foregroundColor: RfColors.alertText,
-                        side: const BorderSide(color: RfColors.alertLine),
-                        shape: const StadiumBorder(),
-                      ),
+                    child: PillButton(
+                      label: context.trM('purge_export'),
+                      kind: PillKind.outlineCoral,
+                      expand: true,
+                      bold: false,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       onPressed: () => GoRouter.maybeOf(context)?.push('/my-data'),
-                      child: Text(context.trM('purge_export'),
-                          textAlign: TextAlign.center,
-                          style: RfType.body(size: 11.5, weight: FontWeight.w600, color: RfColors.alertText)),
                     ),
                   ),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Never a certain date: « Pas avant le ... » (purge-decouverte criteria).
+String _notBefore(BuildContext context, PurgeNoticeView n) =>
+    context.trM('purge_not_before', {'date': rightsDate(n.deleteNotBefore, context.lang)});
+
+/// The full notice of the mock-up (MobilePreavis): label, title, « Pas avant le », body, two stacked full-width buttons
+/// (trial first, then export), and a close button. The body only promises the trial when the button is offered.
+class _PurgeNoticeSheet extends ConsumerWidget {
+  const _PurgeNoticeSheet({required this.notice, required this.router});
+  final PurgeNoticeView notice;
+
+  /// Captured before the sheet opens: the sheet's own context is gone after `pop`.
+  final GoRouter? router;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final offered = trialButtonOffered(ref);
+    return Semantics(
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: context.trM('purge_title'),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: Panel(
+            color: RfColors.alertBg,
+            borderColor: RfColors.coral,
+            radius: RfRadii.tile,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: Text(context.trM('purge_label'),
+                      style: RfType.mono(size: 11, color: RfColors.coral, letterSpacing: 0.88)),
+                ),
+                const SizedBox(height: 8),
+                Semantics(
+                  header: true,
+                  child: Text(context.trM('purge_title'),
+                      style: RfType.body(size: 17, weight: FontWeight.w600, height: 1.3, color: RfColors.alertText)),
+                ),
+                const SizedBox(height: 8),
+                Text(_notBefore(context, notice), style: RfType.body(size: 14, color: RfColors.alertMuted)),
+                const SizedBox(height: 8),
+                Text(context.trM(offered ? 'purge_body' : 'purge_body_export'),
+                    style: RfType.body(size: 14, height: 1.45, color: RfColors.alertMuted)),
+                const SizedBox(height: 14),
+                TrialStartAction(
+                  labelKey: 'trial_keep_data_cta',
+                  textColor: RfColors.alertMuted,
+                  fontSize: 15,
+                  offlineAsText: true,
+                  onStarted: () => Navigator.of(context).maybePop(),
+                ),
+                const SizedBox(height: 10),
+                PillButton(
+                  label: context.trM('purge_export'),
+                  kind: PillKind.outlineCoral,
+                  expand: true,
+                  bold: false,
+                  fontSize: 15,
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    router?.push('/my-data');
+                  },
+                ),
+                const SizedBox(height: 10),
+                PillButton(
+                  label: context.trM('purge_close'),
+                  kind: PillKind.outline,
+                  expand: true,
+                  bold: false,
+                  fontSize: 15,
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

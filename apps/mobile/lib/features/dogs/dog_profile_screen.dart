@@ -19,6 +19,7 @@ import '../../core/widgets/common.dart';
 import '../../core/widgets/glyphs.dart';
 import '../health/certificate_screen.dart';
 import '../species_ui.dart';
+import '../usage_events.dart';
 
 /// Regulatory validity of a dog (E30, ENGINES.md §5 `entityValidity`): the disease and the recurrence come from
 /// the `validity_rule` of the dog entity effective for the farm, never from the code.
@@ -73,7 +74,7 @@ class DogProfileScreen extends ConsumerWidget {
     final locked = ref.watch(writeLockedProvider); // ME-01: entries locked in read-only
     final lang = context.lang;
 
-    return Theme(
+    return TrackedScreen('E30', Theme(
       data: AppTheme.cream(),
       child: Scaffold(
         backgroundColor: RfColors.cream,
@@ -143,7 +144,7 @@ class DogProfileScreen extends ConsumerWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _creamButton(BuildContext context, String text, {bool outlined = false, required VoidCallback? onTap}) {
