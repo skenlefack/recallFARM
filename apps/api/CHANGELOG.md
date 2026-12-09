@@ -16,6 +16,15 @@
 - Retour du pack par le studio (retour a 1.2.0, ADR-007), comme pour toute version de pack ; aucune migration. Le comportement de l'import des
   sources d'une image precedente (source 1.2.0 plus basse que la version publiee) n'est pas verifie par cette tache.
 - Fixture `test/fixtures/packs-published/global.core@1.2.0.json` : 1.2.0 publiee, immuable (ADR-007).
+## Non publie — P1.4 vague 3, BE-05 lecture seule des canaux entrants (branche feat/P1.4-v3-integrations)
+
+### Modifie
+- `InboundService` (SMS entrant, menu USSD ; routes generiques `/v1/inbound/*` et connecteurs `/v1/connectors/:name/{sms,ussd}`) passe par
+  `ReadOnlyPolicy` sur les droits de la FERME ecrite (ADR-018 M-2, D-11 point 6) : la confirmation par code (« OK code », USSD « Confirmer un rappel »)
+  est l'action `rappel_fait` et passe en lecture seule ; la mortalite par USSD est une ecriture ordinaire, refusee des le choix du lot (le nombre n'est
+  pas demande, rien n'est ecrit) avec un texte court : cle i18n de pack `lecture_seule_canal`, repli « Lecture seule : payez pour continuer à saisir. »
+  tant que le pack ne la porte pas (demande a moteurs-parametrage). Refus journalise (identifiants seulement). Aucun changement avec `TRIAL_ENFORCEMENT=off`.
+- `READ_ONLY_COVERAGE` : `inbound: true`, `connectors: true`. Aucune route ni reponse d'API changee (`openapi.json` inchange).
 
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 

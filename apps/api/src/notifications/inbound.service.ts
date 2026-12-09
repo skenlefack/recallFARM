@@ -7,11 +7,25 @@ import { todayIn } from '../common/dates';
 import { E164, maskPhone, normalisePhone } from '../common/text';
 import { config } from '../config';
 import { User } from '../database/entities';
+import { ORDINARY_WRITE, ReadOnlyPolicy } from '../billing/read-only/read-only.policy';
+import type { FarmRights } from '../billing/entitlements.service';
 import { HealthEventsService } from '../health/health-events.service';
 import { JournalService } from '../journal/journal.service';
 import { ParamsService } from '../params/params.service';
 import { UssdScreen } from '../connectors/ussd';
 import { MessagingService } from './messaging.service';
+
+/** Action of `entitlement_policy.read_only_allowed_actions` that confirms a reminder (D-11 point 6): the only write an inbound channel may make in read-only. */
+const REMINDER_DONE = 'rappel_fait';
+/** Pack i18n key of the short text that closes an inbound write refused in read-only (BE-05). */
+export const READ_ONLY_INBOUND_KEY = 'lecture_seule_canal';
+/** French text used while the stack of the sender does not carry READ_ONLY_INBOUND_KEY (request to moteurs-parametrage, BE-05). */
+export const READ_ONLY_INBOUND_DEFAULT = 'Lecture seule : payez pour continuer à saisir.';
+
+type FarmCols = { farm_id: string; owner_id: string; organisation_id: string | null; country: string };
+type Resolved = Awaited<ReturnType<ParamsService['resolveBase']>>;
+/** Outcome of a confirmation by code: the reminder confirmed, not found (unknown or already closed), or refused by the read-only rule. */
+type Confirmation = { id: string; disease: string; subject_ref: string } | 'introuvable' | 'lecture_seule';
 
 /**
  * Inbound channel logic shared by the generic endpoints (/inbound/*) and the declarative
@@ -28,7 +42,25 @@ export class InboundService {
     private readonly params: ParamsService,
     private readonly messaging: MessagingService,
     private readonly access: AccessService,
+    private readonly readOnly: ReadOnlyPolicy,
   ) {}
+
+  /**
+   * Read-only rule of the inbound channels (ADR-018 M-2, D-11 point 6, contract x-read-only-policy.service_level): no HTTP user, so no global guard; the
+   * rights are those of the FARM written to. Same decision as `ReadOnlyPolicy.assertWritable`, without an exception: the channel answers a short text.
+   */
+  private async writable(cols: FarmCols, action: string, where: string): Promise<boolean> {
+    const farm: FarmRights & { id: string } = { id: cols.farm_id, owner_id: cols.owner_id, organisation_id: cols.organisation_id, country: cols.country };
+    const d = await this.readOnly.decide({ farm }, action);
+    if (!d.allowed) this.logger.log(`${where}: ${action} refuse (lecture seule, ferme ${farm.id}, portee ${d.scope}, motif ${d.reason})`);
+    return d.allowed;
+  }
+
+  /** Short read-only text from the pack i18n of the sender, else the French default. */
+  private readOnlyText(resolved: Resolved): string {
+    const t = this.params.label(resolved, READ_ONLY_INBOUND_KEY);
+    return t === READ_ONLY_INBOUND_KEY ? READ_ONLY_INBOUND_DEFAULT : t;
+  }
 
   /**
    * Number of a generic inbound entry (/v1/inbound/sms, /v1/inbound/ussd) in E.164: a national number is completed
@@ -66,17 +98,20 @@ export class InboundService {
     ) as Promise<Array<{ id: string; short_code: string; disease: string; subject_ref: string; due_date: string }>>;
   }
 
-  private async confirmByCode(user: AuthUser, code: string, via: string) {
+  private async confirmByCode(user: AuthUser, code: string, via: string): Promise<Confirmation> {
     const ids = await this.access.farmIds(user);
-    const rows: Array<{ id: string; disease: string; subject_ref: string }> = ids.length
+    const rows: Array<{ id: string; disease: string; subject_ref: string } & FarmCols> = ids.length
       ? await this.ds.query(
-          `SELECT id, disease, subject_ref FROM reminders WHERE farm_id = ANY($1) AND short_code = $2 AND status IN ('a_venir','envoye') AND deleted_at IS NULL LIMIT 1`,
+          `SELECT r.id, r.disease, r.subject_ref, f.id AS farm_id, f.owner_id, f.organisation_id, f.country
+             FROM reminders r JOIN farms f ON f.id = r.farm_id
+            WHERE r.farm_id = ANY($1) AND r.short_code = $2 AND r.status IN ('a_venir','envoye') AND r.deleted_at IS NULL LIMIT 1`,
           [ids, code],
         )
       : [];
-    if (!rows.length) return null;
+    if (!rows.length) return 'introuvable';
+    if (!(await this.writable(rows[0], REMINDER_DONE, `${via} compte ${user.id}`))) return 'lecture_seule';
     await this.health.confirmReminder(user, rows[0].id, {}, via);
-    return rows[0];
+    return { id: rows[0].id, disease: rows[0].disease, subject_ref: rows[0].subject_ref };
   }
 
   /** Handles an inbound SMS and replies by SMS. */
@@ -89,7 +124,8 @@ export class InboundService {
     else if (!m) reply = 'RecallFarm: message non compris. Répondez OK suivi du code reçu (ex. OK 4821).';
     else {
       const r = await this.confirmByCode(user, m[2].toUpperCase(), 'sms');
-      if (!r) reply = `RecallFarm: code ${m[2]} introuvable ou déjà confirmé.`;
+      if (r === 'introuvable') reply = `RecallFarm: code ${m[2]} introuvable ou déjà confirmé.`;
+      else if (r === 'lecture_seule') reply = `RecallFarm: ${this.readOnlyText(await this.senderParams(user))}`;
       else {
         reminderId = r.id;
         const resolved = await this.senderParams(user);
@@ -131,17 +167,26 @@ export class InboundService {
     if (choice === 'confirmer_rappel') {
       if (parts.length < 2) return cont('Entrez le code du rappel :');
       const r = await this.confirmByCode(user, parts[1].trim().toUpperCase(), 'ussd');
-      return end(r ? `Merci, rappel ${this.params.label(resolved, r.disease)} confirmé.` : 'Code introuvable ou déjà confirmé.');
+      if (r === 'introuvable') return end('Code introuvable ou déjà confirmé.');
+      if (r === 'lecture_seule') return end(this.readOnlyText(resolved));
+      return end(`Merci, rappel ${this.params.label(resolved, r.disease)} confirmé.`);
     }
     if (choice === 'declarer_mortalite') {
       const ids = await this.access.farmIds(user);
-      const batches: Array<{ id: string; name: string; farm_id: string }> = ids.length
-        ? await this.ds.query(`SELECT id, name, farm_id FROM batches WHERE farm_id = ANY($1) AND deleted_at IS NULL AND status = 'en_cours' ORDER BY name LIMIT 8`, [ids])
+      const batches: Array<{ id: string; name: string } & FarmCols> = ids.length
+        ? await this.ds.query(
+            `SELECT b.id, b.name, f.id AS farm_id, f.owner_id, f.organisation_id, f.country
+               FROM batches b JOIN farms f ON f.id = b.farm_id
+              WHERE b.farm_id = ANY($1) AND b.deleted_at IS NULL AND b.status = 'en_cours' ORDER BY b.name LIMIT 8`,
+            [ids],
+          )
         : [];
       if (!batches.length) return end('Aucun lot en cours.');
       if (parts.length < 2) return cont(`Quel lot ?\n${batches.map((b, i) => `${i + 1}. ${b.name}`).join('\n')}`);
       const b = batches[Number(parts[1]) - 1];
       if (!b) return end('Choix invalide.');
+      // Read-only: refused as soon as the batch is chosen (its farm decides), before asking the number; nothing is written (BE-05).
+      if (!(await this.writable(b, ORDINARY_WRITE, `ussd ${sessionId}`))) return end(this.readOnlyText(resolved));
       if (parts.length < 3) return cont(`Nombre de morts aujourd’hui (${b.name}) :`);
       const n = Number(parts[2]);
       if (!/^\d{1,6}$/.test(parts[2].trim()) || !Number.isInteger(n)) return end('Nombre invalide.');
