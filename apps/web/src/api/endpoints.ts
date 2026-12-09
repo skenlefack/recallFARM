@@ -78,6 +78,8 @@ export const api = {
   /** Reinitialisation : le jeton vient du fragment `#t=` du lien, il est poste dans le corps (jamais en query). */
   resetPassword: (token: string, password: string) => http.post<{ status: 'mot_de_passe_change' }>('/auth/password/reset', { token, password }, { auth: false }),
   me: () => http.get<Me>('/me'),
+  /** GET /me avec un jeton explicite, sans toucher a la session de la console. */
+  meWith: (accessToken: string) => http.get<Me>('/me', undefined, { bearer: accessToken }),
   patchMe: (body: { name?: string; language?: string }) => http.patch<Me>('/me', body),
 
   /* public */

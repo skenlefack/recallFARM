@@ -40,6 +40,8 @@ export interface RequestOptions {
   /** return the raw Response (files) */
   raw?: boolean;
   auth?: boolean;
+  /** Jeton explicite (decision avant d'ouvrir une session) : ne lit ni ne modifie la session, pas de rafraichissement. */
+  bearer?: string;
   signal?: AbortSignal;
 }
 
@@ -135,7 +137,7 @@ async function refreshOnce(): Promise<boolean> {
 export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const t = await getTransport();
   const url = buildUrl(path, opts.query);
-  const auth = opts.auth !== false;
+  const auth = opts.auth !== false && !opts.bearer;
 
   const send = () => {
     const headers: Record<string, string> = { Accept: opts.raw ? '*/*' : 'application/json', 'Accept-Language': 'fr' };
@@ -145,7 +147,8 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(opts.body);
     }
-    if (auth && session.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;
+    if (opts.bearer) headers.Authorization = `Bearer ${opts.bearer}`;
+    else if (auth && session.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;
     return t(method, url, { headers, body, signal: opts.signal });
   };
 

@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useAuth } from '../../admin/auth';
+import { api } from '../../api/endpoints';
+import type { Me, VerifyResponse } from '../../api/types';
+import { carriesAccessFields, hasConsoleAccess } from '../../lib/consoleAccess';
 import { LogoMark } from '../../components/Logo';
 import { ApiError } from '../../api/client';
 import { memorySession, signupApi } from '../../api/signup';
@@ -61,7 +65,7 @@ function BrandPanel() {
 /**
  * Connexion du site (D-13) : telephone ou e-mail + mot de passe (POST /v1/auth/login), au style du site public (decision du PO,
  * Q-WEB-MDP-05). Les jetons restent en MEMOIRE (jamais localStorage) ; l'espace eleveur web arrive en P1.5, l'ecran de fin le dit.
- * La console /admin a sa propre connexion. Erreurs : textes de x-public-page.login_errors, sans bouton de renvoi lie a l'identifiant.
+ * Acces console (hasConsoleAccess) : session ouverte dans le magasin de la console puis redirection vers /admin, sans nouvelle saisie. Erreurs : textes de x-public-page.login_errors, sans bouton de renvoi lie a l'identifiant.
  */
 export default function SiteLogin() {
   useDocumentTitle(t('site.login.doc'));
@@ -73,12 +77,32 @@ export default function SiteLogin() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { signIn } = useAuth();
 
   const login = useMutation({
-    mutationFn: (v: { identifier: string; password: string }) => signupApi.login(v.identifier, v.password),
-    onSuccess: (r) => {
-      memorySession.set(r.access_token, r.refresh_token);
+    // Decide AVANT de stocker quoi que ce soit : acces console (roles ou adhesions) = session de la console, sinon jetons en memoire.
+    mutationFn: async (v: { identifier: string; password: string }) => {
+      const r = await signupApi.login(v.identifier, v.password);
+      let access: Partial<Pick<Me, 'platform_roles' | 'memberships'>> | null = carriesAccessFields(r.user) ? r.user : null;
+      if (!access) {
+        try {
+          access = await api.meWith(r.access_token);
+        } catch (e) {
+          console.warn('[connexion] lecture du profil impossible, ecran eleveur', e instanceof Error ? e.message : e);
+        }
+      }
+      return { r, toConsole: hasConsoleAccess(access) };
+    },
+    onSuccess: ({ r, toConsole }) => {
       setPassword('');
+      if (toConsole) {
+        // Meme magasin et meme mecanisme que la connexion de la console ; jamais de jeton dans l'URL.
+        signIn({ access_token: r.access_token, refresh_token: r.refresh_token, user: r.user as VerifyResponse['user'] });
+        navigate('/admin', { replace: true });
+        return;
+      }
+      memorySession.set(r.access_token, r.refresh_token);
       setDone(true);
     },
     onError: (e) => {
@@ -91,9 +115,12 @@ export default function SiteLogin() {
   if (done) {
     const url = appUrl();
     return (
-      <SiteCardPage done>
+      <SiteCardPage aside={<BrandPanel />}>
         <h1 className="signup-title">{t('site.login.done.title')}</h1>
-        <p role="status">{t('site.login.done.body')}</p>
+        <p role="status" className="lg-lead">
+          {t('site.login.done.body')}
+        </p>
+        <p className="lg-lead">{t('site.login.done.app')}</p>
         {url ? (
           <a href={url} className="pill pill-lime signup-btn" rel="noopener">
             {t('confirm.app')}
