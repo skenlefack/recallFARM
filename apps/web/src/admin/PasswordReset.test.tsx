@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { setTransport, type Transport } from '../api/client';
 import { setLocale } from '../lib/i18n';
+import { clearResetOrigin, rememberResetOrigin } from '../lib/resetOrigin';
 import { forgetFragmentToken, takeFragmentToken } from '../lib/fragmentToken';
 import { parseIdentifier } from '../lib/identifier';
 import { checkPasswordLength } from '../lib/passwordPolicy';
@@ -32,7 +33,11 @@ function spy(url: string, answer: (n: number) => Response) {
   return calls;
 }
 
-beforeEach(() => forgetFragmentToken());
+beforeEach(() => {
+  forgetFragmentToken();
+  rememberResetOrigin('admin'); // la demande vient de la console (ForgotPassword admin)
+});
+afterEach(() => clearResetOrigin());
 afterEach(() => {
   setTransport(null);
   setLocale('fr');

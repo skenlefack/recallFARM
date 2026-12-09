@@ -7,7 +7,7 @@ import { api } from '../../api/endpoints';
 import { tl, waitText, type LoginKey } from '../../lib/authI18n';
 import { forgetFragmentToken, takeFragmentToken } from '../../lib/fragmentToken';
 import { checkPasswordLength, PASSWORD_MAX } from '../../lib/passwordPolicy';
-import { resetOrigin, rememberResetOrigin } from '../../lib/resetOrigin';
+import { resetOrigin, clearResetOrigin } from '../../lib/resetOrigin';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
 import { SiteCardPage } from './SiteCard';
@@ -43,7 +43,7 @@ export default function ResetPassword() {
       // Les sessions du compte sont revoquees par le serveur : l'appareil repart d'une session locale vide.
       session.clear();
       const fromSite = resetOrigin() === 'site';
-      rememberResetOrigin('admin');
+      clearResetOrigin();
       navigate(fromSite ? '/connexion?reset=1' : '/admin/login?reset=1', { replace: true });
     },
     onError: (e) => {

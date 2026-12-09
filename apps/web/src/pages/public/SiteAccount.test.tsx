@@ -4,7 +4,7 @@ import { Route, Routes } from 'react-router';
 import userEvent from '@testing-library/user-event';
 import { setTransport, type Transport } from '../../api/client';
 import { memorySession, newUuid, signupApi } from '../../api/signup';
-import { rememberResetOrigin, resetOrigin } from '../../lib/resetOrigin';
+import { clearResetOrigin, rememberResetOrigin, resetOrigin } from '../../lib/resetOrigin';
 import { mockTransport } from '../../mocks/server';
 import { resetSignup } from '../../mocks/signup';
 import { expectNoSeriousViolations } from '../../test/a11y';
@@ -44,12 +44,12 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(() => {
   resetSignup();
   memorySession.clear();
-  rememberResetOrigin('admin');
+  clearResetOrigin();
 });
 afterEach(() => {
   setTransport(null);
   memorySession.clear();
-  rememberResetOrigin('admin');
+  clearResetOrigin();
 });
 
 describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
@@ -94,10 +94,11 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
 
   it.each([
     ['site', 'Votre mot de passe est enregistré. Connectez-vous avec.'],
+    [null, 'Votre mot de passe est enregistré. Connectez-vous avec.'],
     ['admin', null],
   ] as const)('après réinitialisation (origine %s) : retour à la bonne connexion', async (origin, notice) => {
     const token = 'A'.repeat(20) + 'b_-' + '0'.repeat(20);
-    rememberResetOrigin(origin);
+    if (origin) rememberResetOrigin(origin);
     spy((c) => (c.url.endsWith('/auth/password/reset') ? new Response(JSON.stringify({ status: 'mot_de_passe_change' }), { status: 200 }) : null));
     window.history.replaceState(null, '', `/compte/nouveau-mot-de-passe#t=${token}`);
     const user = userEvent.setup();
@@ -114,7 +115,7 @@ describe('Compte du site : déconnexion, renvoi, mot de passe oublié', () => {
     await user.click(screen.getByRole('button', { name: 'Enregistrer le mot de passe' }));
     if (notice) expect(await screen.findByText(notice)).toBeInTheDocument();
     else expect(await screen.findByText('console')).toBeInTheDocument();
-    expect(resetOrigin()).toBe('admin');
+    expect(resetOrigin()).toBe('site');
     forgetFragmentToken();
     window.history.replaceState(null, '', '/');
   });

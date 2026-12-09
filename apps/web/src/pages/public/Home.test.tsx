@@ -107,7 +107,18 @@ describe('Carte d’essai (WEB-01)', () => {
 
   it('le texte de la page ne contient ni durée ni prix de l’essai écrits en dur', () => {
     const src = readFileSync(resolve(__dirname, 'TrialCard.tsx'), 'utf8') + readFileSync(resolve(__dirname, 'Home.tsx'), 'utf8');
-    expect(src).not.toMatch(/(5|7|14|30) jours|FCFA|XAF/);
+    expect(src).not.toMatch(/(5|7|14|30) jours|FCFA|XAF|'CM'/);
+  });
+
+  it('GET /plans est appelé sans code pays : le pays est celui du déploiement, choisi par le serveur', async () => {
+    const urls: string[] = [];
+    setTransport(async (method, url, init) => {
+      urls.push(url);
+      return mockTransport(method, url, init);
+    });
+    renderApp(<Home />);
+    await waitFor(() => expect(urls.some((u) => u.includes('/plans'))).toBe(true));
+    expect(urls.filter((u) => u.includes('/plans')).every((u) => !u.includes('country'))).toBe(true);
   });
 });
 
