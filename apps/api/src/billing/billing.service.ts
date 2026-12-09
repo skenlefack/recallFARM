@@ -328,6 +328,13 @@ export class BillingService implements OnApplicationBootstrap {
     return rows[0].country;
   }
 
+  /** Country of an account for a view: like accountCountry, but an unknown account (a platform account asking for any id) gives null, never an error. */
+  private async payerCountry(type: 'user' | 'organisation', id: string | undefined): Promise<string | null> {
+    if (!id) return null;
+    const rows: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM ${type === 'organisation' ? 'organisations' : 'users'} WHERE id = $1`, [id]);
+    return rows[0]?.country ?? null;
+  }
+
   private noCurrency(country: string) {
     return Errors.business('PAY-CURRENCY', `Aucune devise n’est paramétrée pour le pays ${country}.`, { country });
   }
@@ -1196,9 +1203,12 @@ export class BillingService implements OnApplicationBootstrap {
     // Subscription row actually in force (a member may benefit from their organisation's plan).
     const src = e.source.account_type !== 'none' ? e.source : { account_type: accountType, account_id: accountId };
     const sub = await this.ds.getRepository(Subscription).findOne({ where: { account_type: src.account_type, account_id: src.account_id! } });
+    // Country of the payer account (BB-08, CurrentSubscriptionV2View.country): the client reads the plans of THAT country, never one written in its code.
+    const country = await this.payerCountry(accountType, accountId);
     return {
       account_type: accountType,
       account_id: accountId,
+      ...(country ? { country } : {}),
       plan: e.plan,
       status: e.status,
       period: sub?.period ?? null,

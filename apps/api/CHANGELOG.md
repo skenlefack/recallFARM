@@ -2,6 +2,10 @@
 
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
+### Ajoute
+- BB-08 : `GET /v1/subscriptions/current` rend `country`, le pays du compte payeur (`users.country` ou `organisations.country`, fragment 0.5.0
+  `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
+
 ### Corrige
 - BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
   `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
