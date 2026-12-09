@@ -5,7 +5,7 @@ import { api, listOf, subscriptionKey } from '../../api/endpoints';
 import type { PaymentMethodOption, Plan, PlanCode } from '../../api/types';
 import { Card, Dialog, ErrorState, Pill, Seg, Skeleton, useToast } from '../../components/ui';
 import { dateShort, money, num, phone as fmtPhone, PLAN_LABEL, timeOfDay } from '../../lib/format';
-import { t } from '../../lib/i18n';
+import { getLocale, t } from '../../lib/i18n';
 import { checkoutOutcome, isTerminal, isUnderReview, methodInitials, recentMinutes } from '../../lib/payment';
 import { priceOf } from '../../lib/plans';
 import { useAuth } from '../auth';
@@ -474,6 +474,14 @@ function Checkout({ open, plan, period, methods, currency, timezone, gate, onClo
   );
 }
 
+const READ_ONLY_REASONS: readonly string[] = ['essai_termine', 'abonnement_termine', 'aucun_droit'];
+
+/** Jour civil YYYY-MM-DD (deja au fuseau du pays) dans la langue courante, sans decalage de fuseau. */
+function dayText(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Intl.DateTimeFormat(getLocale(), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
 export default function Subscriptions() {
   usePageMeta('Abonnements', 'Formule, paiement mobile money et quotas');
   const [period, setPeriod] = useState<Period>('monthly');
@@ -550,13 +558,13 @@ export default function Subscriptions() {
                 )}
               </div>
               {readOnly && (
-                <div className="notice notice-warn" role="status">
-                  {t(`sub.ro.${ent?.read_only_reason ?? 'default'}`)}
+                <div className="notice notice-warn">
+                  {t(`sub.ro.${ent?.read_only_reason && READ_ONLY_REASONS.includes(ent.read_only_reason) ? ent.read_only_reason : 'default'}`)}
                 </div>
               )}
               {onTrial && ent?.trial?.last_day && (
-                <div className="notice" role="status">
-                  {t('sub.trial.until', { date: dateShort(ent.trial.last_day) })}
+                <div className="notice">
+                  {t('sub.trial.until', { date: dayText(ent.trial.last_day) })}
                 </div>
               )}
               <dl className="dl">
