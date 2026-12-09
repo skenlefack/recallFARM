@@ -328,6 +328,13 @@ export class BillingService implements OnApplicationBootstrap {
     return rows[0].country;
   }
 
+  /** Country of an account for a view: like accountCountry, but an unknown account (a platform account asking for any id) gives null, never an error. */
+  private async payerCountry(type: 'user' | 'organisation', id: string | undefined): Promise<string | null> {
+    if (!id) return null;
+    const rows: Array<{ country: string | null }> = await this.ds.query(`SELECT country FROM ${type === 'organisation' ? 'organisations' : 'users'} WHERE id = $1`, [id]);
+    return rows[0]?.country ?? null;
+  }
+
   private noCurrency(country: string) {
     return Errors.business('PAY-CURRENCY', `Aucune devise n’est paramétrée pour le pays ${country}.`, { country });
   }
@@ -1070,7 +1077,8 @@ export class BillingService implements OnApplicationBootstrap {
    *  - `sans_objet`: not a subscription payment, or no subscription;
    *  - `a_verifier`: the subscription carries another plan than the payment (changed since) or has no end: nothing is subtracted;
    *  - `droits_retires_jusqu_au` / `retour_gratuit` (audit action `droits_retires`): the paid period is subtracted from `expires_at`; still in the future: a new grace (usual delay); nothing left: the
-   *    subscription ends NOW without grace and the account is back on the free plan (data kept, read-only, RG-ABO-01).
+   *    subscription ends NOW without grace and the account is back on the free plan (data kept, read-only, RG-ABO-01). A payment made DURING the trial
+   *    (its period started at the end of the trial): what is left is the trial itself, given back as it was (status essai, its end, no grace: BB-06 a).
    * The trail is `audit_log` (entity subscription): `droits_retires` or `droits_gardes`.
    */
   async refundEffectOnSubscription(m: EntityManager, p: Payment, keep: { keep: boolean; reason?: string | null }, actor: AuthUser | null, now = new Date()): Promise<SubscriptionEffect> {
@@ -1095,8 +1103,16 @@ export class BillingService implements OnApplicationBootstrap {
     const left = addPeriod(before, p.period, -1);
     const ended = left <= now;
     const expires = ended ? now : left;
-    const graceMs = (await this.graceDays(p.country ?? (await this.accountCountry(p.payer_type as 'user' | 'organisation', p.payer_id)))) * 86400_000;
-    const grace = ended ? now : new Date(left.getTime() + graceMs);
+    // Paid during the trial (BB-06 a): what is left is the trial itself, which has no grace; it comes back as it was (status essai, its end).
+    const trialStart = ended ? undefined : await this.trialBeforePayment(m, sub, p);
+    let grace: Date | null;
+    if (trialStart !== undefined) {
+      grace = null;
+      Object.assign(sub, { status: 'essai', price_minor: null, currency: null, payment_provider: null, ...(trialStart ? { started_at: trialStart } : {}) });
+    } else {
+      const graceMs = (await this.graceDays(p.country ?? (await this.accountCountry(p.payer_type as 'user' | 'organisation', p.payer_id)))) * 86400_000;
+      grace = ended ? now : new Date(left.getTime() + graceMs);
+    }
     sub.expires_at = expires;
     sub.grace_until = grace;
     await repo.save(sub);
@@ -1104,12 +1120,31 @@ export class BillingService implements OnApplicationBootstrap {
     const planAfter = ended ? null : sub.plan;
     await audit('droits_retires', {
       payment_id: p.id, period: p.period, expires_before: before.toISOString(), expires_after: expires.toISOString(),
-      grace_before: graceBefore?.toISOString() ?? null, grace_after: grace.toISOString(), plan_after: planAfter,
+      grace_before: graceBefore?.toISOString() ?? null, grace_after: grace?.toISOString() ?? null, plan_after: planAfter,
     });
     return {
       kind: ended ? 'retour_gratuit' : 'droits_retires_jusqu_au', subscription_id: sub.id, expires_before: before.toISOString(), expires_after: expires.toISOString(),
       rights_until: ended ? null : expires.toISOString(), plan_after: planAfter, reason: null,
     };
+  }
+
+  /**
+   * Whether the rights left before the refunded payment [p] are a trial (BB-06 a), and then its start: the trial grant (`trial_grants.granted_at`),
+   * or null when the trial has no grant row (written before migration 028). `undefined`: not a trial. `activate` keeps `trial_code` and dates
+   * `started_at` from the payment that replaced a RUNNING trial, and keeps `started_at` for a renewal of the same plan: so a row still carrying a trial
+   * code, dated at or after [p], whose rights outlive the refund, was a trial before [p], unless a newer subscription payment still holds rights
+   * (a renewal after it). Called only when rights are left (the end of the trial is still ahead).
+   */
+  private async trialBeforePayment(m: EntityManager, sub: Subscription, p: Payment): Promise<Date | null | undefined> {
+    if (!sub.trial_code || sub.status === 'essai' || !sub.started_at || !p.created_at || sub.started_at < p.created_at) return undefined;
+    const newer: unknown[] = await m.query(
+      `SELECT id FROM payments WHERE payer_type = $1 AND payer_id = $2 AND id <> $3 AND purpose = 'abonnement' AND status IN ('confirme', 'remboursement_en_cours') AND created_at > $4 LIMIT 1`,
+      [p.payer_type, p.payer_id, p.id, p.created_at],
+    );
+    if (newer.length) return undefined;
+    if (p.payer_type !== 'user') return null;
+    const grant: Array<{ granted_at: Date | string }> = await m.query(`SELECT granted_at FROM trial_grants WHERE user_id = $1 ORDER BY granted_at LIMIT 1`, [p.payer_id]);
+    return grant[0] ? new Date(grant[0].granted_at) : null;
   }
 
   private async activate(repo: import('typeorm').Repository<Subscription>, p: Payment): Promise<Subscription> {
@@ -1168,9 +1203,12 @@ export class BillingService implements OnApplicationBootstrap {
     // Subscription row actually in force (a member may benefit from their organisation's plan).
     const src = e.source.account_type !== 'none' ? e.source : { account_type: accountType, account_id: accountId };
     const sub = await this.ds.getRepository(Subscription).findOne({ where: { account_type: src.account_type, account_id: src.account_id! } });
+    // Country of the payer account (BB-08, CurrentSubscriptionV2View.country): the client reads the plans of THAT country, never one written in its code.
+    const country = await this.payerCountry(accountType, accountId);
     return {
       account_type: accountType,
       account_id: accountId,
+      ...(country ? { country } : {}),
       plan: e.plan,
       status: e.status,
       period: sub?.period ?? null,

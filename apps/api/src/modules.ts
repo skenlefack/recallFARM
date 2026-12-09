@@ -13,6 +13,8 @@ import { EntitlementsService } from './billing/entitlements.service';
 import { PaymentAggregatorsModule } from './billing/aggregators/aggregators.module';
 import { PaymentOpsService } from './billing/payment-ops.service';
 import { PaymentsScheduler } from './billing/payments.scheduler';
+import { AccountNoticesScheduler } from './billing/notices/account-notices.scheduler';
+import { AccountNoticesService } from './billing/notices/account-notices.service';
 import { ConnectorPaymentProvider, PAYMENT_PROVIDER, SimulatorPaymentProvider } from './billing/payment.providers';
 import { PaymentRegistry } from './billing/aggregators/aggregator.registry';
 import { paymentAlertSink, PrimedPaymentProvider } from './billing/aggregators/aggregator.payment-provider';
@@ -176,6 +178,9 @@ export class MessagingModule {}
     BillingService,
     PaymentOpsService,
     PaymentsScheduler,
+    // Account notices by e-mail (BB-04 a, x-account-notices): nothing is sent while TRIAL_ENFORCEMENT=off.
+    AccountNoticesService,
+    AccountNoticesScheduler,
     {
       // Connector mode: the registry (providers file UNION database, ADR-017) routes and executes; the simulator stays the default.
       provide: PAYMENT_PROVIDER,

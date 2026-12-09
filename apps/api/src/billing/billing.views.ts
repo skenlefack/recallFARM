@@ -302,6 +302,11 @@ export class SubscriptionRefView {
 export class CurrentSubscriptionView {
   @ApiProperty({ enum: ['user', 'organisation'] }) account_type: string;
   @ApiProperty({ format: 'uuid' }) account_id: string;
+  @ApiPropertyOptional({
+    pattern: '^[A-Z]{2}$', example: 'CM',
+    description: 'Pays du compte payeur (ISO 3166 alpha-2 : users.country, ou organisations.country) : le client lit GET /v1/plans?country= de ce pays, jamais un pays ecrit dans son code (BB-08). Absent seulement pour un compte introuvable.',
+  })
+  country?: string;
   @ApiProperty({ example: 'pro' }) plan: string;
   @ApiProperty({ enum: ['actif', 'grace', 'expire', 'gratuit'] }) status: string;
   @ApiProperty({ type: String, nullable: true, description: 'mensuel ou annuel' }) period: string | null;

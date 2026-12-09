@@ -144,6 +144,23 @@ describe('refund to read-only (subscription_effect retour_gratuit)', () => {
     expect((await s.http.get('/v1/me').set(as(w))).body.entitlements).toMatchObject({ status: 'lecture_seule', read_only: true, read_only_reason: 'abonnement_termine', plan: 'pro' });
   });
 
+  it('paid during the trial (BB-06 a): the refund gives the trial back as it was (status essai, its end, no grace), not a paid grace after it', async () => {
+    const p = phone();
+    const w = await s.login(p);
+    await trialOf(w, 4 * DAY);
+    const trial = await sub(w);
+    const id = await pay(w, p);
+    const r = await refund(id);
+    expect(r.status).toBe(200);
+    expect(r.body.subscription_effect).toMatchObject({ kind: 'droits_retires_jusqu_au', rights_until: new Date(trial.expires_at).toISOString(), plan_after: 'pro' });
+    const row = await sub(w);
+    expect(row).toMatchObject({ status: 'essai', trial_code: 'essai_standard', grace_until: null, price_minor: null, currency: null });
+    expect(new Date(row.expires_at).toISOString()).toBe(new Date(trial.expires_at).toISOString());
+    const c = (await s.http.get('/v1/subscriptions/current').set(as(w)).expect(200)).body;
+    expect(fragment.errors(c, 'CurrentSubscriptionV2View')).toEqual([]);
+    expect(c.entitlements).toMatchObject({ status: 'essai', grace_until: null });
+  });
+
   it('rights remain: the period is subtracted and a new grace of grace_days (7) follows', async () => {
     const p = phone();
     const w = await s.login(p);

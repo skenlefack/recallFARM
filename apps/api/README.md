@@ -87,6 +87,13 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   connector than the payment's is never written on the payment (warning log + per-connector counter
   `BillingService.foreignEventCounts()`, reset at restart), and an aggregator reference is only looked up among the payments of
   the connector that sends it.
+- **Account notices** (BB-04 a, `billing/notices/`, contract `x-account-notices` of `docs/contracts/inscription-essai.openapi.json` 0.5.0): every 15 min
+  (`account-notices` cron, lock `scheduler:account-notices`), an e-mail `trial_notice` on the local days `trial.last_day - d` for each d of the pack's
+  `trial.notices_days_before_end` (from 08:00 local time, never a missed day caught up), and one `read_only_notice` per read-only period. Verified,
+  valid address without a bounce in the last 30 days only; no SMS; no reminders-consent filter. One `outbound_messages` row per (account, template,
+  offset) in the window, checked and written under `pg_advisory_xact_lock(1, hashtext('account-notice:<user>'))` (ADR-013). **`TRIAL_ENFORCEMENT=off`:
+  nothing is sent**, `rf_account_notices_total{template, outcome="would_send"}` counts what would leave (Q-V3-01); outcomes `sent`, `would_send`,
+  `already_sent`, `no_address`, `no_template`. `{{last_day}}` is JJ/MM/AAAA (Q-V3-09).
 - **Payment aggregators (ADR-017, `src/billing/aggregators/README.md`)**: in connector mode (`PAYMENT_PROVIDER=connector`) the connectors are the
   providers file UNION the aggregators written in the administration (`/v1/admin/payment-aggregators`, `/v1/admin/payment-routing`,
   `/v1/admin/payment-templates`). A NEW payment is routed before its row exists (country then any country, priority, weighted sharing,

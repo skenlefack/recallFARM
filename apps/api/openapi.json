@@ -3680,6 +3680,12 @@
             ],
             "type": "string"
           },
+          "country": {
+            "description": "Pays du compte payeur (ISO 3166 alpha-2 : users.country, ou organisations.country) : le client lit GET /v1/plans?country= de ce pays, jamais un pays ecrit dans son code (BB-08). Absent seulement pour un compte introuvable.",
+            "example": "CM",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
           "entitlements": {
             "additionalProperties": true,
             "description": "Droits effectifs (formule, fonctions, quotas, source, jeton signe pour une organisation)",

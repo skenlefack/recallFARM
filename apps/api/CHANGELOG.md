@@ -43,6 +43,27 @@
 
 ### A verifier a la fusion
 - `test/recette-mvp.e2e-spec.ts` (EF-ANA-01) attend encore `device_id_hash` enregistre : demande ecrite dans `docs/plan/requests.md` (2026-12-09).
+## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
+
+### Ajoute
+- BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
+  (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
+  valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que
+  `TRIAL_ENFORCEMENT=off`** : metrique `rf_account_notices_total{outcome="would_send"}` (Q-V3-01). Planificateur `account-notices` (toutes les 15 min).
+  A l'exploitation : router `trial_notice` et `read_only_notice` vers le flux Postmark des rappels (`email.streams.by_template`, demande ecrite).
+- BB-08 : `GET /v1/subscriptions/current` rend `country`, le pays du compte payeur (`users.country` ou `organisations.country`, fragment 0.5.0
+  `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
+
+### Corrige
+- BB-06 (a) : un paiement fait PENDANT l'essai puis rembourse rend l'essai tel qu'il etait (`status essai`, sa fin, `grace_until` NULL, prix efface,
+  `started_at` = `trial_grants.granted_at`) ; il ne donne plus `fin d'essai + grace_days` (grace jamais payee). Effet rendu : `droits_retires_jusqu_au`
+  (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
+
+### Modifie
+- BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
+- BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
+  `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a
+  `x-read-only-policy.out_of_policy` (chaque prefixe : un canal OU sans saisie, jamais les deux).
 
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 
