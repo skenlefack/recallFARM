@@ -175,16 +175,17 @@ export class SignupService {
   }
 
   /**
-   * POST /auth/register. Ordre : controles d'entree (422) -> rejeu par id -> limites par source (429) -> compteurs par identifiant (202
+   * POST /auth/register. Ordre : controles d'entree (422) -> limites par source (429) -> rejeu par id -> compteurs par identifiant (202
    * silencieux au-dela) -> budget d'e-mails (429) -> hachage (seulement si les limites passent) -> une transaction. Le meme travail est fait
    * que le numero ou l'adresse existent ou non ; seul l'e-mail change (lien ou « vous avez deja un compte »).
    */
   async register(dto: RegisterDto, ip?: string): Promise<RegisterAcceptedView> {
     const input = await this.parse(dto);
+    // Limites par source AVANT le rejeu (revue globale P1.4-v2) : un rejeu ne contourne pas le 429 et ne sert pas d'oracle sans limite.
+    await this.signupLimits.assertSource(ip);
     const replay = await this.replay(input);
     if (replay) return this.accepted(input.id);
 
-    await this.signupLimits.assertSource(ip);
     const domain = input.emailKey.split('@')[1];
     const under = await this.signupLimits.takeIdentifier({ phone: input.phone, range: input.phoneRange, email: input.emailKey }, exemptDomains().has(domain));
     // Lu dans tous les cas (meme travail) : une adresse deja VERIFIEE sur un compte recoit « vous avez deja un compte » au lieu du lien.

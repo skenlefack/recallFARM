@@ -231,4 +231,20 @@ describe('SignupService.register : journal des e-mails et ordre des controles', 
       expect(JSON.stringify(t.sent[0])).not.toContain('690000001');
     },
   );
+
+  it('SEC-01 : les limites par source passent AVANT le rejeu (un rejeu ne contourne pas le 429)', async () => {
+    const busy = new AppError('RATE_LIMITED', 'trop', { details: { rule: 'SIGNUP-SOURCE', retry_after_s: 60 } });
+    const t = make({ replayRow: true, sourceError: busy });
+    await expect(t.svc.register(dto(), '198.51.100.1')).rejects.toBe(busy);
+    expect(t.calls[0]).toBe('assertSource');
+    expect(t.calls).toEqual(['assertSource']);
+  });
+
+  it('rejeu (meme id, meme corps) apres les limites par source : 202 sans nouvel envoi', async () => {
+    const t = make({ replayRow: true });
+    await expect(t.svc.register(dto(), '198.51.100.1')).resolves.toMatchObject({ id: dto().id, status: 'lien_envoye' });
+    await flush();
+    expect(t.calls.slice(0, 2)).toEqual(['assertSource', 'query']);
+    expect(t.sent).toHaveLength(0);
+  });
 });
