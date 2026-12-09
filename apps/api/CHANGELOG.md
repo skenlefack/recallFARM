@@ -95,6 +95,11 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-05 : l'export OpenAPI fusionne toutes les operations du fragment `inscription-essai` (`get /v1/countries`, `get /v1/legal/texts`,
+  `get /v1/subscriptions/current`, `post /v1/me/trial`, `post /v1/me/purge-notice/seen`) et le fragment `analytique-usage` (`post /v1/analytics/events`).
+  `openapi.json` : schema `AnalyticsOptOutErrorView` ajoute ; corps `ErrorView` des 401/404/422/429 qui n'en avaient pas ; la vue de
+  `GET /v1/subscriptions/current` s'appelle `CurrentSubscriptionV2View` comme le fragment (status `essai|actif|grace|lecture_seule|gratuit`, `plan`
+  nullable, `entitlements` -> `EntitlementsView`). Codes et schemas de reponse identiques au fragment pour les 6 operations.
 - BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
   seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
   puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
