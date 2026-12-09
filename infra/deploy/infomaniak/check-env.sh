@@ -3,7 +3,8 @@
 #   check-env.sh <fichier .env> [--fix-missing]
 # Refuse : OTP_DEV_ECHO=true ; SEED_ON_START=true sans ALLOW_DEMO_SEED=1 ; secret vide, d'exemple (CHANGE_ME, change-me...) ou trop
 # court (JWT_*, PAYMENT_WEBHOOK_SECRET, INBOUND_SECRET : 32 caracteres ; METRICS_TOKEN : 16 ; mots de passe : 16) ; secrets identiques.
-# Refuse aussi TRIAL_ENFORCEMENT=on en production sans TRIAL_ENFORCEMENT_ACCORD_PO (accord ecrit du PO, DEPLOIEMENT 6.11).
+# Refuse aussi TRIAL_ENFORCEMENT=on en production sans TRIAL_ENFORCEMENT_ACCORD_PO (accord ecrit du PO, DEPLOIEMENT 6.11), et une
+# SIGNUP_CUTOVER_AT illisible ou repetee (ISO UTC avec Z, date reelle ; DEPLOIEMENT 6.13).
 # --fix-missing : ajoute (openssl rand -hex 24) les secrets ABSENTS du fichier (serveur deja installe) mais ne touche jamais une valeur existante.
 set -uo pipefail
 ENV="${1:?fichier .env}"; FIX="${2:-}"
@@ -193,5 +194,26 @@ case "$te" in
     fi ;;
   *) err "TRIAL_ENFORCEMENT invalide (off ou on) : l'API refuserait de demarrer" ;;
 esac
+# OPS-06 (DEPLOIEMENT 6.13) : ouverture de l'inscription publique. L'API (config.ts parseCutoverAt) traite une valeur illisible comme ABSENTE sans rien
+# dire : register reste ferme et aucun compte n'est d'avant P1.4. Meme format strict : AAAA-MM-JJTHH:MM:SS[.f a .fff]Z ; en plus, une vraie date
+# du calendrier (le JS de l'API lirait 2026-02-30 comme le 2 mars). Controle dans tous les environnements : une faute de frappe n'est jamais voulue.
+c=$(env_count SIGNUP_CUTOVER_AT); [ "$c" -le 1 ] || err "SIGNUP_CUTOVER_AT est defini $c fois (docker compose prendrait la derniere) : n'en garder qu'une definition"
+sc=$(env_get SIGNUP_CUTOVER_AT)
+if [ -n "$sc" ]; then
+  if ! printf '%s' "$sc" | LC_ALL=C grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z$'; then
+    err "SIGNUP_CUTOVER_AT illisible : instant UTC attendu au format AAAA-MM-JJTHH:MM:SSZ (ex. 2026-12-15T08:00:00Z, Z majuscule, sans decalage) ; l'API la traiterait comme absente (DEPLOIEMENT 6.13)"
+  else
+    y=$((10#${sc:0:4})); mo=$((10#${sc:5:2})); d=$((10#${sc:8:2})); h=$((10#${sc:11:2})); mi=$((10#${sc:14:2})); s=$((10#${sc:17:2}))
+    dim=31
+    case "$mo" in 4|6|9|11) dim=30 ;; 2) if (( (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 )); then dim=29; else dim=28; fi ;; esac
+    if (( mo < 1 || mo > 12 || d < 1 || d > dim || h > 23 || mi > 59 || s > 59 )); then
+      err "SIGNUP_CUTOVER_AT : date ou heure impossible ($sc) : verifier le jour du mois et l'heure (00 a 23) (DEPLOIEMENT 6.13)"
+    elif [[ "${sc:0:19}" < "$(date -u +%Y-%m-%dT%H:%M:%S)" ]] || [ "${sc:0:19}" = "$(date -u +%Y-%m-%dT%H:%M:%S)" ]; then
+      echo "NOTE : SIGNUP_CUTOVER_AT=$sc (passee) : inscription publique OUVERTE si les textes legaux sont valides ; comptes crees avant = d'avant P1.4 (DEPLOIEMENT 6.13)" >&2
+    else
+      echo "NOTE : SIGNUP_CUTOVER_AT=$sc (a venir) : inscription publique fermee jusqu'a cet instant, puis ouverte sans redemarrage (DEPLOIEMENT 6.13)" >&2
+    fi
+  fi
+fi
 if [ "$bad" = 1 ]; then echo "Deploiement refuse : corriger $ENV (aucune valeur n'est affichee)." >&2; exit 1; fi
 echo ".env verifie : secrets valides, pas d'echo OTP, pas de seed de demonstration"

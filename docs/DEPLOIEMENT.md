@@ -864,10 +864,141 @@ décompte montré au PO, accord écrit du PO au moment de lancer) et aux plafond
 `docs/plan/questions.md`, Q-OPS-V3-01).
 
 **`SIGNUP_CUTOVER_AT` reste absente** (inscription publique fermée) pendant la vague 3 : condition de 032 (6.10.1) et prérequis `accounts:release-phone`.
+L'ouverture suit la procédure 6.13, après la mise en production de la commande de 6.12.
 
 **Flux Postmark** : les avis `trial_notice`, `read_only_notice` et le préavis `purge_notice_email` partent sur le flux des rappels
 (`POSTMARK_REMINDER_STREAM`, modèle `infra/providers/modeles/postmark.json` 1.2.0). Sur un serveur déjà configuré, ajouter ces trois codes à
 `email.streams.by_template` du connecteur `postmark` de `providers.json` (ou réimporter le modèle) ; sinon ils partiraient sur `outbound`, le flux des liens de connexion.
+
+### 6.12 Libérer un numéro occupé par un tiers (`accounts:release-phone`, D-15 Q-SEC05-01, OPS-06)
+
+Sur le serveur (dossier du dépôt) : `DC="docker compose -f docker-compose.yml -f infra/deploy/infomaniak/docker-compose.infomaniak.yml"`
+(hors Infomaniak : `DC="docker compose"`). Contrat : `docs/contracts/auth-mot-de-passe.openapi.json`, `x-operations['accounts:release-phone']`.
+
+**Quand l'utiliser.** Une personne signale au support qu'elle ne peut pas créer son compte avec **son** numéro : au clic du lien d'inscription,
+le site répond « Ce numéro a déjà un compte. Connectez-vous. » (409 `SIGNUP-PHONE-TAKEN`), et la connexion par code dans l'application ne lui
+envoie **aucun SMS** (voulu : tant qu'un compte du site occupe un numéro non prouvé, l'application ne produit qu'un code leurre). Cause : un tiers a créé
+un compte sur le site avec ce numéro sans jamais le prouver. La commande retire le numéro de ce compte (`users.phone = 'libere:<id>'`),
+supprime les codes en attente du numéro, écrit une ligne d'audit **sans le numéro**, remet à zéro les compteurs d'échec de code du numéro (correction BE-16 en cours), puis envoie un e-mail au compte
+du tiers si son adresse est prouvée. Elle ne touche
+ni aux données, ni aux sessions, ni à l'essai du tiers. Elle **refuse** tout compte qui n'est pas un compte du site à numéro non prouvé
+(`account_origin = 'site' AND phone_verified_at IS NULL`, actif ou supprimé) : raison affichée `hors_site`, numéro prouvé ou compte inconnu, rien écrit.
+
+**Avant.** BE-16 est en production : `$DC exec api ls dist/scripts/release-phone.js` (sinon s'arrêter : aucune écriture SQL à la main). Un ticket
+du support est ouvert ; le numéro réclamé n'y figure que dans le ticket (jamais dans l'audit, un journal ou une messagerie de groupe).
+
+1. **Vérifier la possession du numéro** (avant toute commande). L'application n'envoie **aucun** code à ce numéro tant que le compte du tiers
+   l'occupe (code leurre) : on ne demande donc jamais à la personne « le code reçu de l'application ». La preuve vient **de** ce numéro :
+   - **SMS envoyé depuis ce numéro** (à préférer). L'agent donne un mot de contrôle : la référence du ticket suivie de 4 chiffres qu'il tire au
+     hasard (ex. `T-1234 5831`). La personne l'envoie par SMS **depuis le numéro réclamé** vers le téléphone du support. L'agent vérifie sur ce
+     téléphone que l'expéditeur est exactement le numéro réclamé (tous les chiffres, pas un nom d'expéditeur ni une passerelle internet) et que le
+     mot de contrôle est juste et arrivé après l'ouverture du ticket.
+   - **Appel depuis ce numéro**, si la personne ne peut pas envoyer de SMS : l'agent ne se fie pas à l'appel entrant seul ; il raccroche et
+     **rappelle lui-même** le numéro réclamé, puis fait répéter le mot de contrôle donné pendant le premier appel.
+   - Ne suffisent pas : un appel entrant sans rappel, une capture d'écran envoyée par la personne, une pièce d'identité, la seule parole.
+   - **Preuve gardée au ticket** : méthode (SMS ou appel rappelé), date et heure, agent, numéro du support utilisé, résultat (« mot de contrôle
+     conforme ») ; pour le SMS, la capture du message reçu (elle montre l'expéditeur). **Jamais** de code dans le ticket. Sans preuve conforme :
+     on ne libère pas, on le dit à la personne et on ferme le ticket. 3 tentatives au plus par jour et par numéro (Q-OPS06-01).
+2. **Essai à blanc** (défaut de la commande, n'écrit rien) :
+   ```bash
+   $DC exec api node dist/scripts/release-phone.js --phone +2376XXXXXXXX
+   ```
+   Lire : compte (identifiant, numéro et adresse masqués), origine, preuves, date de création. Continuer seulement si le numéro masqué est
+   celui du ticket, l'origine `site` et le numéro non prouvé. Noter l'identifiant du compte au ticket. Refus (`hors_site`, numéro prouvé,
+   compte inconnu) : s'arrêter, voir « Ce qu'on ne fait jamais ».
+3. **Exécution** (le contrat nomme l'option `--execute`, comme `accounts:password-link` ; `--operator` et `--ticket` sont obligatoires avec elle) :
+   ```bash
+   $DC exec api node dist/scripts/release-phone.js --phone +2376XXXXXXXX --execute --operator "<vos initiales>" --ticket "<référence du ticket>"
+   ```
+   **Toujours `exec`**, jamais `run`, et sans redirection : la sortie va au seul terminal de l'exploitant, pas aux journaux du conteneur.
+   `--apply` n'existe pas (refus, sortie 64). `--operator` et `--ticket` ne doivent pas contenir les 8 derniers chiffres du numéro (refus, sortie 64) :
+   initiales de l'agent et référence du ticket seulement, jamais le numéro.
+   Codes de sortie : **0** fait (ou essai à blanc), **64** usage (option inconnue, répétée ou manquante, `--operator` ou `--ticket` absent avec
+   `--execute`, numéro dans l'un d'eux), **2** refus (`hors_site`, numéro prouvé, compte inconnu : rien écrit), **1** erreur inattendue (relancer
+   l'essai à blanc pour voir l'état avant toute nouvelle tentative).
+4. **Ce que voit chacun.**
+   - **La personne qui réclame** : **le support reste en ligne** et lui demande de se connecter **tout de suite** : « C'est fait. Ouvrez
+     l'application, entrez votre numéro, puis le code reçu par SMS. » La connexion par code crée son compte (et l'essai s'il y a droit) et prouve
+     le numéro : un tiers ne peut plus le reprendre. Attendre qu'elle confirme être connectée avant de raccrocher ; sinon le numéro libre pourrait
+     être repris par une nouvelle inscription du site entre-temps. Pas de SMS reçu après 5 minutes : nouveau code, puis vérifier l'essai à blanc.
+   - **Le tiers** : il garde son compte, ses données et sa connexion par adresse e-mail ; il reçoit un e-mail (gabarit `auth_phone_released`) qui
+     dit que le numéro a été retiré, **seulement si son adresse est prouvée et `EMAIL_PROVIDER=connector`** (8.1) ; sinon aucun e-mail ne part
+     (le support n'écrit pas à une adresse non prouvée : elle peut appartenir à quelqu'un d'autre) et le ticket le note ; l'application lui demandera d'ajouter un numéro (bandeau du lot de Q-V3-03, pas encore livré).
+5. **Vérifier dans l'audit** (lecture seule) :
+   ```bash
+   $DC exec -T postgres psql -U recallfarm -d recallfarm <<'SQL'
+   SELECT at, entity_id, action, diff->>'field' AS champ, diff->>'operator' AS operateur, diff->>'ticket' AS ticket
+     FROM audit_log WHERE diff->>'source' = 'accounts:release-phone' ORDER BY id DESC LIMIT 5;
+   -- 0 attendu : aucun numero E.164 dans les lignes de la commande
+   SELECT count(*) AS lignes_avec_numero FROM audit_log WHERE diff->>'source' = 'accounts:release-phone' AND diff::text ~ '\+[0-9]{8,}';
+   -- le compte du tiers (identifiant note a l'etape 2) : libere = true
+   SELECT phone LIKE 'libere:%' AS libere, phone_verified_at IS NULL AS non_prouve FROM users WHERE id = '<identifiant>';
+   SQL
+   ```
+   Attendu : une ligne `phone_released`, champ `phone`, l'opérateur et le ticket ; `lignes_avec_numero = 0` ; `libere = t`. Reporter au ticket
+   l'heure de la ligne d'audit, puis le fermer quand la personne a confirmé sa connexion.
+
+**Ce qu'on ne fait jamais.**
+- Libérer un numéro **prouvé** (`phone_verified_at` posé) : la commande refuse. Le litige (numéro recyclé par l'opérateur, puce perdue...) passe par
+  une vérification hors outil avec le PO ; jamais d'écriture SQL à la main.
+- Libérer le numéro d'un compte **hors site** (créé par code, invitation ou import) : la commande refuse ; ne pas contourner.
+- Libérer sans preuve de possession conforme au ticket, sur la seule parole, un appel ou un document.
+- Effacer ou modifier les données du tiers, révoquer ses sessions, toucher à son essai.
+- Copier un code (de B ou de l'application) dans un ticket, un journal ou une messagerie ; lancer la commande avec `run` ou rediriger sa sortie.
+
+**Rejouer en recette** (avant la première utilisation en production, puis à chaque changement de la commande) : créer sur le site de recette un
+compte avec un numéro de test jamais prouvé ; essai à blanc (rien écrit : `SELECT phone FROM users WHERE id = ...` inchangé) ; `--execute` sans
+`--ticket` : refus ; `--execute --operator --ticket` ; requêtes de l'étape 5 ; connexion par code avec ce numéro : compte créé ; essai à blanc sur
+un compte créé par code : refus `hors_site`. Noter le résultat dans `docs/plan/etat.md`.
+
+### 6.13 Ouvrir l'inscription publique (`SIGNUP_CUTOVER_AT`, Q-MDP-18, Q-WEB-MDP-12, OPS-06)
+
+En production, `POST /v1/auth/register` n'accepte les inscriptions que si **les textes légaux en vigueur sont tous au statut `valide`** et si
+**`SIGNUP_CUTOVER_AT` est posée et passée** (`isSignupOpen`, `apps/api/src/users/legal-texts.ts`). Sinon il répond 422 `SIGNUP-CLOSED`
+(« L'inscription ouvre bientôt. ») et `GET /v1/countries` renvoie `signup_open: false`. Même `$DC` qu'en 6.12.
+
+**Conditions (toutes, preuves au ticket) :**
+1. **Accord écrit du PO** sur la date d'ouverture (bascule : jamais par délégation).
+2. **Textes légaux** : chaque entrée de `LEGAL_TEXTS` (`apps/api/src/users/legal-texts.ts`, chaque type, `fr` et `en`) a `status: 'valide'` dans
+   l'image **déployée**, et les pages du site qui les affichent sont publiées. Contrôle sur le serveur :
+   `$DC exec api node -e "console.log(require('./dist/users/legal-texts.js').legalTextsValidated())"` → `true`.
+3. **BE-16 en production** et 6.12 rejouée en recette (`$DC exec api ls dist/scripts/release-phone.js`).
+4. Prérequis du plan (`docs/plan/lots/P1.4.md`) : BE-MDP-07, BE-MDP-04ter, BE-MDP-08a en production (sinon un compte du site ne pourrait pas
+   supprimer son compte) ; migration 032 appliquée (6.10.1).
+5. Les e-mails partent : `EMAIL_PROVIDER=connector` et Postmark configuré (8.1) ; le lien d'inscription part par e-mail.
+
+**Choisir la valeur.** Un instant **UTC**, format `AAAA-MM-JJTHH:MM:SSZ` (Z majuscule, sans décalage), ex. `2026-12-15T07:00:00Z` (= 08:00 à
+Douala). Elle se fixe **une seule fois** : les comptes créés avant elle sont « d'avant P1.4 » (leur adresse non vérifiée reçoit encore le lien
+d'oubli si leur numéro est prouvé, et le préavis de purge par e-mail). Ne pas mettre une date ancienne (des comptes perdraient ce statut) ni la
+changer ensuite. Une date à venir est permise : l'inscription s'ouvre d'elle-même à cet instant, sans redémarrage. Noter la valeur au ticket et
+dans `docs/plan/etat.md`.
+
+**Poser la variable :**
+```bash
+printf 'SIGNUP_CUTOVER_AT=2026-12-15T07:00:00Z\n' >> .env   # une seule definition : retirer d'abord toute ligne SIGNUP_CUTOVER_AT existante
+bash infra/deploy/infomaniak/check-env.sh .env   # attendu : NOTE : SIGNUP_CUTOVER_AT=... (passee) ou (a venir) ; aucun REFUSE
+$DC up -d --no-build api                     # la variable est lue au demarrage
+$DC ps api                                   # healthy
+```
+`check-env.sh` (lancé aussi par `deploy.sh`) **refuse** une valeur illisible (sans `Z`, avec décalage, date seule, plus de 3 décimales), une date
+impossible (30 février, 24:00) ou deux définitions : l'API, elle, la traiterait comme absente sans rien dire (inscription fermée et aucun
+compte « d'avant »).
+
+**Vérifier** (depuis n'importe quel poste ; `<domaine>` = domaine public de l'API) :
+```bash
+curl -s https://<domaine>/v1/countries | grep -o '"signup_open":[a-z]*'      # "signup_open":true en moins d'une minute (max-age 60 s)
+curl -s -X POST https://<domaine>/v1/auth/register -H 'content-type: application/json' -d '{}' | grep -c SIGNUP-CLOSED   # 0
+```
+Le corps vide n'inscrit personne : inscription ouverte, il est refusé pour sa forme (422 `VALIDATION_ERROR`) et non plus par `SIGNUP-CLOSED`.
+Si `signup_open` reste `false` après une minute alors que l'instant est passé : textes légaux pas tous `valide` dans l'image (condition 2) ou
+variable absente du conteneur (`$DC exec api printenv SIGNUP_CUTOVER_AT`). Puis une inscription complète par l'équipe, avec une adresse de l'équipe.
+Suivre ensuite les 409 `SIGNUP-PHONE-TAKEN` (SEC-05-R2) : chaque signalement suit 6.12.
+
+**Retour arrière** (fermer l'inscription) : retirer la ligne `SIGNUP_CUTOVER_AT` de `.env` (`sed -i '/^SIGNUP_CUTOVER_AT=/d' .env`), puis
+`bash infra/deploy/infomaniak/check-env.sh .env` et `$DC up -d --no-build api` ; vérifier `"signup_open":false` en moins d'une minute et
+`grep -c SIGNUP-CLOSED` = 1. Les comptes créés pendant l'ouverture restent (comptes du site). Tant que la variable est absente, aucun compte n'est
+« d'avant P1.4 » (liens d'oubli et préavis e-mail des comptes anciens à adresse non vérifiée suspendus) : rouvrir avec **la même valeur**, jamais
+une nouvelle (Q-OPS06-02).
 
 ## 7. Supervision et alertes
 - Pile Prometheus + Alertmanager + Grafana + Loki : `make obs-min` (VM de 2 Go) ou `make obs`
