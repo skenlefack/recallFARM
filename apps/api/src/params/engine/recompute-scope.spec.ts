@@ -106,7 +106,7 @@ describe('protocolsToRecompute: global.core 1.2.0 (P1.4 MP-03, ADR-018)', () => 
   const served = ['global.core.json', 'filiere.volaille.json', 'filiere.canin.json', 'pays.CM.json'].map(read);
   const allProtocols = [...new Set(served.flatMap((d) => d.objects.filter((o) => o.kind === 'vaccination_protocol').map((o) => o.code)))].sort();
 
-  // 1.2.0 is published (production, 2026-12-08) and kept as a fixture (ADR-007); the repository carries 1.3.0 (MP-05, below).
+  // 1.2.0 is published (production, 2026-12-08) and kept as a fixture (ADR-007); 1.3.0 (MP-05) is kept as a fixture too; the repository carries 1.4.0 (MP-06, below).
   it('trial, entitlement_policy and message templates alone recompute nothing', () => {
     const before = fixture('global.core@1.1.0.json');
     const next = fixture('global.core@1.2.0.json');
@@ -121,8 +121,15 @@ describe('protocolsToRecompute: global.core 1.2.0 (P1.4 MP-03, ADR-018)', () => 
 
   it('global.core 1.3.0 (MP-05): the purge notice templates alone recompute nothing', () => {
     const before = fixture('global.core@1.2.0.json');
-    const next = read('global.core.json');
+    const next = fixture('global.core@1.3.0.json');
     expect([before.version, next.version]).toEqual(['1.2.0', '1.3.0']);
+    expect(protocolsToRecompute(before, next, served)).toEqual([]);
+  });
+
+  it('global.core 1.4.0 (MP-06): the auth_password_changed SMS template alone recomputes nothing', () => {
+    const before = fixture('global.core@1.3.0.json');
+    const next = read('global.core.json');
+    expect([before.version, next.version]).toEqual(['1.3.0', '1.4.0']);
     expect(protocolsToRecompute(before, next, served)).toEqual([]);
   });
 });

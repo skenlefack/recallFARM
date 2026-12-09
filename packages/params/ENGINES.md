@@ -849,5 +849,9 @@ affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
   lecture seule sur un canal entrant (réponse SMS préfixée « RecallFarm: », fin de session USSD), lu par
   `InboundService.readOnlyText` (`label`, français par défaut) ; français identique au repli du code
   (`READ_ONLY_INBOUND_DEFAULT`), un segment GSM-7 (`à` est dans l'alphabet de base GSM 03.38).
+- Gabarit de `global.core` 1.4.0 (MP-06, SEC-05 C24) : `auth_password_changed` canal `sms` (fr, en), textes exacts de
+  `auth-mot-de-passe` 0.4.0 `x-sms.auth_password_changed`, sans variable ni lien ni donnée du compte, un segment GSM-7 ;
+  lu par `ParamsService.template` (repli français) au reset d'un compte `hors_site`. Seuls ces deux objets s'ajoutent
+  à 1.3.0 (fixture `packs-published/global.core@1.3.0.json`) : rien à recalculer.
 
 Contre-signature de l'architecte : à demander (requests.md, MP-04).

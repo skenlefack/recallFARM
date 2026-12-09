@@ -12,7 +12,6 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import '../../core/widgets/common.dart';
 import 'access_strings.dart';
-import 'purge_notice.dart';
 import 'trial_start.dart';
 
 /// Trial and read-only on the screens (lot P1.4 ME-01, D-11 points 3, 4 and 6). No rule here: the decision is the one
@@ -90,7 +89,7 @@ class AccessBanner extends ConsumerWidget {
     final check = ref.watch(farmWriteCheckProvider);
     if (check.readOnly && !check.allowed) {
       // The purge notice, when shown, already carries « Garder mes donnees : essai gratuit » (one button only).
-      final notice = ref.watch(pendingPurgeNoticeProvider) != null;
+      final notice = ref.watch(purgeNoticeProvider).valueOrNull != null;
       if (notice && hideWithNotice) return const SizedBox.shrink();
       return Padding(
         padding: padding,

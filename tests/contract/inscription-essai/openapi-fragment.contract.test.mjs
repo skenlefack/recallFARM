@@ -446,9 +446,9 @@ test('lecture seule (revue A-5, m9) : un seul mecanisme (garde globale + allowed
   for (const must of ['POST /v1/sync/push', 'POST /v1/farms', 'POST /v1/reminders/{id}/snooze', 'POST /v1/health-events']) assert.ok(refused.has(must), must);
 });
 
-test('lecture seule (revue A-4, m11) : PATCH /v1/me limite a language et name ; ack et resolve d alertes permis', () => {
+test('lecture seule (revue A-4, m11 ; BB-07) : PATCH /v1/me limite a language, name et analytics_opt_out ; ack et resolve d alertes permis', () => {
   const me = pol.allowed_writes.find((w) => w.method === 'PATCH' && w.path === '/v1/me');
-  assert.deepEqual(me.fields, ['language', 'name']);
+  assert.deepEqual(me.fields, ['language', 'name', 'analytics_opt_out']);
   const body = API.components.schemas[API.paths['/v1/me'].patch.requestBody.content['application/json'].schema.$ref.split('/').pop()].properties;
   for (const f of me.fields) assert.ok(body[f], `${f} existe dans PatchMeDto`);
   for (const f of ['country', 'default_currency']) {

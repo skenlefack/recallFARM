@@ -197,6 +197,15 @@ describe('repository packs (D-11)', () => {
     expect(svc.template(r, 'purge_notice_sms', 'sms', 'en')).not.toEqual(svc.template(r, 'purge_notice_sms', 'sms', 'fr'));
   });
 
+  it('auth_password_changed SMS of global.core 1.4.0 (MP-06, SEC-05 C24): fr and en, no variable, French fallback', () => {
+    const fr = svc.template(r, 'auth_password_changed', 'sms', 'fr');
+    const en = svc.template(r, 'auth_password_changed', 'sms', 'en');
+    expect([typeof fr, typeof en]).toEqual(['string', 'string']);
+    expect(fr).not.toEqual(en);
+    for (const t of [fr!, en!]) expect([t.startsWith('RecallFarm: '), /\{\{/.test(t), t.length <= 160]).toEqual([true, false, true]);
+    expect(svc.template(r, 'auth_password_changed', 'sms', 'ewo')).toEqual(fr);
+  });
+
   it('the trial label is an i18n key of the packs with the duration as variable', () => {
     expect([svc.label(r, 'trial.label', 'fr'), svc.label(r, 'trial.label', 'en')]).toEqual(['Essai gratuit {{duration_days}} jours', 'Free {{duration_days}}-day trial']);
   });

@@ -7,7 +7,7 @@
 export type CoverageChannel = 'sync_push' | 'inbound' | 'connectors' | 'imports';
 
 export const READ_ONLY_COVERAGE: Readonly<Record<CoverageChannel, boolean>> = {
-  sync_push: false,
+  sync_push: true,
   inbound: true,
   connectors: true,
   /** POST /imports as a multipart form: its organisation_id is invisible to a guard, the import service must call ReadOnlyPolicy itself. */

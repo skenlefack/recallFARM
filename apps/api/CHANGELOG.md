@@ -1,5 +1,21 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, MP-06 global.core 1.4.0 (branche feat/P1.4-v3-moteurs)
+
+### A verifier avant la mise a jour
+- Pack `global.core` 1.4.0 importe au demarrage : 1.3.0 passe `retire`, 1.4.0 `publie` et signee. Seul le gabarit SMS `auth_password_changed`
+  (fr, en ; auth-mot-de-passe 0.4.0 `x-sms`, SEC-05 C24) s'ajoute : aucun recalcul de rappel (e2e `params-upgrade` « P1.4 MP-06 »).
+  En production (encore en 1.2.0), la mise a jour passe directement de 1.2.0 a 1.4.0. Le numero 1.4.0 doit etre libre dans chaque base (DEPLOIEMENT.md §5, point 1).
+- Copie embarquee du mobile identique. Fixture `test/fixtures/packs-published/global.core@1.3.0.json` (1.3.0 publiee dans les bases construites depuis int/P1.4-v3, ADR-007).
+## Non publie — P1.4 vague 3, DI-02 (branche feat/P1.4-v3-donnees-purge)
+
+- `npm run accounts:purge-decouverte` (script autonome, `database/purge/**`) : ESSAI A BLANC seulement, aucune ecriture (ni passe, ni item, ni audit, ni users).
+  Rapport : candidats, exclus par motif (premier motif de la specification) et cumules, perimetre final apres relecture compte par compte sous
+  `users FOR UPDATE` + verrou `checkout:user:<compte>`, synchronises / connectes 30 jours, fermes, rappels ouverts, canaux de preavis possibles, `preavis_non_remis`.
+  `--execute`, `--restore`, `--notice` refuses avec un message (vague 4). Criteres lus de `docs/contracts/purge-decouverte.criteria.json` 1.3.0 (test unitaire).
+- Fonction exportee `activeDuringNotice(db, userId, since)` (X-ACTIVE-DURING-NOTICE, Q-ESSAI-21), seule implementation, pour BE-14.
+- Variables : `TRIAL_GO_LIVE_AT` (ou `--go-live-at`), `TRIAL_HASH_PEPPER` (X-TRIAL), `SIGNUP_CUTOVER_AT`. Aucune migration, aucune route, `openapi.json` inchange.
+
 ## Non publie — P1.4 vague 3, DI-05 (branche feat/P1.4-v3-donnees-imports)
 
 - Imports en lecture seule (ADR-018) : `POST /imports` (multipart), `/imports/{id}/commit` et `/cancel` appellent `ReadOnlyPolicy` sur l'organisation cible
@@ -74,6 +90,16 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-04 (c) : `POST /v1/me/purge-notice/seen { run_id }` (operation `PurgeNotice_seen` du fragment 0.5.0) : 204 pour tout corps valide, compte du jeton
+  seulement, `UPDATE ... WHERE run_id AND user_id AND notice_app_at IS NULL` sur une passe ouverte (`preavis`, `attente`, `execution`) et un item ouvert,
+  puis `notice_sent_at` recalcule ; passe inconnue, etrangere ou close : sans effet, meme reponse ; 422 sur un corps invalide ; 30 appels par heure et par
+  compte (429) ; permise en lecture seule. Ajoutee a `TRIAL_OPERATIONS` de l'export ; `openapi.json` regenere.
+- BB-04 (b) : `PurgeNoticeSender.sendRun` (`billing/purge-notice/`) envoie le preavis de purge d'une passe en phase `preavis` (purge-decouverte 1.3.0) : SMS
+  (numero prouve seulement) ET e-mail (regle d'adresse du PO : prouvee, ou non prouvee d'un compte cree avant `SIGNUP_CUTOVER_AT` ; sans rebond recent),
+  sans repli, sans filtre du consentement ; `{{date}}` = jour local + `days_before` (JJ/MM/AAAA), `{{link}}` = `PUBLIC_APP_URL/connexion` sans jeton.
+  Un envoi au plus par (compte, passe, canal) : item verrouille (FOR UPDATE), horodatage `notice_<canal>_at` ecrit dans la transaction du journal ; reprise
+  des seuls canaux sans horodatage ; budgets journaliers passes par l'appelant (SMS en segments). `recomputeNoticeSentAt` (exporte pour DI-02) : plus ancien
+  horodatage d'un canal REMIS (`envoye`/`delivre`, ou accuse d'affichage). **Non declenche en vague 3** (aucune route, aucun planificateur).
 - BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
   (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
   valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que
@@ -88,6 +114,8 @@
   (`rights_until` = fin de l'essai) ; journal `droits_retires` avec `grace_after` NULL.
 
 ### Modifie
+- BB-07 : lecture seule, l'exception `PATCH /v1/me` couvre `language`, `name` ET `analytics_opt_out` (desinscription de la mesure d'usage, EF-ANA-01) :
+  `read-only.constants.ts` et `x-read-only-policy.allowed_writes` du fragment ; l'entree est retiree de `future_allowed`.
 - BB-06 (b) : commentaires de `trial.service.ts` alignes sur `x-trial-start.eligibility` 0.5.0 (cinq conditions numerotees). Aucun changement de comportement.
 - BB-06 (c) : `/v1/ingest/` hors politique de lecture seule (amendement d'ADR-018, Q-V3-04) : le drapeau `ingest` sort de `READ_ONLY_COVERAGE` et ne bloque plus
   `TRIAL_ENFORCEMENT=on`. Nouveaux `COVERAGE_ENTRY` (prefixe de chaque canal) et `OUT_OF_POLICY_WITHOUT_ENTRY` ; `read-only.coverage.spec.ts` lie le registre a
@@ -125,6 +153,20 @@
 - Le down copie (id, trois horodatages) des seuls items horodates vers `rf_backup_trial.account_purge_items_notice` (rien n'est cree s'il n'y en a aucun), puis supprime les colonnes ;
   il refuse si la copie existe deja. Le up suivant remet les horodatages pour les id encore presents (un horodatage deja ecrit est garde) puis supprime la copie.
 - Entite `AccountPurgeItem` : trois colonnes.
+## Non publie — P1.4 vague 3, BE-03 (branche feat/P1.4-v3-elevage-sync)
+
+### Ajoute
+- `POST /v1/sync/push` rend `held[]` (`SyncHeldEntryView` du fragment `inscription-essai` 0.5.0 : `id`, `entity`, `error` de ReadOnlyErrorView) : changement
+  vise sur une ferme en lecture seule, ni applique ni rejete, aucun accuse enregistre ; le meme changement est applique apres paiement. `held` est toujours
+  present (vide tant que `TRIAL_ENFORCEMENT=off`) ; les clients anterieurs l'ignorent (mobile MS-03 le lit deja).
+- Decision par changement (`src/sync/sync-write-gate.ts`) : droits de la ferme du changement (proprietaire ou organisation), de l'organisation d'une ferme
+  nouvelle, sinon du compte ; une seule decision par cible distincte et par action pour tout le lot ; fenetre de rejeu `sync_drain_hours` a l'heure du serveur.
+- `rappel_fait` par la synchro : un `health_events` nouveau dont `protocol_step` ferme une etape due ou en retard du moteur de rappels est applique en
+  lecture seule, son rappel est confirme avec `confirmed_via = 'sync'` ; le meme identifiant deja enregistre par `/reminders/{id}/confirm` est acquitte sans effet.
+- `READ_ONLY_COVERAGE.sync_push = true` (reste `inbound`, `connectors`, `imports` avant `TRIAL_ENFORCEMENT=on`).
+
+### A verifier avant la mise a jour
+- Aucune migration. Avec `TRIAL_ENFORCEMENT=off` (production actuelle) le push ne lit rien de plus.
 
 ## Non publie — P1.4-email, DI-EM-03 migration 030 (branche feat/P1.4-email-donnees)
 

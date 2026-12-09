@@ -27,9 +27,9 @@ const AUTH_OPERATIONS: ReadonlySet<string> = new Set([
   'post /v1/auth/email/resend',
 ]);
 
-/** BE-09 (Q-SEC01-01): the trial fragment; only POST /v1/me/trial is implemented from it (EntitlementsView and TrialUnavailableErrorView come with it). */
+/** BE-09 (Q-SEC01-01), BB-04 c: operations of the trial fragment merged at export (POST /v1/me/trial, POST /v1/me/purge-notice/seen) with the schemas they reach. */
 const TRIAL_FRAGMENT = resolve(CONTRACTS, 'inscription-essai.openapi.json');
-const TRIAL_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/me/trial']);
+const TRIAL_OPERATIONS: ReadonlySet<string> = new Set(['post /v1/me/trial', 'post /v1/me/purge-notice/seen']);
 
 function sortDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortDeep);
