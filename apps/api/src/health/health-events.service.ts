@@ -56,6 +56,11 @@ export interface SyncWriteOpts extends WriteOpts {
   existing?: Record<string, unknown> | null;
 }
 
+/** [o] without its `undefined` values (a key present with `undefined` would win in a spread). Pure. */
+export function definedOnly<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
 @Injectable()
 export class HealthEventsService {
   private get db() {
@@ -230,7 +235,10 @@ export class HealthEventsService {
   }
 
   /** POST /reminders/:id/confirm — closes the reminder and plans the next occurrence (05 §7). */
-  async confirmReminder(user: AuthUser, reminderId: string, body: Partial<HealthEventInput> = {}, via = 'app') {
+  async confirmReminder(user: AuthUser, reminderId: string, given: Partial<HealthEventInput> = {}, via = 'app') {
+    // The validated DTO carries its absent optional fields as `undefined` keys: dropped, so that they never override the reminder's own step, protocol,
+    // disease and act type below (an act recorded without its step left the step open, and no event_type gave 422).
+    const body = definedOnly(given);
     const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
