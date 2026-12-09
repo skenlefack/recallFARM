@@ -135,8 +135,9 @@ export class ImportsExportsController {
     const job = await this.ds.getRepository(ImportJob).findOne({ where: { id } });
     if (!job) throw Errors.notFound('Import');
     const actor = await this.access.assertOrgManager(user, job.organisation_id!);
-    const org = await this.assertOrgWritable(job.organisation_id!);
+    // Idempotent replay first: an import already committed answers the same way, read-only mode or not.
     if (job.status === 'importe') return { job_id: job.id, status: job.status, created: 0, updated: 0, skipped: job.rows.length, created_farms: 0, already_committed: true };
+    const org = await this.assertOrgWritable(job.organisation_id!);
     let created = 0;
     let linked = 0;
     let skipped = 0;
