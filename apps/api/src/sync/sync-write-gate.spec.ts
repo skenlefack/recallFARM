@@ -121,6 +121,7 @@ function fakes(over: Partial<{ decide: (key: string, action: string) => ReadOnly
     } as never,
     params: { countryTimezone: jest.fn(async () => 'Africa/Douala') } as never,
     row: jest.fn(async (_entity: string, id: string) => (over.rows ?? {})[id] ?? null),
+    rows: jest.fn(async (_entity: string, ids: string[]) => ids.flatMap((id) => ((over.rows ?? {})[id] ? [(over.rows ?? {})[id]!] : []))),
     query: jest.fn(async (sql: string) => {
       if (sql.includes('FROM reminders')) return over.confirmed ? [{ one: 1 }] : [];
       if (sql.includes('FROM organisations')) return over.orgCountry === null ? [] : [{ country: over.orgCountry ?? 'CM' }];
@@ -177,11 +178,14 @@ describe('SyncWriteGate', () => {
     expect(decide.mock.calls.map((c) => c[1])).toEqual(['ecriture', 'rappel_fait']);
   });
 
-  it('rappel_fait refused by the policy (action not in the pack), no step, a step not due, a stock consumption: held', async () => {
+  it('rappel_fait refused by the policy (action not in the pack), no step, a step not due, a stock consumption: held; the engine runs only for an act with a step', async () => {
     const noAction = fakes({ decide: () => refused });
     expect((await noAction.gate.check(act())).kind).toBe('held');
-    const { gate } = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused) });
+    const { gate, deps } = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused) });
+    expect((await gate.check(act(E1, { protocol_step: undefined, consume_stock: { item_id: B1, quantity: 1 } }))).kind).toBe('held');
+    expect(deps.reminders.compute).not.toHaveBeenCalled();
     expect((await gate.check(act(E1, { protocol_step: null }))).kind).toBe('held');
+    expect((await gate.check(act(E1, { protocol_step: '' }))).kind).toBe('held');
     expect((await gate.check(act(E1, { protocol_step: 'gumboro_j12' }))).kind).toBe('held');
     expect((await gate.check(act(E1, { consume_stock: { item_id: B1, quantity: 1 } }))).kind).toBe('held');
     expect((await gate.check({ ...act(), op: 'delete' as const, data: undefined })).kind).toBe('pass'); // no row: nothing to delete
@@ -197,6 +201,24 @@ describe('SyncWriteGate', () => {
     expect((await deleted.gate.check(act())).kind).toBe('held');
     const other = fakes({ decide: (_k, a) => (a === 'rappel_fait' ? action : refused), rows: { [E1]: { ...existing, subject_id: E1 } }, confirmed: true });
     expect((await other.gate.check(act())).kind).toBe('held');
+  });
+
+  it('prefetch: one read per entity for a segment, each row used once (a later change of the same id reads it again); subjects read once per push', async () => {
+    const existing = { id: B1, farm_id: F1 };
+    const { gate, deps } = fakes({ decide: () => refused, rows: { [B1]: existing } });
+    const changes = [
+      { entity: 'batches', op: 'upsert' as const, id: B1, client_rev: 2, data: { name: 'x' } },
+      { entity: 'expenses', op: 'upsert' as const, id: E1, client_rev: 1, data: { farm_id: F2 } },
+      { entity: 'daily_logs', op: 'upsert' as const, id: F1, client_rev: 1, data: { subject_type: 'batch', subject_id: B1 } },
+      { entity: 'daily_logs', op: 'upsert' as const, id: F2, client_rev: 1, data: { subject_type: 'batch', subject_id: B1 } },
+    ];
+    await gate.prefetch(changes);
+    expect((deps.rows as jest.Mock).mock.calls).toEqual([['batches', [B1]], ['expenses', [E1]], ['daily_logs', [F1, F2]]]);
+    for (const c of changes) expect((await gate.check(c)).kind).toBe('held');
+    expect(deps.row).not.toHaveBeenCalled();
+    expect(deps.subjects.load).toHaveBeenCalledTimes(1);
+    expect((await gate.check(changes[0])).kind).toBe('held'); // the same id again: read again
+    expect(deps.row).toHaveBeenCalledTimes(1);
   });
 
   it('an unexpected error is not swallowed (infrastructure: 503 by the push)', async () => {

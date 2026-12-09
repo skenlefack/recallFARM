@@ -114,6 +114,8 @@ export interface GateDeps {
   params: Pick<ParamsService, 'countryTimezone'>;
   /** Row of a pushed entity (raw columns), null when absent. */
   row: (entity: string, id: string) => Promise<Record<string, unknown> | null>;
+  /** Rows of a pushed entity by id, in one query (absent ids are simply missing). */
+  rows: (entity: string, ids: string[]) => Promise<Array<Record<string, unknown>>>;
   query: (sql: string, params: unknown[]) => Promise<Array<Record<string, unknown>>>;
 }
 
@@ -133,6 +135,10 @@ interface FarmTarget extends Target {
  */
 export class SyncWriteGate {
   private readonly decisions = new Map<string, Promise<ReadOnlyDecision>>();
+  /** Rows read ahead for a segment (`entity:id` -> row or null), each used once: a later change of the same id in the push reads it again. */
+  private readonly ahead = new Map<string, Record<string, unknown> | null>();
+  /** Subjects of the push (their farm never changes). */
+  private readonly subjectsSeen = new Map<string, Promise<SubjectInfo | null>>();
 
   constructor(
     private readonly deps: GateDeps,
@@ -140,8 +146,28 @@ export class SyncWriteGate {
     private readonly now: Date,
   ) {}
 
+  /** Reads ahead the rows of [changes] (entities already validated by the caller): one query per entity instead of one per change. */
+  async prefetch(changes: readonly GateChange[]): Promise<void> {
+    const byEntity = new Map<string, string[]>();
+    for (const c of changes) byEntity.set(c.entity, [...(byEntity.get(c.entity) ?? []), c.id]);
+    for (const [entity, ids] of byEntity) {
+      const found = new Map((await this.deps.rows(entity, ids)).map((r) => [r.id as string, r]));
+      for (const id of ids) this.ahead.set(`${entity}:${id}`, found.get(id) ?? null);
+    }
+  }
+
+  private async existing(ch: GateChange): Promise<Record<string, unknown> | null> {
+    const key = `${ch.entity}:${ch.id}`;
+    if (this.ahead.has(key)) {
+      const row = this.ahead.get(key) ?? null;
+      this.ahead.delete(key);
+      return row;
+    }
+    return this.deps.row(ch.entity, ch.id);
+  }
+
   async check(ch: GateChange): Promise<GateVerdict> {
-    const existing = await this.deps.row(ch.entity, ch.id);
+    const existing = await this.existing(ch);
     const refs = changeRefs(ch.entity, ch.op, existing, ch.data);
     const resolved = await this.targets(refs);
     if (!resolved?.targets.length) return { kind: 'pass' };
@@ -167,7 +193,8 @@ export class SyncWriteGate {
       const rows = await this.deps.query(`SELECT 1 AS one FROM reminders WHERE health_event_id = $1 AND status = 'confirme' LIMIT 1`, [id]);
       return rows.length ? { kind: 'no_effect', existing } : null;
     }
-    if (data.consume_stock) return null;
+    // Without a step (or with a stock consumption, an ordinary write) the act cannot close a reminder: the engine is not run.
+    if (typeof data.protocol_step !== 'string' || !data.protocol_step || data.consume_stock) return null;
     const farm = subject.target.farm;
     const today = await todayOfFarm(this.deps.params, farm);
     const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), today, data);
@@ -192,7 +219,13 @@ export class SyncWriteGate {
     const farmIds = [...refs.farmIds];
     if (refs.subject) {
       const ref = refs.subject;
-      info = await this.reachable(() => this.deps.subjects.load(ref.type, ref.id));
+      const key = `${ref.type}:${ref.id}`;
+      let seen = this.subjectsSeen.get(key);
+      if (!seen) {
+        seen = this.reachable(() => this.deps.subjects.load(ref.type, ref.id));
+        this.subjectsSeen.set(key, seen);
+      }
+      info = await seen;
       if (!info) return null;
       if (!farmIds.includes(info.farm_id)) farmIds.push(info.farm_id);
     }
