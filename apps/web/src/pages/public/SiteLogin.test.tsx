@@ -135,4 +135,23 @@ describe('Connexion du site', () => {
     expect(screen.getByRole('button', { name: 'Se connecter' })).toHaveClass('pill-lime');
     expect(container.textContent).not.toMatch(/Espace d’administration/);
   });
+
+  it('refonte : panneau de marque (3 bénéfices), bouton Afficher/Masquer, mot de passe oublié près du champ, bloc création de compte', async () => {
+    spy();
+    const user = userEvent.setup();
+    const { container } = renderApp(<SiteLogin />, '/connexion');
+    const brand = screen.getByRole('complementary', { name: 'Pourquoi RecallFarm' });
+    expect(brand.querySelectorAll('li')).toHaveLength(3);
+    expect(brand.textContent).toMatch(/sans réseau/);
+    const pw = screen.getByLabelText('Mot de passe');
+    const toggle = screen.getByRole('button', { name: 'Afficher le mot de passe' });
+    expect(toggle).toHaveTextContent('Afficher');
+    expect(pw).toHaveAttribute('type', 'password');
+    await user.click(toggle);
+    expect(pw).toHaveAttribute('type', 'text');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveTextContent('Masquer');
+    expect(pw.closest('.sf')!.contains(screen.getByRole('link', { name: 'Mot de passe oublié ?' }))).toBe(true);
+    expect(container.querySelector('.lg-new')).toContainElement(screen.getByRole('link', { name: 'Créer un compte' }));
+  });
 });

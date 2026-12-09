@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
+import { LogoMark } from '../../components/Logo';
 import { ApiError } from '../../api/client';
 import { memorySession, signupApi } from '../../api/signup';
 import { tl, waitText, type LoginKey } from '../../lib/authI18n';
@@ -10,6 +11,7 @@ import { parseIdentifier } from '../../lib/identifier';
 import { PASSWORD_MAX } from '../../lib/passwordPolicy';
 import { rateLimit } from '../../lib/rateLimit';
 import { useCountdown } from '../../lib/useCountdown';
+import '../../styles/login.css';
 import { SiteCardPage } from './SiteCard';
 import { useDocumentTitle } from './SiteChrome';
 
@@ -19,6 +21,41 @@ ensureSignupTexts();
 function appUrl(): string | null {
   const u = import.meta.env.VITE_APP_DOWNLOAD_URL as string | undefined;
   return u && /^https:\/\//.test(u) ? u : null;
+}
+
+function Ico({ d }: { d: string }) {
+  return (
+    <svg className="lg-ico" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Panneau de marque : accroche et trois benefices concrets (cloche, nuage barre, telephone). Compact sur mobile. */
+function BrandPanel() {
+  return (
+    <aside className="lg-brand" aria-label={t('site.login.brand.label')}>
+      <p className="lg-logo">
+        <LogoMark />
+        <span>RecallFarm</span>
+      </p>
+      <p className="lg-tag">{t('site.login.brand.tag')}</p>
+      <ul className="lg-benefits">
+        <li>
+          <Ico d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          <span>{t('site.login.brand.b1')}</span>
+        </li>
+        <li>
+          <Ico d="M2 2l20 20M17.5 17.5H7a5 5 0 0 1-1-9.9M9 4.6A7 7 0 0 1 19 9a4.5 4.5 0 0 1 3 4.2" />
+          <span>{t('site.login.brand.b2')}</span>
+        </li>
+        <li>
+          <Ico d="M7 2h10a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18h2" />
+          <span>{t('site.login.brand.b3')}</span>
+        </li>
+      </ul>
+    </aside>
+  );
 }
 
 /**
@@ -124,8 +161,9 @@ export default function SiteLogin() {
   const pwErr = localErr?.field === 'password' ? tl(localErr.key) : null;
 
   return (
-    <SiteCardPage>
+    <SiteCardPage aside={<BrandPanel />}>
       <h1 className="signup-title">{tl('login.heading')}</h1>
+      <p className="lg-lead">{t('site.login.lead')}</p>
       {params.get('reset') && (
         <p className="signup-ok" role="status">
           {t('site.login.reset.done')}
@@ -162,24 +200,29 @@ export default function SiteLogin() {
         </div>
         <div className={`sf${pwErr ? ' has-err' : ''}`}>
           <label htmlFor="sl-pw">{tl('login.password.label')}</label>
-          <input
-            id="sl-pw"
-            type={shown ? 'text' : 'password'}
-            autoComplete="current-password"
-            maxLength={PASSWORD_MAX}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            aria-invalid={!!pwErr}
-            aria-describedby={pwErr ? 'sl-pw-err' : undefined}
-          />
-          <button type="button" className="link-btn" aria-pressed={shown} onClick={() => setShown((v) => !v)}>
-            {tl('login.password.show')}
-          </button>
+          <div className="lg-pw">
+            <input
+              id="sl-pw"
+              type={shown ? 'text' : 'password'}
+              autoComplete="current-password"
+              maxLength={PASSWORD_MAX}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={!!pwErr}
+              aria-describedby={pwErr ? 'sl-pw-err' : undefined}
+            />
+            <button type="button" className="lg-pw-toggle" aria-pressed={shown} aria-label={tl('login.password.show')} onClick={() => setShown((v) => !v)}>
+              {shown ? t('site.login.pw.hide') : t('site.login.pw.show')}
+            </button>
+          </div>
           {pwErr && (
             <span id="sl-pw-err" className="sf-err">
               {pwErr}
             </span>
           )}
+          <Link to="/mot-de-passe-oublie" className="link-btn lg-forgot">
+            {tl('login.forgot')}
+          </Link>
         </div>
         {srvErr && (
           <p className="signup-banner" role="alert">
@@ -188,17 +231,17 @@ export default function SiteLogin() {
         )}
         <div className="signup-actions">
           <button type="submit" className="pill pill-lime signup-btn" disabled={login.isPending || wait > 0}>
+            {login.isPending && <span className="lg-spin" aria-hidden="true" />}
             {login.isPending ? tl('login.submitting') : wait > 0 ? tl('login.submit.in', { d: waitText(wait) }) : tl('login.submit')}
           </button>
         </div>
-        <p className="signup-sub">
-          <Link to="/mot-de-passe-oublie" className="link-btn">
-            {tl('login.forgot')}
+        <div className="lg-new">
+          <p className="lg-new-t">{t('site.login.noaccount')}</p>
+          <p className="lg-new-b">{t('site.login.new.body')}</p>
+          <Link to="/inscription" className="pill pill-outline-dark signup-btn lg-new-btn">
+            {t('site.login.create')}
           </Link>
-        </p>
-        <p className="signup-sub">
-          {t('site.login.noaccount')} <Link to="/inscription">{t('site.login.create')}</Link>
-        </p>
+        </div>
         <p className="signup-sub">
           <Link to="/admin/login">{t('site.login.admin')}</Link>
         </p>

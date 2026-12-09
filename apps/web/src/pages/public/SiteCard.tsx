@@ -7,7 +7,7 @@ import { SiteFooter, SiteHeader } from './SiteChrome';
 ensureSignupTexts();
 
 /** Cadre des pages de compte du site (inscription, confirmation, connexion, mot de passe oublie) : en-tete et pied du site, carte unique. */
-export function SiteCardPage({ children, done = false }: { children: ReactNode; done?: boolean }) {
+export function SiteCardPage({ children, done = false, aside }: { children: ReactNode; done?: boolean; aside?: ReactNode }) {
   return (
     <div className="site">
       <a href="#main" className="skip-link">
@@ -15,8 +15,9 @@ export function SiteCardPage({ children, done = false }: { children: ReactNode; 
       </a>
       <SiteHeader />
       <main id="main" className="signup-main on-light">
-        <div className="wrap signup-wrap">
-          <div className={`signup-card${done ? ' signup-done' : ''}`}>{children}</div>
+        <div className={`wrap signup-wrap${aside ? ' login-split' : ''}`}>
+          {aside}
+          <div className={`signup-card${done ? ' signup-done' : ''}${aside ? ' login-card' : ''}`}>{children}</div>
         </div>
       </main>
       <SiteFooter />
