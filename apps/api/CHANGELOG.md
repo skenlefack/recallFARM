@@ -3,6 +3,11 @@
 ## Non publie — P1.4 vague 3, abonnement et essai (branche feat/P1.4-v3-economie)
 
 ### Ajoute
+- BB-04 (a) : avis de compte par e-mail (`x-account-notices` du fragment 0.5.0) : `trial_notice` aux jours locaux `last_day - d`
+  (`trial.notices_days_before_end` du pack, a partir de 08:00 locales) et `read_only_notice` une fois par periode de lecture seule ; adresse prouvee,
+  valide, sans rebond depuis 30 jours ; idempotent sous `pg_advisory_xact_lock(1, ...)` (ADR-013, espace 1 billing). **Aucun envoi tant que
+  `TRIAL_ENFORCEMENT=off`** : metrique `rf_account_notices_total{outcome="would_send"}` (Q-V3-01). Planificateur `account-notices` (toutes les 15 min).
+  A l'exploitation : router `trial_notice` et `read_only_notice` vers le flux Postmark des rappels (`email.streams.by_template`, demande ecrite).
 - BB-08 : `GET /v1/subscriptions/current` rend `country`, le pays du compte payeur (`users.country` ou `organisations.country`, fragment 0.5.0
   `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
 
