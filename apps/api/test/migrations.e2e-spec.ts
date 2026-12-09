@@ -155,7 +155,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MetricsPartialIndexes1761500000011');
-      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']); // undoThrough also undoes the later migrations, replayed below
+      expect(undone).toEqual(['MetricsPartialIndexes1761500000011', 'SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']); // undoThrough also undoes the later migrations, replayed below
       expect(await defs()).toEqual({});
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -191,7 +191,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'SyncCursorSafe1761500000013');
-      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']); // the later migration too, replayed below
+      expect(undone).toEqual(['SyncCursorSafe1761500000013', 'ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']); // the later migration too, replayed below
       expect(await hasFn('rf_sync_safe_cursor')).toBe(0);
       expect(await trigger()).not.toContain('advisory');
       expect(await trigger()).toContain("nextval('sync_version_seq')");
@@ -211,7 +211,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsKeysetIndex1761500000014');
-      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['ConsentsKeysetIndex1761500000014', 'AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -259,7 +259,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'AuditLogAppendOnly1761500000015');
-      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['AuditLogAppendOnly1761500000015', 'ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await guard()).toBe(0);
       expect(await marker()).toBeNull();
       expect(await idx()).toEqual([]);
@@ -291,7 +291,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ConsentsSharedIndex1761500000016');
-      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['ConsentsSharedIndex1761500000016', 'DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await def()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -311,7 +311,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'DefinerFunctionsHardening1761500000017');
-      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['DefinerFunctionsHardening1761500000017', 'MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await cfg()).toContain('search_path=public');
       expect(await cfg()).not.toContain('pg_catalog');
       expect(await hasAge()).toBe(0);
@@ -365,7 +365,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'MembershipScopeHistory1761500000018');
-      expect(undone).toEqual(['MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['MembershipScopeHistory1761500000018', 'ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await where()).toBe('rf_backup');
       expect(await fns()).toEqual([]);
       expect((await q<{ t: string | null }>(`SELECT to_regclass('scope_history_retention_proofs')::text AS t`))[0].t).toBeNull();
@@ -418,7 +418,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     await ds.initialize();
     try {
       const undone = await undoThrough(ds, 'ReminderRecomputePending1761500000019');
-      expect(undone).toEqual(['ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect(undone).toEqual(['ReminderRecomputePending1761500000019', 'PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
       expect(await exists()).toBeNull();
       expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     } finally {
@@ -466,7 +466,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
     try {
       for (let cycle = 0; cycle < 2; cycle++) {
         const undone = await undoThrough(ds, 'PasswordAuth1761500000025');
-        expect(undone).toEqual(['PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']); // 026 et 027 s'executent apres 025 : elles partent avec elle
+        expect(undone).toEqual(['PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']); // 026 et 027 s'executent apres 025 : elles partent avec elle
         expect(await cols()).toEqual([]);
         expect(await tableIn('public')).toBeNull();
         expect(await tableIn(BACKUP)).toBe(`${BACKUP}.auth_link_tokens`);
@@ -534,7 +534,7 @@ describe('migration SyncPushLocks (up / down / up)', () => {
       await q(`CREATE TABLE public.auth_link_tokens (id int)`);
       await expect(ds.runMigrations({ transaction: 'each' })).rejects.toThrow(/existent : rien n'est change/);
       await q(`DROP TABLE public.auth_link_tokens`);
-      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(['PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032']);
+      expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(['PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033']);
     } finally {
       await ds.destroy();
     }

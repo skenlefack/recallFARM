@@ -13,7 +13,7 @@ import { undoThrough } from './migration-steps';
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'OutboundMessagesEmailIndexes1761500000029';
 /** 029 and the migration that follows it (030, DI-EM-03): undoThrough undoes everything executed after NAME, the next run replays both. */
-const ALL = [NAME, 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032'];
+const ALL = [NAME, 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033'];
 const ROWS = Number(process.env.EMAIL_IDX_ROWS || 300000);
 let db: Client;
 let ds: DataSource;

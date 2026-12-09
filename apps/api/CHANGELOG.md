@@ -1,5 +1,15 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P1.4 vague 3, DI-07 migration 033 (branche feat/P1.4-v3-donnees-migrations)
+
+### A verifier avant la mise a jour
+- Migration `1761500000033` (`RetentionIndexes`, BE-12) : `outbound_email_retention_idx ON outbound_messages (queued_at) WHERE channel = 'email' AND recipient_user_id IS NOT NULL`
+  (conservation des e-mails a 90 jours) et `users_deleted_at_idx ON users (deleted_at) WHERE deleted_at IS NOT NULL` (empreintes d'essai a 24 mois). Additif, aucune donnee touchee.
+  Un index de meme nom, invalide ou de definition differente, arrete la migration en le nommant (comme 029). CREATE INDEX simple (tables de quelques milliers de lignes au deploiement).
+
+### Retour
+- Down = `DROP INDEX IF EXISTS` des deux index ; rien a copier. Le code de BE-12 fonctionne sans eux (plus lent), l'ordre du retour est libre.
+
 ## Non publie — P1.4 vague 3, DI-06 migration 032 (branche feat/P1.4-v3-donnees-migrations)
 
 ### A verifier avant la mise a jour

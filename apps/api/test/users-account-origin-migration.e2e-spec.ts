@@ -12,6 +12,8 @@ import { undoThrough } from './migration-steps';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'UsersAccountOrigin1761500000032';
+/** Migrations executed after 032 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
+const LATER = ['RetentionIndexes1761500000033'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];
@@ -78,7 +80,7 @@ describe('migration 032 UsersAccountOrigin', () => {
     const both = await user(true, true);
     const phoneOnly = await user(true, false);
     expect(await hasColumn()).toBe(false);
-    expect(await rerun()).toEqual([NAME]);
+    expect(await rerun()).toEqual([NAME, ...LATER]);
     expect(await origin(site)).toBe('site');
     expect(await origin(imported)).toBe('hors_site');
     expect(await origin(both)).toBe('hors_site');
@@ -110,13 +112,13 @@ describe('migration 032 UsersAccountOrigin', () => {
     const created = await user(true, false);
     expect(await origin(imported)).toBe('hors_site');
     for (let cycle = 1; cycle <= 2; cycle++) {
-      expect(await undoThrough(ds, NAME)).toEqual([NAME]);
+      expect(await undoThrough(ds, NAME)).toEqual([NAME, ...LATER]);
       expect(await hasColumn()).toBe(false);
       expect(await triggerOn()).toBe(false);
       expect((await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'users_account_origin_immutable'`)).n).toBe(0);
       expect((await one(`SELECT array_agg(id::text) AS ids FROM ${ACCOUNT_ORIGIN_COPY}`)).ids).toEqual([site]);
       expect((await one(`SELECT count(*)::int AS n FROM users`)).n).toBe(3); // nothing lost
-      expect(await rerun()).toEqual([NAME]);
+      expect(await rerun()).toEqual([NAME, ...LATER]);
       expect(await origin(site)).toBe('site');
       expect(await origin(imported)).toBe('hors_site'); // the predicate alone would say site now
       expect(await origin(created)).toBe('hors_site');
@@ -145,6 +147,7 @@ describe('migration 032 UsersAccountOrigin', () => {
 
   it('a down finding the copy already there refuses, nothing changed (column, trigger, rows)', async () => {
     const site = await siteUser();
+    await ds.undoLastMigration({ transaction: 'each' }); // the later migrations first: 032 must be the last one executed for this check
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${USERS_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${ACCOUNT_ORIGIN_COPY} (id uuid)`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
@@ -153,6 +156,7 @@ describe('migration 032 UsersAccountOrigin', () => {
     expect(await origin(site)).toBe('site');
     expect((await db.query(`SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1`)).rows[0].name).toBe(NAME);
     await db.query(`DROP SCHEMA ${USERS_BACKUP_SCHEMA} CASCADE`);
+    expect(await rerun()).toEqual(LATER);
     await db.query(`DELETE FROM users`);
   });
 
