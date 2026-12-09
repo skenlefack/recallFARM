@@ -5,7 +5,7 @@
  * object together, never one alone.
  */
 export const PURGE_CRITERIA = Object.freeze({
-  version: '1.3.0',
+  version: '1.4.0',
   command: 'accounts:purge-decouverte',
   defaultMode: 'dry-run',
   executeRequires: ['--execute', '--po-approval=<reference de l\'accord ecrit du PO>', '--backup-label=<etiquette pgBackRest verifiee>'],

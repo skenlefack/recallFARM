@@ -114,6 +114,8 @@ export interface EvaluatedAccount {
   hasOpenReminders: boolean;
   smsEligible: boolean;
   emailEligible: boolean;
+  /** The e-mail may date the notice (verified address); false for an unverified address that is still written to. */
+  emailDatesNotice: boolean;
 }
 
 interface Row extends Record<string, unknown> {
@@ -221,8 +223,10 @@ export async function evaluateAccounts(db: Db, ids: string[], ctx: PurgeContext)
       hasFarms: r.has_farms,
       hasOpenReminders: r.has_open_reminders,
       smsEligible: r.phone_proven,
-      // channels_rule: usable address (isEmailAddress, no recent bounce) that is proven, or that of an account older than SIGNUP_CUTOVER_AT.
-      emailEligible: isEmailAddress(r.email) && !r.bounced && (r.email_proven || r.before_cutover),
+      // channels_rule 1.4.0: usable address (isEmailAddress, no recent bounce) that is proven, or unproven but of an account older than SIGNUP_CUTOVER_AT whose number is PROVEN (same rule as forgot, ADR-022).
+      emailEligible: isEmailAddress(r.email) && !r.bounced && (r.email_proven || (r.before_cutover && r.phone_proven)),
+      // 1.4.0 (delivery.rule): an e-mail to an unverified address leaves but never dates the notice (verified address only).
+      emailDatesNotice: isEmailAddress(r.email) && !r.bounced && r.email_proven,
     };
   });
 }

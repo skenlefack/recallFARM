@@ -9,6 +9,8 @@
 - Copie embarquee du mobile identique. Fixture `test/fixtures/packs-published/global.core@1.3.0.json` (1.3.0 publiee dans les bases construites depuis int/P1.4-v3, ADR-007).
 ## Non publie — P1.4 vague 3, DI-02 (branche feat/P1.4-v3-donnees-purge)
 
+- DI-02-bis (contrat 1.4.0, Q-V3-16) : e-mail de preavis vers une adresse non verifiee seulement si le numero est prouve ; le rapport compte a part `email_sans_date_du_preavis`.
+
 - `npm run accounts:purge-decouverte` (script autonome, `database/purge/**`) : ESSAI A BLANC seulement, aucune ecriture (ni passe, ni item, ni audit, ni users).
   Rapport : candidats, exclus par motif (premier motif de la specification) et cumules, perimetre final apres relecture compte par compte sous
   `users FOR UPDATE` + verrou `checkout:user:<compte>`, synchronises / connectes 30 jours, fermes, rappels ouverts, canaux de preavis possibles, `preavis_non_remis`.
