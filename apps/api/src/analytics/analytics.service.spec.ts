@@ -1,9 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import type { DataSource } from 'typeorm';
-import { AppError } from '../common/errors';
 import {
-  AnalyticsService,
   analyticsBatchErrors,
   analyticsInsert,
   EVENT_CATALOGUE,
@@ -126,34 +123,5 @@ describe('analyticsInsert : une seule requete multi-lignes, device_id_hash jamai
     const q = analyticsInsert('u1', [ev('signup'), ev('login', { method: 'otp' })]);
     expect(q.sql).toBe('INSERT INTO analytics_events (user_id, device_id_hash, name, ts, props) VALUES ($1, NULL, $2, $3, $4), ($5, NULL, $6, $7, $8)');
     expect(q.params).toEqual(['u1', 'signup', TS, '{}', 'u1', 'login', TS, '{"method":"otp"}']);
-  });
-});
-
-describe('AnalyticsService.ingest', () => {
-  const build = () => {
-    const ds = { query: jest.fn().mockResolvedValue([]) };
-    return { ds, svc: new AnalyticsService(ds as unknown as DataSource) };
-  };
-
-  it('lot conforme : une seule requete, accepted = taille du lot', async () => {
-    const { ds, svc } = build();
-    await expect(svc.ingest('u1', [ev('signup'), ev('app_opened', { cold: false })])).resolves.toEqual({ accepted: 2 });
-    expect(ds.query).toHaveBeenCalledTimes(1);
-  });
-
-  it('nom inconnu ou props hors regle : 422, rien enregistre', async () => {
-    const { ds, svc } = build();
-    for (const bad of [[ev('page_view')], [ev('login', { phone: 'x' })]]) {
-      const err = await svc.ingest('u1', bad).catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(AppError);
-      expect((err as AppError).getStatus()).toBe(422);
-    }
-    expect(ds.query).not.toHaveBeenCalled();
-  });
-
-  it('lot vide : rien a ecrire', async () => {
-    const { ds, svc } = build();
-    await expect(svc.ingest('u1', [])).resolves.toEqual({ accepted: 0 });
-    expect(ds.query).not.toHaveBeenCalled();
   });
 });

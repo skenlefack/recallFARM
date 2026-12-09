@@ -1,6 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
-import { Errors } from '../common/errors';
+import { Injectable } from '@nestjs/common';
 
 /**
  * Catalogue ferme des evenements de mesure d'usage (17 §5, EF-ANA-01, docs/contracts/analytique-usage.openapi.json 0.1.0). Identique a
@@ -97,25 +95,10 @@ export function analyticsInsert(userId: string, events: readonly AnalyticsEvent[
   return { sql: `INSERT INTO analytics_events (user_id, device_id_hash, name, ts, props) VALUES ${values.join(', ')}`, params };
 }
 
+/**
+ * Fournisseur garde pour l'injection existante (AnalyticsModule dans modules.ts) : il ne porte plus de logique (revue globale vague 3, mineur).
+ * L'unique implementation de l'enregistrement est POST /v1/analytics/events (misc.controller.ts), qui se sert des fonctions pures ci-dessus
+ * (EVENT_CATALOGUE, analyticsBatchErrors, analyticsInsert). Retrait du fournisseur demande dans docs/plan/requests.md (modules.ts, BB-04).
+ */
 @Injectable()
-export class AnalyticsService {
-  private readonly logger = new Logger(AnalyticsService.name);
-
-  constructor(private readonly ds: DataSource) {}
-
-  /** Valide le lot entier (noms et props du catalogue) puis l'insere en une requete ; 422 et rien d'enregistre sinon. */
-  async ingest(userId: string, events: AnalyticsEvent[]): Promise<{ accepted: number }> {
-    const fields: Record<string, string> = {};
-    events.forEach((e, i) => {
-      if (!isEventName(e.name)) fields[`events[${i}].name`] = 'evenement hors catalogue';
-    });
-    Object.assign(fields, analyticsBatchErrors(events));
-    if (Object.keys(fields).length) throw Errors.validation(fields, 'Evenements invalides');
-    if (events.length) {
-      const q = analyticsInsert(userId, events);
-      await this.ds.query(q.sql, q.params);
-    }
-    this.logger.debug(`ingest: ${events.length} event(s)`);
-    return { accepted: events.length };
-  }
-}
+export class AnalyticsService {}

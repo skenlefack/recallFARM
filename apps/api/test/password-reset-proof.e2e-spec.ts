@@ -4,7 +4,7 @@
  *      SMS auth_password_changed en file vers son numero (gabarit present) ; rappel SMS toujours envoye, code SMS toujours accepte ; gabarit absent :
  *      aucun SMS, le reset reussit ; poivre absent : la preuve est posee, le reset reussit ;
  *  (b) compte hors_site sans aucune preuve : forgot n'emet aucun lien ; un jeton emis avant (insere par le test) -> reset 422 AUTH-LINK-INVALID ;
- *  (c) compte du site : reset sans SMS, toujours filtre (aucun SMS de rappel) ;
+ *  (c) compte du site (numero non prouve) : reset sans SMS, toujours filtre (aucun SMS de rappel) ; (c bis) compte du site a numero prouve : SMS (0.4.2) ;
  *  (d) lien d'exploitation (delivery = operator) : aucune preuve d'adresse.
  * Le gabarit SMS arrive avec MP-06 (global.core 1.4.0) : sa presence est simulee par un espion sur ParamsService.template, son absence aussi
  * (le test ne depend pas de l'etat du pack).
@@ -154,6 +154,21 @@ describe('(c) compte du site', () => {
     expect(await proofAudits(a)).toEqual([]);
     const sent = await remind(a);
     expect(sent.status).toBe('ignore');
+    expect(await userRow(a)).toEqual({ email_proven: true, account_origin: 'site', has_password: true });
+  });
+});
+
+describe('(c bis) compte du site dont le numero a ete prouve depuis (auth-mot-de-passe 0.4.2, F-3)', () => {
+  it('reset : SMS auth_password_changed vers son numero (n est plus un compte du site), aucun audit de preuve (adresse deja prouvee)', async () => {
+    smsTemplate(SMS_TEXT);
+    const a = await account({ origin: 'site', phoneProven: true, emailProven: true, created: new Date().toISOString() });
+    await reset(await linkFor(a)).expect(200);
+    await settle();
+    const sms = await smsOut(a, 'auth_password_changed');
+    expect(sms).toHaveLength(1);
+    expect(sms[0]).toMatchObject({ recipient_phone: a.phone, body: SMS_TEXT });
+    expect(sms[0].status).not.toBe('ignore');
+    expect(await proofAudits(a)).toEqual([]);
     expect(await userRow(a)).toEqual({ email_proven: true, account_origin: 'site', has_password: true });
   });
 });

@@ -4,6 +4,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'fs';
 import { join, resolve, sep } from 'path';
 import { DataSource, EntityManager } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { READ_ONLY_NOTICE, TRIAL_NOTICE } from '../billing/notices/account-notices.rules';
 import { config } from '../config';
 
 /** Rows touched by an UPDATE or DELETE run through `query` (node-postgres returns [rows, count] with TypeORM). */
@@ -21,14 +22,29 @@ export const PURGE_NOTICE_EMAIL_RETENTION_MONTHS = 12;
 export const TRIAL_GRANT_RETENTION_MONTHS = 24;
 
 /**
+ * Avis de compte dont l'idempotence lit `recipient_user_id` (account-notices.service.ts : un `read_only_notice` par fin de droits, un `trial_notice`
+ * par (compte, plan_offset)) : a 90 jours, leur numero et leur corps sont effaces mais le LIEN AU COMPTE EST GARDE, sinon l'avis repartirait a la
+ * passe suivante (revue globale MAJ-3). Le lien seul n'est pas un contenu : il dit qu'un avis de compte a ete envoye a ce compte, ce que l'audit dit aussi.
+ */
+export const ACCOUNT_NOTICE_TEMPLATES: readonly string[] = [TRIAL_NOTICE, READ_ONLY_NOTICE];
+
+/**
  * Anonymisation d'un e-mail journalise : numero eventuel '***', corps NULL, lien au compte NULL (la ligne, son statut et son cout restent).
  * Le filtre reprend EXACTEMENT le predicat de l'index partiel outbound_email_retention_idx (migration 033, revue A-02) :
- * `channel = 'email' AND recipient_user_id IS NOT NULL` ; une ligne traitee sort de l'index (recipient_user_id NULL).
+ * `channel = 'email' AND recipient_user_id IS NOT NULL` ; une ligne traitee sort de l'index (recipient_user_id NULL), sauf un avis de compte
+ * (lien garde : il reste dans l'index, quelques lignes par compte).
  */
 const EMAIL_ANON_SET = `recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL, recipient_user_id = NULL`;
-/** E-mails ordinaires de plus de $1 jours (tout gabarit sauf $2, l'avis de preavis). */
+/** E-mails ordinaires de plus de $1 jours (tout gabarit sauf ceux de $2 : avis de preavis et avis de compte). */
 export const EMAIL_LOG_ANON_SQL = `UPDATE outbound_messages SET ${EMAIL_ANON_SET}
-  WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(days => $1) AND template_code IS DISTINCT FROM $2`;
+  WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(days => $1) AND template_code <> ALL($2::text[])`;
+/**
+ * Avis de compte ($2) de plus de $1 jours : numero et corps effaces, lien au compte garde ; une ligne deja traitee n'est plus touchee (la passe
+ * suivante ne relit que ce qui reste a effacer).
+ */
+export const ACCOUNT_NOTICE_ANON_SQL = `UPDATE outbound_messages SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL
+  WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(days => $1) AND template_code = ANY($2::text[])
+    AND (body IS NOT NULL OR recipient_phone <> '***')`;
 /** Avis de preavis de purge (gabarit $2) de plus de $1 mois. */
 export const PURGE_NOTICE_ANON_SQL = `UPDATE outbound_messages SET ${EMAIL_ANON_SET}
   WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(months => $1) AND template_code = $2`;
@@ -309,10 +325,11 @@ export class RetentionService {
    * (anonymizeOldLogs). Deux requetes sur l'index partiel outbound_email_retention_idx (033).
    */
   async anonymizeEmailLogs(): Promise<number> {
-    const emails = affected(await this.ds.query(EMAIL_LOG_ANON_SQL, [EMAIL_LOG_RETENTION_DAYS, PURGE_NOTICE_EMAIL_TEMPLATE]));
+    const emails = affected(await this.ds.query(EMAIL_LOG_ANON_SQL, [EMAIL_LOG_RETENTION_DAYS, [PURGE_NOTICE_EMAIL_TEMPLATE, ...ACCOUNT_NOTICE_TEMPLATES]]));
+    const accountNotices = affected(await this.ds.query(ACCOUNT_NOTICE_ANON_SQL, [EMAIL_LOG_RETENTION_DAYS, ACCOUNT_NOTICE_TEMPLATES]));
     const notices = affected(await this.ds.query(PURGE_NOTICE_ANON_SQL, [PURGE_NOTICE_EMAIL_RETENTION_MONTHS, PURGE_NOTICE_EMAIL_TEMPLATE]));
-    this.logger.log(`anonymizeEmailLogs: ${emails} e-mail(s) et ${notices} avis de preavis anonymise(s)`);
-    return emails + notices;
+    this.logger.log(`anonymizeEmailLogs: ${emails} e-mail(s), ${accountNotices} avis de compte (lien garde) et ${notices} avis de preavis anonymise(s)`);
+    return emails + accountNotices + notices;
   }
 
   /**

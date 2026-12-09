@@ -2,7 +2,7 @@
  * Operations command `accounts:set-email` (decision PO 2026-12-06: login codes by e-mail while the SMS sender is blocked): gives
  * the account of a phone number an e-mail address, so that POST /auth/otp/request {channel: "email"} can reach it.
  * Dry run by default: the address is shown IN CLEAR to the operator, to check its spelling before writing (revue C-3). `execute`
- * (with `--operator`, recorded in the audit line) writes users.email (lower case) and one audit_log line in the same transaction;
+ * (with `--operator`, recorded in the audit line) writes users.email (lower case), clears users.email_verified_at (C25) and one audit_log line in the same transaction;
  * its output and the trail show only the mask (s***@g***.com). Uniqueness is checked without regard to case, on every row
  * (soft-deleted accounts included, as the UNIQUE constraint of users.email).
  */
@@ -78,14 +78,16 @@ export async function setAccountEmail(db: SqlClient, input: SetEmailInput): Prom
       await db.query('ROLLBACK');
       return { status: 'dry_run', ...base, email_to_check: email };
     }
-    await db.query(`UPDATE users SET email = $1, updated_at = now() WHERE id = $2`, [email, user.id]);
+    // C25 (ADR-022) : the proof belonged to the previous address. The new one is not proven until its owner clicks a link (reset by e-mail, or a
+    // future confirmation) : email_verified_at goes back to NULL in the same statement.
+    await db.query(`UPDATE users SET email = $1, email_verified_at = NULL, updated_at = now() WHERE id = $2`, [email, user.id]);
     // A reset link e-mailed to the previous address must not work for the new owner of the account (ADR-020 J): open e-mailed links are revoked.
     // A link of the operations command (delivery = operator) is not tied to an address and stays.
     await db.query(`UPDATE auth_link_tokens SET revoked_at = now(), updated_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND delivery = 'email' AND consumed_at IS NULL AND revoked_at IS NULL`, [user.id]);
     // Never the address nor the number in the trail (AuditEntry rule): which field, whether one was replaced, and the command.
     await db.query(
       `INSERT INTO audit_log (entity, entity_id, action, actor_id, actor_role, on_behalf_of_farm_id, diff) VALUES ('users', $1, 'update', NULL, 'exploitation', NULL, $2)`,
-      [user.id, JSON.stringify({ field: 'email', replaced: !!user.email, source: 'accounts:set-email', operator: (input.operator as string).trim() })],
+      [user.id, JSON.stringify({ field: 'email', replaced: !!user.email, proof_cleared: true, source: 'accounts:set-email', operator: (input.operator as string).trim() })],
     );
     await db.query('COMMIT');
     return { status: 'updated', ...base };

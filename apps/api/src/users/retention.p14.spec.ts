@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative, sep } from 'path';
 import {
+  ACCOUNT_NOTICE_ANON_SQL,
+  ACCOUNT_NOTICE_TEMPLATES,
   EMAIL_LOG_ANON_SQL,
   EMAIL_LOG_RETENTION_DAYS,
   PURGE_NOTICE_ANON_SQL,
@@ -25,7 +27,12 @@ describe('durees (decisions ecrites)', () => {
 });
 
 describe('requetes : filtre EXACT de l index partiel outbound_email_retention_idx (revue A-02)', () => {
-  it.each([EMAIL_LOG_ANON_SQL, PURGE_NOTICE_ANON_SQL])('%#', (q) => {
+  it.each([EMAIL_LOG_ANON_SQL, ACCOUNT_NOTICE_ANON_SQL, PURGE_NOTICE_ANON_SQL])('%#', (q) => {
+    expect(flat(q)).toContain(`WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(`);
+    expect(q).not.toMatch(/DELETE/);
+  });
+
+  it.each([EMAIL_LOG_ANON_SQL, PURGE_NOTICE_ANON_SQL])('lien au compte efface (%#)', (q) => {
     expect(flat(q)).toContain(`WHERE channel = 'email' AND recipient_user_id IS NOT NULL AND queued_at < now() - make_interval(`);
     // Lien au compte, numero eventuel et corps effaces ; la ligne reste (statut, cout).
     expect(flat(q)).toContain(`SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL, recipient_user_id = NULL`);
@@ -33,8 +40,17 @@ describe('requetes : filtre EXACT de l index partiel outbound_email_retention_id
   });
 
   it('90 jours pour tout gabarit sauf l avis de preavis ; 12 mois pour l avis', () => {
-    expect(flat(EMAIL_LOG_ANON_SQL)).toContain('make_interval(days => $1) AND template_code IS DISTINCT FROM $2');
+    expect(flat(EMAIL_LOG_ANON_SQL)).toContain('make_interval(days => $1) AND template_code <> ALL($2::text[])');
     expect(flat(PURGE_NOTICE_ANON_SQL)).toContain('make_interval(months => $1) AND template_code = $2');
+  });
+
+  it('MAJ-3 : avis de compte (trial_notice, read_only_notice) : numero et corps effaces, lien au compte GARDE (idempotence des avis), rien de retraite', () => {
+    expect([...ACCOUNT_NOTICE_TEMPLATES]).toEqual(['trial_notice', 'read_only_notice']);
+    const q = flat(ACCOUNT_NOTICE_ANON_SQL);
+    expect(q).toContain(`SET recipient_phone = CASE WHEN recipient_phone IS NULL THEN NULL ELSE '***' END, body = NULL WHERE`);
+    expect(q).not.toMatch(/recipient_user_id = NULL/);
+    expect(q).toContain('template_code = ANY($2::text[])');
+    expect(q).toContain(`AND (body IS NOT NULL OR recipient_phone <> '***')`);
   });
 
   it('trial_grants : seulement les comptes supprimes (index partiel users_deleted_at_idx)', () => {
@@ -51,11 +67,12 @@ describe('RetentionService : passes de BE-12', () => {
     return { svc: new RetentionService(ds as never, null as never), calls };
   };
 
-  it('anonymizeEmailLogs : deux requetes avec leurs durees, total des lignes', async () => {
+  it('anonymizeEmailLogs : trois requetes avec leurs durees, total des lignes', async () => {
     const t = make();
-    expect(await t.svc.anonymizeEmailLogs()).toBe(6);
+    expect(await t.svc.anonymizeEmailLogs()).toBe(9);
     expect(t.calls).toEqual([
-      [EMAIL_LOG_ANON_SQL, [90, 'purge_notice_email']],
+      [EMAIL_LOG_ANON_SQL, [90, ['purge_notice_email', 'trial_notice', 'read_only_notice']]],
+      [ACCOUNT_NOTICE_ANON_SQL, [90, ['trial_notice', 'read_only_notice']]],
       [PURGE_NOTICE_ANON_SQL, [12, 'purge_notice_email']],
     ]);
   });

@@ -16,6 +16,9 @@ const ALLOWED_WRITERS: readonly string[] = [
   // BE-MDP-04bis (ADR-022 amende par SEC-05, auth-mot-de-passe 0.4.0) : POST /auth/password/reset (purpose password_reset, lien delivery = email
   // seulement, jamais operator) pose users.email_verified_at quand l'adresse du jeton est celle du compte et que la preuve manquait.
   'users/auth-password.service.ts',
+  // C25 (ADR-022, revue globale de la vague 3) : accounts:set-email (users/set-email.ts) REMET email_verified_at a NULL quand l'adresse change
+  // (la preuve appartenait a l'ancienne adresse) ; il ne pose jamais de preuve.
+  'users/set-email.ts',
 ];
 
 /** A write: a SET clause naming the column, an assignment (`x.email_verified_at = ...`, not `==`), or an object property given a date. */
