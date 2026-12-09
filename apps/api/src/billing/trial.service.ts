@@ -75,7 +75,9 @@ export class TrialService {
   async startTrial(user: TrialUser, source: TrialSource, m: EntityManager, now = new Date()): Promise<StartTrialResult> {
     if (!SOURCES.includes(source)) throw new Error(`startTrial : source inconnue "${String(source)}" (${SOURCES.join(', ')})`);
     const peppers = trialPeppers();
-    // A missing or invalid pepper is an operating error, never an outcome: the route answers 500 (logged), the account is not left without a trial by mistake.
+    // A missing or invalid pepper is an operating error, never an outcome, so the account is not left without a trial by mistake: POST /v1/me/trial
+    // answers 500 (logged); POST /v1/auth/otp/verify and /v1/auth/email/verify absorb it in guardedTrial (savepoint rolled back, logged and counted in
+    // rf_trial_failures_total, the account is created without a trial and the route answers its usual success).
     if (!peppers) throw new Error('startTrial : TRIAL_HASH_PEPPER absent ou invalide (base64 strict de 32 octets au moins, voir README)');
     const trial = this.params.trial(await this.params.resolveBase(user.country));
     if (!trial) return { outcome: 'essai_indisponible', reason: 'pays_sans_essai' };
@@ -116,6 +118,9 @@ export class TrialService {
       // A paid subscription still running keeps its rights; an ended one (period and grace over, suspended, closed) does not forbid the trial.
       if (paidRunning({ status: own.status as string, expires_at: expires, grace_until: asDate(own.grace_until) }, now)) return { outcome: 'essai_deja_utilise' };
     }
+    // The account already had a trial (its own grant row), whatever its identifiers became since (a number or address changed is no new trial).
+    const mine: unknown[] = await m.query(`SELECT 1 FROM trial_grants WHERE user_id = $1 LIMIT 1`, [user.id]);
+    if (mine.length) return { outcome: 'essai_deja_utilise' };
     for (const p of peppers) {
       const f = fingerprints(p.pepper);
       const hit: Array<{ id: string }> = await m.query(`SELECT id FROM trial_grants WHERE hash_key_id = $1 AND (phone_hmac = $2 OR email_hmac = $3) LIMIT 1`, [p.id, f.phone, f.email]);
