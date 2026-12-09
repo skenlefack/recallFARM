@@ -19,7 +19,7 @@ Contrats : `docs/contracts/inscription-essai.openapi.json` (0.5.0), `docs/contra
 | `passwordAuthClientProvider` | `PasswordAuthClient` | connexion identifiant + mot de passe, creer mon mot de passe, ajouter mon adresse, suppression du compte, mot de passe oublie | MOB-MDP-01 |
 | `purgeNoticeProvider` | `StreamProvider<PurgeNoticeView?>` | preavis de suppression en cours (source de `pendingPurgeNoticeProvider`) | MS-09 / ME-04 |
 | `purgeNoticeClientProvider` | `PurgeNoticeClient` | accuse d'affichage du preavis de suppression | ME-04 |
-| `analyticsProvider` | `AnalyticsService` | evenements d'usage et interrupteur « Mesure d'usage » | EF-ANA-01 |
+| `analyticsProvider` | `AnalyticsService` | evenements d'usage des ecrans et interrupteur « Mesure d'usage » (desinscription serveur) | EF-ANA-01, MS-08 / ME-05 |
 | `writeGateProvider` (existant) | `WriteGate` | verrou local par ferme ; borne aussi le compte provisoire | MS-02, MS-04 |
 | `syncEngineProvider` (existant) | `SyncEngine` | `held` (compteur), `rightsChanged()` apres un paiement confirme | MS-03 |
 
@@ -101,15 +101,32 @@ date certaine). Chargement = `null` : rien d'affiche, rien d'accuse. Le provider
 Accuse : `markSeen(runId)` quand le message est **effectivement affiche** ; une seule fois par passe (`wasSeen(runId)`) ;
 hors ligne : action en file renvoyee avec `X-RF-Replay: 1`.
 
-### Mesure d'usage : `AnalyticsService` (EF-ANA-01)
-**Desactivee par defaut** (Q-MOBFIN-05, tranchee par securite-conformite) : rien n'est enregistre ni envoye tant que
-l'eleveur ne l'a pas activee (`setEnabled(true)`, ecran des reglages). `track(AnalyticsEvent, props)` : catalogue ferme
-(`core/analytics/analytics_catalogue.dart`, aligne sur `EVENT_CATALOGUE` du serveur, test de parite) ; chaque
-evenement liste ses seules cles permises, valeurs scalaires courtes (ensemble ferme, compteur borne, booleen, code
-d'ecran `E00`) ; tout le reste est refuse (rend false). Aucun identifiant d'appareil envoye (le compte du jeton suffit).
-Desactivee = rien n'est enregistre, le tampon est efface, rien n'est envoye ; `flush()` envoie le tampon (200
-evenements au plus) ; `analyticsProvider` l'enregistre dans `SyncEngine.afterSyncTasks` : envoi apres chaque
-synchro reussie. Un 403 du serveur (compte desinscrit) coupe l'interrupteur ; un 422 jette le lot.
+### Mesure d'usage : `AnalyticsService` et `UsageRecorder` (EF-ANA-01, MS-08)
+Contrat : `docs/contracts/analytique-usage.openapi.json` 0.1.0. **Desactivee par defaut** (Q-MOBFIN-05, tranchee par
+securite-conformite) : rien n'est enregistre ni envoye tant que l'eleveur ne l'a pas activee (`setEnabled(true)`,
+ecran des reglages) ; le choix est celui d'une personne (efface a la deconnexion).
+
+- **Catalogue ferme** (`core/analytics/analytics_catalogue.dart`, `AnalyticsEvent`) : memes noms et memes cles de props
+  que le contrat et `EVENT_CATALOGUE` du serveur (test de contrat `tests/contract/analytique-usage`, test
+  `analytics_service_test.dart`). Valeurs scalaires courtes (ensemble ferme, compteur borne, booleen, code d'ecran
+  `E00`) ; tout le reste est refuse (`track` rend false). Aucun identifiant d'appareil envoye.
+- **Tampon hors ligne unique par base** (`UsageRecorder.of(db)`, kv `analytics.buffer`, 200 evenements au plus, les
+  plus anciens tombent) : le moteur de synchro, `PasswordAuthClient` et `AnalyticsService` y ecrivent sans course.
+  L'interrupteur kv (`analytics.enabled`) est relu a chaque evenement.
+- **Envoi** : le moteur de synchro envoie le tampon (une requete, `POST /v1/analytics/events`) a la fin de chaque cycle
+  reussi. Garde sur tout echec (reseau, 422, 5xx : revue m4/A3) sauf 403 `ANALYTICS-OPT-OUT` : interrupteur coupe,
+  tampon efface, aucun PATCH (le serveur le sait deja).
+- **Desinscription serveur** : chaque choix explicite (`setEnabled`) met en file `PATCH /v1/me
+  {analytics_opt_out: !value}` dans la meme transaction que l'interrupteur, rejouee dans l'ordre par la synchro
+  (le dernier choix gagne, meme hors ligne). Lecture seule : l'action est retenue (MS-06) jusqu'a l'exception BB-07.
+- **Evenements du socle** (rien a brancher) : `app_opened {cold: true}` au demarrage du moteur, `app_backgrounded` a la
+  mise en arriere-plan, `app_opened {cold: false}` au retour **apres** une mise en arriere-plan (pas pour un volet de
+  notifications) ; `sync_completed {pushed, pulled, held, duration_ms}` pour un cycle reussi qui a echange des donnees
+  ou demande par l'eleveur (pas les cycles periodiques vides, 2G) ; `login {method: password}` apres
+  `PasswordAuthClient.login` reussi. `login {method: otp}` : a tracer par l'ecran de connexion par code (ME-05,
+  docs/plan/requests.md).
+- **Pour les ecrans (ME-05)** : `ref.read(analyticsProvider).track(AnalyticsEvent.screenView, {'screen': 'E50'})`, etc.
+  ; `analyticsProvider.enabled` et `setEnabled(bool)` pour l'interrupteur des reglages.
 
 ### Compte provisoire (MS-04, EF-AUT-02)
 `AppSession.provisionalCreatedOn` (date de l'appareil a la creation). `writeGateProvider` refuse toute saisie a partir
@@ -121,4 +138,4 @@ la premiere synchro et, ensuite, « maintenant » ne recule jamais sous la derni
 
 ### Non livre faute de contrat (voir `docs/plan/requests.md`)
 Preferences de notification par canal et heures calmes (EF-NOT-01), interrupteurs de fonctionnalite
-(`GET /v1/feature-flags` sans schema de reponse, EF-ANA-04), desactivation de la mesure cote serveur.
+(`GET /v1/feature-flags` sans schema de reponse, EF-ANA-04).

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analytics/analytics_service.dart';
+import '../analytics/usage_recorder.dart';
 import '../api/api_client.dart';
 import '../api/password_auth_client.dart';
 import '../api/purge_notice_client.dart';
@@ -264,6 +265,7 @@ final passwordAuthClientProvider = Provider<PasswordAuthClient>((ref) => Passwor
       connectivity: ref.read(connectivityProvider),
       params: ref.read(paramsRepositoryProvider),
       onSignedIn: () => ref.read(syncEngineProvider).sync(manual: true),
+      usage: UsageRecorder.of(ref.watch(localDbProvider)),
     ));
 
 /// Acknowledgement of the purge notice (ME-04): once per run, queued offline.
@@ -298,8 +300,9 @@ final purgeNoticeProvider = StreamProvider<PurgeNoticeView?>((ref) async* {
   }
 });
 
-/// Usage events with the off switch (EF-ANA-01).
-/// The buffer is sent after each successful sync (the provider registers [AnalyticsService.flush] on the engine).
+/// Usage events of the screens with the off switch (EF-ANA-01, ME-05) ; `setEnabled` also queues the server opt-out
+/// (`PATCH /v1/me {analytics_opt_out}`, MS-08). The buffer is shared with the socle events ([UsageRecorder.of]) and sent
+/// by the sync engine after each successful cycle (the flush registered here joins the same single request).
 final analyticsProvider = ChangeNotifierProvider<AnalyticsService>((ref) {
   final service = AnalyticsService(db: ref.watch(localDbProvider), api: ref.watch(apiClientProvider));
   unawaited(service.load());
