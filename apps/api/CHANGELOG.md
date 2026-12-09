@@ -85,7 +85,7 @@
 ### Retour
 - Revenir d'abord au code sans BE-MDP-04bis, puis le down de 032 : il copie les id `site` vers `rf_backup_users.account_origin_site` (date de la copie en commentaire de table),
   retire declencheur, fonction, CHECK et colonne ; il refuse si la copie existe deja. L'up suivant remet `site` aux id de la copie encore presents et aux comptes crees depuis la copie
-  qui satisfont le predicat (Q-V3-09), puis supprime la copie.
+  qui satisfont le predicat (Q-V3-10), puis supprime la copie.
 - Entite `User.account_origin`.
 
 ## Non publie — P1.4 vague 3, DI-04 migration 031 (branche feat/P1.4-v3-donnees-migrations)

@@ -67,3 +67,14 @@ test('changelog : entree 0.3.0 (ADR-022) presente, version courante >= 0.3.0', (
   const [maj, min] = A.info.version.split('.').map(Number);
   assert.ok(maj > 0 || min >= 3, A.info.version);
 });
+
+test('revue A-02 (0.4.1) : complement de l up de 032, meme image que BE-MDP-04bis, retour API arretee ; la migration livree fait ce que dit le contrat', () => {
+  assert.match(M.up, /created_at >= date de la copie/);
+  assert.match(M.up, /Q-V3-10/);
+  assert.match(M.deploy, /MEME image/);
+  assert.match(M.rollback_order, /API ARRETEE pendant le down/);
+  const mig = readFileSync(resolve(ROOT, 'apps/api/src/database/migrations/1761500000032-UsersAccountOrigin.ts'), 'utf8');
+  assert.match(mig, /created_at >= \$1::timestamptz AND phone_verified_at IS NULL AND email_verified_at IS NOT NULL/);
+  assert.match(mig, /COMMENT ON TABLE \$\{ACCOUNT_ORIGIN_COPY\}/);
+  assert.match(mig, /BEFORE UPDATE OF account_origin ON users FOR EACH ROW/);
+});
