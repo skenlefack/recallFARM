@@ -170,6 +170,32 @@ describe('TRIAL_ENFORCEMENT=on: held[] per change', () => {
     expect(await count('farms', [id])).toBe(0);
   });
 
+  it('a farm, a batch and a daily log created offline in read-only: 3 held with the same error (never rejected by a 404), then 3 applied after payment', async () => {
+    const w = await s.login(phone());
+    enforce('on');
+    await lapse(w);
+    const farmId = randomUUID();
+    const batchId = randomUUID();
+    const changes: Change[] = [
+      { entity: 'farms', op: 'upsert', id: farmId, client_rev: 1, data: { name: 'Neuve', speculations: ['volaille'], country: 'CM' } },
+      { entity: 'batches', op: 'upsert', id: batchId, client_rev: 1, data: { farm_id: farmId, name: 'B', production_type: 'chair', start_date: addDays(today, -3), initial_count: 50, attributes: { strain: 'Cobb 500' } } },
+      log(farmId, batchId),
+    ];
+    const r = await push(w, changes).expect(200);
+    expect([r.body.applied, r.body.rejected]).toEqual([[], []]);
+    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual(changes.map((c) => c.id));
+    for (const h of r.body.held) {
+      expect(fragment.errors(h, 'SyncHeldEntryView')).toEqual([]);
+      expect(h.error).toEqual(r.body.held[0].error);
+    }
+    expect(r.body.held[0].error.details).toMatchObject({ rule: 'SUB-READ-ONLY', scope: 'compte', reason: 'essai_termine' });
+    expect(await count('farms', [farmId])).toBe(0);
+    await pay(w);
+    const after = await push(w, changes).expect(200);
+    expect([after.body.applied.map((a: { id: string }) => a.id), after.body.held, after.body.rejected]).toEqual([changes.map((c) => c.id), [], []]);
+    expect(await count('daily_logs', [changes[2].id])).toBe(1);
+  });
+
   it('after payment the same changes are applied (resume): the held entries were not stored as receipts', async () => {
     const { w, farmId, batchId } = await owner();
     enforce('on');
@@ -198,23 +224,62 @@ describe('TRIAL_ENFORCEMENT=on: held[] per change', () => {
 });
 
 describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
-  it('an act whose protocol_step closes a LATE step is applied and its reminder confirmed via sync; a step not due yet, an act without step: held', async () => {
+  it('an act whose protocol_step closes a late OR UPCOMING step (D-15) is applied and its reminder confirmed via sync; an act without step: held', async () => {
     const { w, batchId } = await owner();
-    const open = (await s.db.query(`SELECT id, status FROM reminders WHERE subject_id = $1 AND step = 'newcastle_bi_j7'`, [batchId])).rows;
-    expect(open).toEqual([{ id: expect.any(String), status: 'a_venir' }]);
+    const rows = async (step: string) => (await s.db.query(`SELECT id, status FROM reminders WHERE subject_id = $1 AND step = $2`, [batchId, step])).rows;
+    const late = await rows('newcastle_bi_j7');
+    const upcoming = await rows('gumboro_j12'); // due in 2 days
+    expect([late, upcoming]).toEqual([[{ id: expect.any(String), status: 'a_venir' }], [{ id: expect.any(String), status: 'a_venir' }]]);
     enforce('on');
     await lapse(w);
     const done = act(batchId, 'newcastle_bi_j7');
     const early = act(batchId, 'gumboro_j12');
     const plain = act(batchId, null);
     const r = await push(w, [done, early, plain]).expect(200);
-    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([done.id]);
-    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual([early.id, plain.id]);
+    expect(r.body.applied.map((a: { id: string }) => a.id)).toEqual([done.id, early.id]);
+    expect(r.body.held.map((h: { id: string }) => h.id)).toEqual([plain.id]);
     heldOk(r.body);
-    expect((await s.db.query(`SELECT status, confirmed_via, health_event_id FROM reminders WHERE id = $1`, [open[0].id])).rows[0]).toEqual({
-      status: 'confirme', confirmed_via: 'sync', health_event_id: done.id,
-    });
-    expect(await count('health_events', [done.id, early.id, plain.id])).toBe(1);
+    const state = (id: string) => s.db.query(`SELECT status, confirmed_via, health_event_id FROM reminders WHERE id = $1`, [id]).then((x) => x.rows[0]);
+    expect(await state(late[0].id)).toEqual({ status: 'confirme', confirmed_via: 'sync', health_event_id: done.id });
+    expect(await state(upcoming[0].id)).toEqual({ status: 'confirme', confirmed_via: 'sync', health_event_id: early.id });
+    expect(await count('health_events', [done.id, early.id, plain.id])).toBe(2);
+  });
+
+  it('sync_act_restrictions (0.5.4): the act of an open step with a cost, a currency or a stock movement is an ordinary write: held, the reminder stays open', async () => {
+    const { w, farmId, batchId } = await owner();
+    const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'newcastle_bi_j7'`, [batchId])).rows[0].id as string;
+    enforce('on');
+    await lapse(w);
+    const withCost = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, cost_minor: 5000, currency: 'XAF' } };
+    const withStock = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, consume_stock: { item_id: randomUUID(), quantity: 1 } } };
+    const withMovement = { ...act(batchId, 'newcastle_bi_j7'), data: { ...act(batchId, 'newcastle_bi_j7').data, stock_movement_id: randomUUID(), farm_id: farmId } };
+    const r = await push(w, [withCost, withStock, withMovement]).expect(200);
+    expect([r.body.applied, r.body.held.map((h: { id: string }) => h.id)]).toEqual([[], [withCost.id, withStock.id, withMovement.id]]);
+    heldOk(r.body);
+    expect((await s.db.query(`SELECT status FROM reminders WHERE id = $1`, [reminder])).rows[0].status).toBe('a_venir');
+  });
+
+  it('a step the farmer cancelled is not open: its act is an ordinary write, held', async () => {
+    const { w, batchId } = await owner();
+    const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'gumboro_j12'`, [batchId])).rows[0].id as string;
+    await s.http.post(`/v1/reminders/${reminder}/cancel`).set(as(w)).send({ reason: 'deja fait ailleurs' }).expect(200);
+    enforce('on');
+    await lapse(w);
+    const ch = act(batchId, 'gumboro_j12');
+    expect((await push(w, [ch]).expect(200)).body.held.map((h: { id: string }) => h.id)).toEqual([ch.id]);
+  });
+
+  it('the reminder row confirmed is the one of the step, disease AND protocol of the engine: a row of another protocol with the same step stays open', async () => {
+    const { w, batchId } = await owner();
+    const row = (await s.db.query(`SELECT id, protocol_code FROM reminders WHERE subject_id = $1 AND step = 'marek_j1'`, [batchId])).rows[0];
+    expect(row.protocol_code).toBeTruthy();
+    await s.db.query(`UPDATE reminders SET protocol_code = 'autre_protocole' WHERE id = $1`, [row.id]);
+    enforce('on');
+    await lapse(w);
+    const done = act(batchId, 'marek_j1');
+    expect((await push(w, [done]).expect(200)).body.applied.map((a: { id: string }) => a.id)).toEqual([done.id]);
+    // never confirmed by this push (the recomputation may close it afterwards by its own rule, `acte` or `hors protocole`)
+    expect((await s.db.query(`SELECT confirmed_via FROM reminders WHERE id = $1`, [row.id])).rows[0].confirmed_via).not.toBe('sync');
   });
 
   it('a late step with no reminders row (engine only) passes too; the policy is the pack: an act on the same step again is held', async () => {
@@ -228,7 +293,7 @@ describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
     expect((await push(w, [again]).expect(200)).body.held.map((h: { id: string }) => h.id)).toEqual([again.id]);
   });
 
-  it('same id already recorded by POST /reminders/{id}/confirm (queued action replayed first): acknowledged without effect', async () => {
+  it('same id already recorded by POST /reminders/{id}/confirm: the same act is acknowledged without effect; a correction made offline is held, then applied after payment', async () => {
     const { w, batchId } = await owner();
     const reminder = (await s.db.query(`SELECT id FROM reminders WHERE subject_id = $1 AND step = 'marek_j1'`, [batchId])).rows[0].id as string;
     enforce('on');
@@ -236,12 +301,23 @@ describe('TRIAL_ENFORCEMENT=on: rappel_fait through the push', () => {
     const ch = act(batchId, 'marek_j1');
     const confirmed = await s.http.post(`/v1/reminders/${reminder}/confirm`).set(as(w)).set('X-RF-Replay', '1').send({ health_event: { id: ch.id, event_type: 'vaccination', event_date: today } });
     expect([confirmed.status, confirmed.body.error]).toEqual([200, undefined]);
-    const before = (await s.db.query(`SELECT sync_version, updated_at FROM health_events WHERE id = $1`, [ch.id])).rows[0];
-    const r = await push(w, [{ ...ch, data: { ...ch.data, notes: 'modifie' } }]).expect(200);
-    expect(r.body.applied).toEqual([expect.objectContaining({ id: ch.id, sync_version: Number(before.sync_version) })]);
-    expect(r.body.held).toEqual([]);
-    const after = (await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0];
-    expect(after).toEqual({ ...before, notes: null });
+    const before = (await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0];
+    // the same act (as the phone recorded it): no effect
+    const same = await push(w, [ch]).expect(200);
+    expect(same.body.applied).toEqual([expect.objectContaining({ id: ch.id, sync_version: Number(before.sync_version) })]);
+    expect(same.body.held).toEqual([]);
+    expect((await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0]).toEqual(before);
+    // a correction made offline: held (never answered applied, the phone keeps it), nothing written
+    const correction = { ...ch, client_rev: 2, data: { ...ch.data, notes: 'modifie' } };
+    const r = await push(w, [correction]).expect(200);
+    expect([r.body.applied, r.body.held.map((h: { id: string }) => h.id)]).toEqual([[], [ch.id]]);
+    heldOk(r.body);
+    expect((await s.db.query(`SELECT sync_version, updated_at, notes FROM health_events WHERE id = $1`, [ch.id])).rows[0]).toEqual(before);
+    // after payment the correction is applied
+    await pay(w);
+    const paid = await push(w, [correction]).expect(200);
+    expect([paid.body.applied.map((a: { id: string }) => a.id), paid.body.held]).toEqual([[ch.id], []]);
+    expect((await s.db.query(`SELECT notes FROM health_events WHERE id = $1`, [ch.id])).rows[0].notes).toBe('modifie');
     expect((await s.db.query(`SELECT confirmed_via FROM reminders WHERE id = $1`, [reminder])).rows[0].confirmed_via).toBe('app');
   });
 });

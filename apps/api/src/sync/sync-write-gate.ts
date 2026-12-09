@@ -14,6 +14,8 @@ export const REMINDER_DONE = 'rappel_fait';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+/** Entities other changes refer to (`farm_id`, `subject_id`): when held, the changes that name them are held too. */
+const HELD_PARENTS = ['farms', 'batches', 'dogs', 'animals'];
 /** Entities whose farm is the farm of their subject (the services ignore any other farm_id). */
 const BY_SUBJECT = ['health_events', 'daily_logs'];
 
@@ -37,8 +39,11 @@ export type GateVerdict =
   /** Write as usual (rights live, enforcement off, replay window, or a target left to the service's own access control). */
   | { kind: 'pass' }
   | { kind: 'held'; entry: SyncHeldEntry }
-  /** Read-only, but the act closes an open step of the reminder engine: applied, and the reminder row of [step] is confirmed via `sync`. */
-  | { kind: 'rappel_fait'; step: string }
+  /**
+   * Read-only, but the act closes an open step of the reminder engine: applied, and the open reminder row of that step (same [disease], same [protocol]
+   * when the engine names one: a step code can exist in several protocols) is confirmed via `sync`.
+   */
+  | { kind: 'rappel_fait'; step: string; disease: string; protocol: string | null }
   /** Read-only, same act already recorded by POST /reminders/{id}/confirm: acknowledged as it stands, nothing written. */
   | { kind: 'no_effect'; existing: Record<string, unknown> };
 
@@ -84,21 +89,85 @@ export interface EngineStep {
 }
 
 /**
- * The open reminder an act closes (contract open_reminder): a step DUE or LATE at [today] (farm date) computed by the reminder engine for the subject,
- * whether or not a `reminders` row exists, with the act's `protocol_step`, and its disease and protocol when the act names them. Null otherwise (an act
- * done before the due date is an ordinary act). Pure.
+ * The open reminder an act closes (contract open_reminder 0.5.4, D-15 Q-V3-19, aligned on POST /reminders/{id}/confirm): a step NOT DONE and NOT CANCELLED
+ * computed by the reminder engine for the subject, whatever its date (upcoming, due or late), whether or not a `reminders` row exists, with the act's
+ * `protocol_step`, and its disease and protocol when the act names them. [cancelled]: occurrences cancelled by the farmer (`reminders` rows `annule`,
+ * same step and due date). Null otherwise (an ordinary act). Pure.
  */
-export function openStep(computed: readonly EngineStep[], today: string, act: { protocol_step?: unknown; disease?: unknown; protocol_id?: unknown }): EngineStep | null {
+export function openStep(
+  computed: readonly EngineStep[],
+  act: { protocol_step?: unknown; disease?: unknown; protocol_id?: unknown },
+  cancelled: ReadonlyArray<Record<string, unknown>> = [],
+): EngineStep | null {
   if (typeof act.protocol_step !== 'string' || !act.protocol_step) return null;
   return (
     computed.find(
       (c) =>
         c.step === act.protocol_step &&
-        c.due_date <= today &&
+        !cancelled.some((x) => x.step === c.step && x.due_date === c.due_date) &&
         (typeof act.disease !== 'string' || !act.disease || act.disease === c.disease) &&
         (typeof act.protocol_id !== 'string' || !act.protocol_id || act.protocol_id === c.protocol),
     ) ?? null
   );
+}
+
+/** Columns of `health_events` written from the act as sent (HealthEventsService.write); anything else in a change is server-owned or ignored. */
+const ACT_COLUMNS = [
+  'subject_type', 'subject_id', 'event_type', 'disease', 'product', 'product_batch_no', 'dose_route', 'event_date', 'next_due', 'withdrawal_meat_until',
+  'withdrawal_milk_until', 'withdrawal_eggs_until', 'protocol_id', 'protocol_step', 'performed_by', 'campaign_id', 'active_substance_code', 'quantity_value',
+  'quantity_unit', 'doses_count', 'notes',
+] as const;
+/** Derived by the service from the step when the act leaves them empty: an empty value sent is "derive it", not a change. */
+const DERIVED_FROM_STEP = ['disease', 'protocol_id'];
+
+const blank = (v: unknown): boolean => v === null || v === undefined;
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (blank(a) || blank(b)) return blank(a) && blank(b);
+  if (typeof a === 'number' || typeof b === 'number') return Number(a) === Number(b);
+  return JSON.stringify(a) === JSON.stringify(b);
+};
+
+/**
+ * True when writing the act [data] over the stored row [row] would change nothing (contract allowed_actions.rappel_fait, channel `synchro`: « meme id deja
+ * cree par /confirm = sans effet ; tout autre changement : held »). A field absent from the change keeps the stored value (partial change); attributes are
+ * merged key by key; a cost (object or flat `cost_minor`) is compared with the stored amount and currency; a stock consumption is always a change. Pure.
+ */
+export function actUnchanged(data: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  for (const k of ACT_COLUMNS) {
+    if (!(k in data)) continue;
+    if (DERIVED_FROM_STEP.includes(k) && blank(data[k])) continue;
+    if (!sameValue(data[k], row[k])) return false;
+  }
+  if (data.consume_stock) return false;
+  const cost = data.cost as { amount_minor?: unknown; currency?: unknown } | null | undefined;
+  if ('cost' in data) {
+    if (!sameValue(cost?.amount_minor, row.cost_minor) || (!blank(cost) && !sameValue(cost?.currency, row.currency))) return false;
+  } else if ('cost_minor' in data) {
+    if (!sameValue(data.cost_minor, row.cost_minor) || (!blank(data.cost_minor) && 'currency' in data && !sameValue(data.currency, row.currency))) return false;
+  }
+  if (data.attributes !== undefined && data.attributes !== null) {
+    if (typeof data.attributes !== 'object') return false;
+    const stored = (row.attributes ?? {}) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(data.attributes as Record<string, unknown>)) if (!sameValue(v, stored[k])) return false;
+  }
+  return true;
+}
+
+/**
+ * Contract `sync_act_restrictions` (0.5.4): what makes a pushed act an ordinary write rather than a confirmation (same restrictions as /confirm): a stock
+ * consumption, a stock movement, a cost (flat `cost_minor` or `cost` object, other than 0) or a currency. The field named, or null. Pure.
+ */
+export function syncActExcess(data: Record<string, unknown>): string | null {
+  if (data.consume_stock) return 'consume_stock';
+  if (!blank(data.stock_movement_id)) return 'stock_movement_id';
+  if (!blank(data.cost_minor) && Number(data.cost_minor) !== 0) return 'cost_minor';
+  const cost = data.cost;
+  if (cost !== null && cost !== undefined) {
+    const amount = typeof cost === 'object' ? (cost as { amount_minor?: unknown }).amount_minor : cost;
+    if (typeof cost !== 'object' || (!blank(amount) && Number(amount) !== 0)) return 'cost';
+  }
+  if (!blank(data.currency)) return 'currency';
+  return null;
 }
 
 /** SyncHeldEntryView of a refused change: the error object of ReadOnlyErrorView (403 PLAN_REQUIRED, details.rule SUB-READ-ONLY). */
@@ -137,6 +206,12 @@ export class SyncWriteGate {
   private readonly decisions = new Map<string, Promise<ReadOnlyDecision>>();
   /** Rows read ahead for a segment (`entity:id` -> row or null), each used once: a later change of the same id in the push reads it again. */
   private readonly ahead = new Map<string, Record<string, unknown> | null>();
+  /**
+   * Farms and subjects (batches, dogs, animals) held earlier in this push, with the error they were held with. A change that names one of them (its
+   * `farm_id` or `subject_id`) is held with the same error: the row it needs is not written yet (a new farm or batch created offline), so the service would
+   * answer 404 and the device would drop the change for good (revue MAJ-2); after payment the device resends them in order and all are applied.
+   */
+  private readonly heldIds = new Map<string, unknown>();
   /** Subjects of the push (their farm never changes). */
   private readonly subjectsSeen = new Map<string, Promise<SubjectInfo | null>>();
 
@@ -167,6 +242,15 @@ export class SyncWriteGate {
   }
 
   async check(ch: GateChange): Promise<GateVerdict> {
+    const verdict = await this.decideChange(ch);
+    if (verdict.kind === 'held' && HELD_PARENTS.includes(ch.entity)) this.heldIds.set(ch.id, verdict.entry.error);
+    return verdict;
+  }
+
+  private async decideChange(ch: GateChange): Promise<GateVerdict> {
+    for (const ref of [ch.data?.farm_id, ch.data?.subject_id]) {
+      if (typeof ref === 'string' && this.heldIds.has(ref)) return { kind: 'held', entry: { id: ch.id, entity: ch.entity, error: this.heldIds.get(ref) } };
+    }
     const existing = await this.existing(ch);
     const refs = changeRefs(ch.entity, ch.op, existing, ch.data);
     const resolved = await this.targets(refs);
@@ -183,23 +267,29 @@ export class SyncWriteGate {
   }
 
   /**
-   * Contract allowed_actions.rappel_fait, channel `synchro`: a NEW act carrying protocol_step that closes an open step of the engine for its subject (and
-   * nothing else: no stock consumption, an ordinary write) passes when the policy permits the action; the same id already recorded by a confirmation is
-   * acknowledged without effect. Anything else is held.
+   * Contract allowed_actions.rappel_fait, channel `synchro`: a NEW act carrying protocol_step that closes an open step of the engine for its subject (any
+   * date, not cancelled) within sync_act_restrictions (no stock, no cost: an ordinary write) passes when the policy permits the action; the same id already recorded by a confirmation is
+   * acknowledged without effect ONLY when the change carries the stored act unchanged (actUnchanged): a correction made offline (notes, cost...) is held,
+   * then applied after payment, never answered `applied` and overwritten by the server copy. Anything else is held.
    */
   private async reminderDone(id: string, data: Record<string, unknown>, existing: Record<string, unknown> | null, subject: { info: SubjectInfo; target: FarmTarget }): Promise<GateVerdict | null> {
     if (existing) {
-      if (existing.deleted_at || existing.subject_id !== subject.info.id) return null;
+      if (existing.deleted_at || existing.subject_id !== subject.info.id || !actUnchanged(data, existing)) return null;
       const rows = await this.deps.query(`SELECT 1 AS one FROM reminders WHERE health_event_id = $1 AND status = 'confirme' LIMIT 1`, [id]);
       return rows.length ? { kind: 'no_effect', existing } : null;
     }
-    // Without a step (or with a stock consumption, an ordinary write) the act cannot close a reminder: the engine is not run.
-    if (typeof data.protocol_step !== 'string' || !data.protocol_step || data.consume_stock) return null;
+    // Without a step, or beyond sync_act_restrictions (stock, cost: an ordinary write), the act cannot close a reminder: the engine is not run.
+    if (typeof data.protocol_step !== 'string' || !data.protocol_step || syncActExcess(data)) return null;
     const farm = subject.target.farm;
     const today = await todayOfFarm(this.deps.params, farm);
-    const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), today, data);
+    const cancelled = await this.deps.query(`SELECT step, due_date FROM reminders WHERE subject_type = $1 AND subject_id = $2 AND step = $3 AND status = 'annule'`, [
+      subject.info.type,
+      subject.info.id,
+      data.protocol_step,
+    ]);
+    const step = openStep(await this.deps.reminders.compute(subject.info, farm, today), data, cancelled);
     if (!step) return null;
-    return (await this.decide(subject.target, REMINDER_DONE)).allowed ? { kind: 'rappel_fait', step: step.step } : null;
+    return (await this.decide(subject.target, REMINDER_DONE)).allowed ? { kind: 'rappel_fait', step: step.step, disease: step.disease, protocol: step.protocol ?? null } : null;
   }
 
   private decide(t: Target, action: string): Promise<ReadOnlyDecision> {

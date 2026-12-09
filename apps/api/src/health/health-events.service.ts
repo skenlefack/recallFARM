@@ -3,6 +3,7 @@ import { dbOf, TxContext } from '../common/tx-context';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
+import { ORDINARY_WRITE, ReadOnlyPolicy } from '../billing/read-only';
 import { AccessService, FarmAction } from '../common/access.service';
 import { AuthUser } from '../common/auth';
 import { isDateString, todayIn } from '../common/dates';
@@ -56,6 +57,27 @@ export interface SyncWriteOpts extends WriteOpts {
   existing?: Record<string, unknown> | null;
 }
 
+/** Action of `entitlement_policy.read_only_allowed_actions` a confirmation is (contract x-read-only-policy.allowed_actions). */
+const REMINDER_DONE = 'rappel_fait';
+
+/**
+ * In read-only mode a confirmation may only record the act the reminder imposes (contract allowed_actions.rappel_fait: « sujet et maladie imposes par le
+ * rappel ») : the field of [body] that goes beyond it, or null. A stock consumption and a cost are ordinary writes; an id that already exists would rewrite
+ * another act; another disease is a free act. [idExists]: an act with `body.id` is stored (deleted ones included). Pure.
+ */
+export function readOnlyConfirmExcess(body: Partial<HealthEventInput>, reminderDisease: string | null, idExists: boolean): string | null {
+  if (body.consume_stock) return 'consume_stock';
+  if (body.cost) return 'cost';
+  if (idExists) return 'id';
+  if (body.disease && reminderDisease && body.disease !== reminderDisease) return 'disease';
+  return null;
+}
+
+/** [o] without its `undefined` values (a key present with `undefined` would win in a spread). Pure. */
+export function definedOnly<T extends object>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
 @Injectable()
 export class HealthEventsService {
   private get db() {
@@ -69,7 +91,24 @@ export class HealthEventsService {
     private readonly reminders: RemindersService,
     private readonly params: ParamsService,
     private readonly audit: AuditService,
+    private readonly readOnly: ReadOnlyPolicy,
   ) {}
+
+  /**
+   * Read-only rule of a confirmation (D-11 point 6, revue BE-03 M-1). The route is an exception of the global guard, so the rule is applied here, on the
+   * farm of the reminder: rights live (or replay inside the window) -> unchanged; read-only -> the pack must permit `rappel_fait`, and the body may only
+   * carry the act the reminder imposes (readOnlyConfirmExcess), else 403 PLAN_REQUIRED / SUB-READ-ONLY and nothing is written.
+   */
+  private async assertConfirmWritable(farm: { id: string; owner_id: string; organisation_id: string | null; country: string }, reminderDisease: string | null, body: Partial<HealthEventInput>, replay: boolean): Promise<void> {
+    const target = { farm: { id: farm.id, owner_id: farm.owner_id, organisation_id: farm.organisation_id, country: farm.country } };
+    const ordinary = await this.readOnly.decide(target, ORDINARY_WRITE, { replay });
+    if (ordinary.allowed) return;
+    const action = await this.readOnly.decide(target, REMINDER_DONE, { replay });
+    if (!action.allowed) throw ReadOnlyPolicy.error(action);
+    const idExists = !!body.id && !!(await this.db.getRepository(HealthEvent).findOne({ where: { id: body.id }, withDeleted: true, select: { id: true } }));
+    const excess = readOnlyConfirmExcess(body, reminderDisease, idExists);
+    if (excess) throw ReadOnlyPolicy.error(ordinary);
+  }
 
   serialize(e: HealthEvent) {
     const { cost_minor, currency, ...rest } = e;
@@ -230,13 +269,17 @@ export class HealthEventsService {
   }
 
   /** POST /reminders/:id/confirm — closes the reminder and plans the next occurrence (05 §7). */
-  async confirmReminder(user: AuthUser, reminderId: string, body: Partial<HealthEventInput> = {}, via = 'app') {
+  async confirmReminder(user: AuthUser, reminderId: string, given: Partial<HealthEventInput> = {}, via = 'app', opts: { replay?: boolean } = {}) {
+    // The validated DTO carries its absent optional fields as `undefined` keys: dropped, so that they never override the reminder's own step, protocol,
+    // disease and act type below (an act recorded without its step left the step open, and no event_type gave 422).
+    const body = definedOnly(given);
     const repo = this.db.getRepository(Reminder);
     const r = await repo.findOne({ where: { id: reminderId } });
     if (!r) throw Errors.notFound('Rappel');
-    await this.access.farm(user, r.farm_id, 'write_health');
+    const farm = await this.access.farm(user, r.farm_id, 'write_health');
     if (r.status === 'confirme') return { reminder: this.reminders.serialize(r), health_event: null, next: [] };
     if (!OPEN_STATUSES.includes(r.status)) throw Errors.business('RG-VAC-02', 'Ce rappel n’est plus ouvert', { status: r.status });
+    await this.assertConfirmWritable(farm, r.disease, body, !!opts.replay);
     if (!r.subject_type || !r.subject_id) {
       // Reminder without a subject (imported history, farm-level reminder): confirmed without recording an act.
       r.status = 'confirme';

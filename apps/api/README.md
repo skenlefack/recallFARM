@@ -221,7 +221,8 @@ See `.env.example` (every variable documented). **Database accounts** (ADR-012, 
   One `ReadOnlyPolicy.decide` per distinct target and action for the whole push, at the server time of the reception, always as a replay
   (`sync_drain_hours` window after `read_only_since`). Refused -> `held[]` (`SyncHeldEntryView`: `id`, `entity`, `error` of ReadOnlyErrorView): nothing
   written, no receipt, no transaction slot; the same change is applied after payment. `rappel_fait`: a NEW `health_events` whose `protocol_step` is a step
-  due or late of the reminder engine for its subject (same disease and protocol when named; no `consume_stock`) is applied and the open reminder row of the
+  not done and not cancelled of the reminder engine for its subject, whatever its date (D-15, fragment 0.5.4; same disease and protocol when named; no
+  `consume_stock`, `stock_movement_id`, cost or currency: `sync_act_restrictions`) is applied and the open reminder row of the
   step is confirmed with `confirmed_via = 'sync'` in the same transaction; the same id already recorded by `POST /reminders/{id}/confirm` is acknowledged
   without effect. `READ_ONLY_COVERAGE.sync_push = true`. Proof: `src/sync/sync-write-gate.spec.ts`, `test/sync-held.e2e-spec.ts`.
   Cost (measured 2026-12-09, 50 changes): the rows of a segment are read ahead in one query per entity and subjects once per push, so the gate adds a
