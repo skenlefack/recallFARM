@@ -39,7 +39,11 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/subscriptions/checkout', why: 'payer pour sortir de la lecture seule' },
   { method: 'POST', path: '/v1/analytics/events', why: "mesure d'usage (pas une donnee d'elevage)" },
   { method: 'DELETE', path: '/v1/members/{id}', why: "retrait d'un membre ou depart d'une organisation (revue M-4)" },
-  { method: 'POST', path: '/v1/reminders/{id}/confirm', why: 'rappel fait (D-11 point 6, sante publique)' },
+  {
+    method: 'POST',
+    path: '/v1/reminders/{id}/confirm',
+    why: "rappel fait (D-11 point 6, sante publique) ; en lecture seule le service applique ReadOnlyPolicy (rappel_fait du pack) et refuse cout, stock, id existant, autre maladie",
+  },
   { method: 'POST', path: '/v1/alerts/{id}/ack', why: 'securite des animaux : prendre en compte une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/alerts/{id}/resolve', why: 'securite des animaux : clore une alerte reste possible (decision m11)' },
   { method: 'POST', path: '/v1/me/purge-notice/seen', why: "accuse d'affichage du preavis de suppression (D-11 point 10) : jamais bloque par la lecture seule" },
