@@ -71,19 +71,21 @@ describe('PurgeNoticeSender (BB-04 b)', () => {
 
   it('address rule (Q-D14-02): unverified address created before SIGNUP_CUTOVER_AT -> e-mail; after it, or a recent bounce -> not; unproven number -> no SMS', async () => {
     const r = await run();
-    const before = await account({ phone: false, email: 'avant' });
+    const before = await account({ phone: true, email: 'avant' }); // purge 1.4.0: the unverified address of an account from before needs a proven number
+    const beforeNoPhone = await account({ phone: false, email: 'avant' });
     const after = await account({ phone: false, email: 'apres' });
     const taken = await account({ phone: false, email: 'avant' });
     await s.db.query(
       `INSERT INTO outbound_messages (recipient_user_id, recipient_phone, channel, template_code, lang, status, queued_at) VALUES ($1, '-', 'email', 'rappel_email', 'fr', 'rebondi', now() - interval '2 days')`,
       [taken.id],
     );
-    for (const w of [before, after, taken]) await item(r, w);
+    for (const w of [before, beforeNoPhone, after, taken]) await item(r, w);
     const rep = await sender.sendRun({ run_id: r, ...CAPS });
-    expect(await messages(before)).toEqual([EMAIL_SENT]);
+    expect(await messages(before)).toEqual([EMAIL_SENT, SMS_SENT]);
+    expect(await messages(beforeNoPhone)).toEqual([]);
     expect(await messages(after)).toEqual([]);
     expect(await messages(taken)).toEqual([]);
-    expect(rep).toMatchObject({ items: 1, app_only: 2, sms: { sent: 0, not_eligible: 1 }, email: { sent: 1, not_eligible: 0 } });
+    expect(rep).toMatchObject({ items: 1, app_only: 3, sms: { sent: 1, not_eligible: 0 }, email: { sent: 1, not_eligible: 0 } });
   });
 
   it('a resumed pass sends only the channels without a timestamp', async () => {
@@ -160,6 +162,26 @@ describe('recomputeNoticeSentAt (notice.delivery B1, QA-05)', () => {
     expect(await recomputeNoticeSentAt(manager(), r)).toBe(1);
     const row = await itemRow(id);
     expect(new Date(row.notice_sent_at).getTime()).toBe(new Date(row.notice_app_at).getTime());
+  });
+
+  it('QA-05-PREAVIS-EMAIL-NON-VERIFIE (purge 1.4.0): an e-mail delivered to an UNVERIFIED address + SMS echoue + no acknowledgement -> NULL; proven AFTER the send -> still NULL; verified before the send -> dated', async () => {
+    const r = await run();
+    const w = await account({ phone: true, email: 'avant' });
+    const id = await item(r, w);
+    await sender.sendRun({ run_id: r, ...CAPS });
+    expect(await messages(w)).toEqual([EMAIL_SENT, SMS_SENT]);
+    await s.db.query(`UPDATE outbound_messages SET status = 'delivre' WHERE recipient_user_id = $1 AND channel = 'email'`, [w.id]);
+    await s.db.query(`UPDATE outbound_messages SET status = 'echoue' WHERE recipient_user_id = $1 AND channel = 'sms'`, [w.id]);
+    expect(await recomputeNoticeSentAt(manager(), r, w.id)).toBe(0);
+    expect((await itemRow(id)).notice_sent_at).toBeNull();
+    // the address is proven AFTER the e-mail left: the notice is still not dated by it
+    await s.db.query(`UPDATE users SET email_verified_at = now() + interval '1 minute' WHERE id = $1`, [w.id]);
+    expect(await recomputeNoticeSentAt(manager(), r, w.id)).toBe(0);
+    // proven BEFORE the send (a verified address): the e-mail dates the notice
+    await s.db.query(`UPDATE users SET email_verified_at = now() - interval '1 day' WHERE id = $1`, [w.id]);
+    expect(await recomputeNoticeSentAt(manager(), r, w.id)).toBe(1);
+    const row = await itemRow(id);
+    expect(new Date(row.notice_sent_at).getTime()).toBe(new Date(row.notice_email_at).getTime());
   });
 
   it('QA-05-PREAVIS-NON-REMIS: no proven number, no eligible address, app never opened -> notice_sent_at NULL', async () => {

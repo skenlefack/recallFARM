@@ -53,7 +53,7 @@ const empty = (): PurgeNoticeChannelReport => ({ sent: 0, not_eligible: 0, budge
 /**
  * `notice_sent_at` of the items of [runId] (all, or the one of [userId]) recomputed from the statuses of the moment (notice.delivery, recompute): the oldest
  * timestamp `notice_<canal>_at` of a channel DELIVERED: SMS or e-mail whose journal row (template purge_notice_sms / purge_notice_email, of the account,
- * since the creation of the pass) is `envoye` or `delivre`; the application when the display was acknowledged (`notice_app_at`). None delivered: NULL
+ * since the creation of the pass) is `envoye` or `delivre` (purge 1.4.0: the e-mail only when the address was VERIFIED at the send, email_verified_at <= queued_at); the application when the display was acknowledged (`notice_app_at`). None delivered: NULL
  * (never erased). Exported for DI-02, which re-reads it under lock in the erasure transaction. Returns the number of items with a date.
  */
 export async function recomputeNoticeSentAt(m: EntityManager, runId: string, userId?: string): Promise<number> {
@@ -63,9 +63,10 @@ export async function recomputeNoticeSentAt(m: EntityManager, runId: string, use
                 CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'sms' AND o.template_code = $3
                                     AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at) THEN i2.notice_sms_at END,
                 CASE WHEN EXISTS (SELECT 1 FROM outbound_messages o WHERE o.recipient_user_id = i2.user_id AND o.channel = 'email' AND o.template_code = $4
-                                    AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at) THEN i2.notice_email_at END,
+                                    AND o.status = ANY($5::text[]) AND o.queued_at >= r.created_at
+                                    AND u.email_verified_at IS NOT NULL AND u.email_verified_at <= o.queued_at) THEN i2.notice_email_at END,
                 i2.notice_app_at) AS at
-               FROM account_purge_items i2 JOIN account_purge_runs r ON r.id = i2.run_id
+               FROM account_purge_items i2 JOIN account_purge_runs r ON r.id = i2.run_id JOIN users u ON u.id = i2.user_id
               WHERE i2.run_id = $1 AND ($2::uuid IS NULL OR i2.user_id = $2::uuid)) d
       WHERE i.id = d.id AND i.notice_sent_at IS DISTINCT FROM d.at`,
     [runId, userId ?? null, PURGE_NOTICE_SMS, PURGE_NOTICE_EMAIL, DELIVERED_STATUSES],
@@ -78,7 +79,7 @@ export async function recomputeNoticeSentAt(m: EntityManager, runId: string, use
 }
 
 /**
- * BB-04 (b): sends the purge notice of a pass in phase `preavis` (purge-decouverte.criteria.json 1.3.0, D-11 point 10, Q-D14-02): SMS AND e-mail at the
+ * BB-04 (b): sends the purge notice of a pass in phase `preavis` (purge-decouverte.criteria.json 1.4.0, D-11 point 10, Q-D14-02): SMS AND e-mail at the
  * same time, without fallback (a failure of one triggers nothing more), plus the message in the application (GET /v1/me purge_notice, acknowledged by
  * POST /v1/me/purge-notice/seen). Account information (T-01): no filter of the reminders consent. SMS to a PROVEN number only; e-mail by the address rule
  * of the PO. At most one send per (account, pass, channel): the item is locked (FOR UPDATE), only the eligible channels WITHOUT their timestamp are sent,

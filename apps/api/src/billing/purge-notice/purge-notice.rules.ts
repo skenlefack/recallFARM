@@ -1,5 +1,5 @@
 /**
- * BB-04 (b): channel rules of the purge notice (purge-decouverte.criteria.json 1.3.0, `notice.channels_rule`, `notice.link`, `sms_length`). Pure functions.
+ * BB-04 (b): channel rules of the purge notice (purge-decouverte.criteria.json 1.4.0, `notice.channels_rule`, `notice.link`, `sms_length`). Pure functions.
  */
 import { addDays, dateIn } from '../../common/dates';
 import { EMAIL_ADDRESS, isEmailAddress } from '../../common/text';
@@ -24,14 +24,15 @@ export function smsEligible(u: Pick<PurgeNoticeRecipient, 'phone_verified_at'>):
 }
 
 /**
- * E-mail (rule of the PO, 2026-12-08, the same as « mot de passe oublie », Q-MDP-18): a valid address without a recent bounce that is VERIFIED, or that
- * belongs to an account created before SIGNUP_CUTOVER_AT while nobody else has proven it. « Nobody else » holds by construction: an address is unique
- * across accounts (index users_email_lower_uq) and a proof by another person takes it away from this account (Q-SEC01-02).
+ * E-mail (rule of the PO, 2026-12-08, the same as « mot de passe oublie », Q-MDP-18; purge-decouverte 1.4.0, Q-V3-16): a valid address without a recent
+ * bounce that is VERIFIED, or that belongs to an account created before SIGNUP_CUTOVER_AT whose NUMBER IS PROVEN (an unverified address alone proves
+ * nobody). « Nobody else holds it » holds by construction: an address is unique across accounts (index users_email_lower_uq) and a proof by another
+ * person takes it away from this account (Q-SEC01-02). Such an unverified address receives the e-mail but never dates the notice (recomputeNoticeSentAt).
  */
 export function emailEligible(u: PurgeNoticeRecipient, cutover: Date | null): boolean {
   if (!isEmailAddress(u.email) || u.bounced) return false;
   if (u.email_verified_at) return true;
-  return cutover !== null && u.created_at.getTime() < cutover.getTime();
+  return cutover !== null && u.created_at.getTime() < cutover.getTime() && u.phone_verified_at !== null;
 }
 
 /**
@@ -44,7 +45,7 @@ export const SMS_ELIGIBLE_SQL = (u: string): string => `${u}.phone_verified_at I
 export const EMAIL_ELIGIBLE_SQL = (u: string, cutover: string, now: string, days: string): string =>
   `(${u}.email IS NOT NULL AND char_length(${u}.email) <= 254 AND ${u}.email ~ '${EMAIL_ADDRESS.source}'
     AND split_part(${u}.email, '@', 1) !~ '(^[.]|[.][.]|[.]$)' AND split_part(${u}.email, '@', 2) !~ '(^-|-[.]|[.]-|-$)'
-    AND (${u}.email_verified_at IS NOT NULL OR (${cutover}::timestamptz IS NOT NULL AND ${u}.created_at < ${cutover}::timestamptz))
+    AND (${u}.email_verified_at IS NOT NULL OR (${cutover}::timestamptz IS NOT NULL AND ${u}.created_at < ${cutover}::timestamptz AND ${u}.phone_verified_at IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM outbound_messages b WHERE b.recipient_user_id = ${u}.id AND b.channel = 'email' AND b.status = 'rebondi'
                       AND b.queued_at > GREATEST(${now}::timestamptz - make_interval(days => ${days}), COALESCE(${u}.email_verified_at, '-infinity'::timestamptz))))`;
 

@@ -119,6 +119,9 @@
   `CurrentSubscriptionV2View.country`) ; absent seulement pour un compte introuvable. `openapi.json` regenere (une propriete optionnelle).
 
 ### Corrige
+- BB-04-bis (purge-decouverte 1.4.0, Q-V3-16) : l'adresse non verifiee d'un compte d'avant la bascule n'est eligible qu'avec un numero PROUVE
+  (`emailEligible` et `EMAIL_ELIGIBLE_SQL`) ; `recomputeNoticeSentAt` ne date le preavis par l'e-mail que si l'adresse etait verifiee a l'envoi
+  (`email_verified_at <= queued_at`) : l'e-mail part toujours, mais ne date plus rien sinon.
 - F-1 : budget SMS du preavis de purge compte en SEGMENTS partout : l'usage du jour additionne les segments des corps journalises (1 pour un corps efface),
   comme la decrementation de la passe.
 - MAJ-4 (revue globale, famine des passes bornees) : le preavis de purge ne selectionne plus que les items ayant un canal ELIGIBLE, non horodate et
