@@ -106,3 +106,9 @@ en lecture seule, ou si l'action est dans `allowed_actions` (`entitlement_policy
   (fragment 0.5.0 `x-account-notices`) ; aucun envoi tant que `TRIAL_ENFORCEMENT=off`.
 - **Journal des e-mails** : `outbound_emails` n'est pas utilise ; depuis D-14 le journal est `outbound_messages` canal `email`
   (migrations 029 et 030, IN-EM-01). IN-01 est absorbe ; la table vide sera retiree par une migration reversible d'un lot ulterieur.
+- **Preavis de purge par e-mail (purge-decouverte 1.4.0, revue globale de la vague 3)** : l'adresse non verifiee d'un compte d'avant
+  la bascule ne recoit le preavis que si le numero du compte est prouve (meme regle que `forgot`, ADR-022) ; un e-mail ne date le
+  preavis que si l'adresse etait verifiee a l'envoi. Une suppression de donnees exige un avertissement remis a l'eleveur lui-meme :
+  dans le doute, le compte n'est jamais efface (`preavis_non_remis`).
+- **Annulation d'un import dans les 24 h permise en lecture seule** : elle ne retire que ce que l'import a cree, n'ajoute rien
+  (meme logique que l'export et la suppression).

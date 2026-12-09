@@ -77,6 +77,7 @@ describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
 
   it('tests admin : connexion (options payin) et solde (code d\'auth puis solde), rapports sans message', async () => {
     const recorded: unknown[] = [];
+    const kv = new KvService(); // opens its own Redis connection when REDIS_URL is set: closed in finally, otherwise Jest never exits
     const runner = new AdminTestRunner(
       {
         load: async () => ({ aggregator_id: 'a', version_id: 'v', state: 'brouillon', sha256: 'f'.repeat(64), client: clients.v1 }),
@@ -85,19 +86,23 @@ describe('I-08b moteur : NOKASH simule a travers la garde de sortie', () => {
           throw new Error('non utilise');
         },
       },
-      new KvService(),
+      kv,
     );
-    const actor = { id: randomUUID(), platformAdmin: false, ops: true };
-    const c = await runner.run('nokash', { id: randomUUID(), kind: 'connexion', version: 1, country: 'CM' }, actor);
-    expect(c).toMatchObject({ passed: true, steps: [{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte' }] });
-    const s = await runner.run('nokash', { id: randomUUID(), kind: 'solde', version: 1 }, actor);
-    expect(s.steps.map((x) => [x.name, x.ok])).toEqual([
-      ['pre', true],
-      ['balance', true],
-    ]);
-    const auth = fake.hits.find((h) => h.path.endsWith('/trans/auth'))!;
-    expect(new URLSearchParams(auth.query).get('i_space_key')).toBe(FAKE_ENV.NOKASH_I_SPACE_KEY);
-    expect(JSON.stringify([c, s])).not.toMatch(/success|LOGIN|totalBalance|4200|code-/);
+    try {
+      const actor = { id: randomUUID(), platformAdmin: false, ops: true };
+      const c = await runner.run('nokash', { id: randomUUID(), kind: 'connexion', version: 1, country: 'CM' }, actor);
+      expect(c).toMatchObject({ passed: true, steps: [{ name: 'probe', ok: true, http_status: 200, outcome: 'accepte' }] });
+      const s = await runner.run('nokash', { id: randomUUID(), kind: 'solde', version: 1 }, actor);
+      expect(s.steps.map((x) => [x.name, x.ok])).toEqual([
+        ['pre', true],
+        ['balance', true],
+      ]);
+      const auth = fake.hits.find((h) => h.path.endsWith('/trans/auth'))!;
+      expect(new URLSearchParams(auth.query).get('i_space_key')).toBe(FAKE_ENV.NOKASH_I_SPACE_KEY);
+      expect(JSON.stringify([c, s])).not.toMatch(/success|LOGIN|totalBalance|4200|code-/);
+    } finally {
+      await kv.onModuleDestroy();
+    }
   });
 
   it('payin mobile money : signature acceptee par le serveur, reference ; statut confirme avec montant converti', async () => {

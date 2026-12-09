@@ -7,6 +7,7 @@ import { mockTransport } from '../mocks/server';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { checkShape, type Json } from '../test/schemaCheck';
+import { setLocale } from '../lib/i18n';
 import { renderApp } from '../test/utils';
 import Subscriptions from './pages/Subscriptions';
 
@@ -49,7 +50,7 @@ describe('Abonnement admin : essai, lecture seule, pays des formules (WEB-03)', 
     setTransport(transport((s) => ({ ...s, entitlements: { status: 'essai', read_only: false, read_only_reason: null, trial: TRIAL } }), []));
     const { container } = renderApp(<Subscriptions />);
     expect(await screen.findByText('Essai')).toBeInTheDocument();
-    expect(screen.getByText(/jusqu’au 14 .* 2026 inclus/)).toBeInTheDocument();
+    expect(screen.getByText(/jusqu'au 14 décembre 2026 inclus/)).toBeInTheDocument();
     await expectNoSeriousViolations(container);
   });
 
@@ -63,6 +64,24 @@ describe('Abonnement admin : essai, lecture seule, pays des formules (WEB-03)', 
     expect(await screen.findByText('Lecture seule')).toBeInTheDocument();
     expect(screen.getByText(re)).toBeInTheDocument();
     expect(screen.queryByText(/jusqu’au/)).toBeNull();
+  });
+
+  it('essai en anglais : date formatee en anglais', async () => {
+    setLocale('en');
+    try {
+      setTransport(transport((s) => ({ ...s, entitlements: { status: 'essai', read_only: false, read_only_reason: null, trial: TRIAL } }), []));
+      renderApp(<Subscriptions />);
+      expect(await screen.findByText(/until December 14, 2026 inclusive/)).toBeInTheDocument();
+    } finally {
+      setLocale('fr');
+    }
+  });
+
+  it('read_only_reason inconnue : message par defaut, jamais la cle', async () => {
+    setTransport(transport((s) => ({ ...s, entitlements: { status: 'lecture_seule', read_only: true, read_only_reason: 'nouvelle_raison', trial: null } }), []));
+    renderApp(<Subscriptions />);
+    expect(await screen.findByText('Le compte est en lecture seule.')).toBeInTheDocument();
+    expect(screen.queryByText(/sub\.ro\./)).toBeNull();
   });
 
   it('country de l\'abonnement : /plans?country=<country>', async () => {
