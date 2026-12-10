@@ -30,7 +30,7 @@ function StudioBell() {
   );
 }
 
-export function StudioShell({ crumbs, chip, nav, main, aside }: { crumbs: ReactNode; chip?: ReactNode; nav: ReactNode; main: ReactNode; aside?: ReactNode }) {
+export function StudioShell({ crumbs, chip, nav, main, aside, navLabel = 'Objets du pack', asideLabel = 'Relecture et publication' }: { crumbs: ReactNode; chip?: ReactNode; nav: ReactNode; main: ReactNode; aside?: ReactNode; navLabel?: string; asideLabel?: string }) {
   const { me } = useAuth();
   const navigate = useNavigate();
   const [help, setHelp] = useState(false);
@@ -76,7 +76,7 @@ export function StudioShell({ crumbs, chip, nav, main, aside }: { crumbs: ReactN
         </div>
       </header>
       <div className={`studio-body${aside ? '' : ' no-aside'}`}>
-        <nav className="studio-nav" aria-label="Objets du pack">
+        <nav className="studio-nav" aria-label={navLabel}>
           <span className="sidebar-shine" aria-hidden="true" />
           {nav}
         </nav>
@@ -84,7 +84,7 @@ export function StudioShell({ crumbs, chip, nav, main, aside }: { crumbs: ReactN
           {main}
         </main>
         {aside && (
-          <aside className="studio-aside" aria-label="Relecture et publication">
+          <aside className="studio-aside" aria-label={asideLabel}>
             {aside}
           </aside>
         )}

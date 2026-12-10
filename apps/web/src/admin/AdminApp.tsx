@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router';
 import '../styles/admin.css';
 import '../styles/studio.css';
@@ -25,6 +26,8 @@ import Workspace from '../studio/Workspace';
 import { EmptyState } from '../components/ui';
 import { Link } from 'react-router';
 
+const ParcoursRoutes = lazy(() => import('../studio/parcours'));
+
 function AdminNotFound() {
   return (
     <EmptyState title="Écran introuvable" action={<Link to="/admin" className="btn btn-primary">Retour au tableau de bord</Link>}>
@@ -50,6 +53,7 @@ export default function AdminApp() {
               <Route path="p/:code" element={<OpenPack />} />
               <Route path="v/:versionId" element={<Workspace />} />
               <Route path="v/:versionId/:section" element={<Workspace />} />
+              <Route path="parcours/*" element={<Suspense fallback={null}><ParcoursRoutes /></Suspense>} />
               <Route path="*" element={<StudioIndex />} />
             </Routes>
           </RequireAuth>

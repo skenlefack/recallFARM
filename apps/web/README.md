@@ -186,6 +186,16 @@ Routes `/inscription`, `/compte/confirmer` (jeton dans `#t=`, efface, aucune ses
 - Les textes passent par `lib/i18n.ts` (`lib/i18n-studio.ts`, fr et en) ; le libelle d'une maladie vient de l'i18n des packs (`lib/labels.ts`).
 - Hors perimetre : types de production par defaut (`FarmDetail`, `Workspace`) = Q-PAR-SPEC-02.
 
+## Studio des parcours (WEB-PARC-01, D-17)
+
+Console des parcours d'elevage sous `/admin/studio/parcours` (liste), `/p/:id` (ouvre la version en cours), `/v/:versionId/:section` (editeur : `general`, `phases`, `taches`, `sanitaire`, `alimentation`, `biosecurite`, `normes`, `seuils`, `objectifs`, `budget`, `parametres`, `sources` ; outils : `relecture`, `versions`, `historique`, `simulation`) et `/structure` (derivation et verrous).
+
+- Contrat : `docs/contracts/parcours.openapi.json` 0.2.x ; types et appels dans `src/api/parcours.ts` ; `src/api/parcours.contract.test.ts` compare listes fermees, cles du document, chemins et textes au contrat et au schema.
+- Mock (mode `VITE_MOCK=1` et tests) : `src/mocks/parcours.ts` rejoue machine d'etats, quatre yeux, empreinte et marques « a valider » ; jamais dans le bundle de production. Un expert y est un utilisateur `param_reviewer` (`u-mbarga`), un auteur `param_author` (`u-jeanmarc`), un administrateur de Structure `u-aicha`.
+- Enregistrement : PATCH du document complet avec `expected_content_hash` (500 ms apres la derniere frappe) ; 409 `PARC-EMPREINTE` -> « Ce brouillon a changé… » ; les droits reels viennent de `allowed_actions`, le serveur revalide toujours.
+- Securite : textes rendus en texte brut (jamais `dangerouslySetInnerHTML`), liens de sources en https seulement, marques « a valider » non effacables par l'auteur, montants en entiers d'unite mineure + devise lue des donnees (jamais « FCFA » en dur : `lib/no-hardcoded-currency.test.ts`).
+- Textes : `src/studio/parcours/i18n.ts` (cles `parc.*`, FR et EN).
+
 ## API assumptions beyond MVP-SCOPE.md
 
 Typed in `src/api/types.ts` (marked ASSUMPTION) and mirrored by `src/mocks/server.ts`:

@@ -89,6 +89,14 @@ export default function Catalogue() {
           </li>
         ))}
         <li className="span2">
+          <Link to="/admin/studio/parcours" className="tile row">
+            <span className="tile-icon">
+              <IconPaw />
+            </span>
+            <span className="tile-label">Parcours d'élevage</span>
+          </Link>
+        </li>
+        <li className="span2">
           <Link to="/admin" className="tile row">
             <span className="tile-icon">
               <IconBack />
