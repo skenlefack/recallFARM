@@ -12,6 +12,7 @@ import 'core/router/app_router.dart';
 import 'core/sync/sync_engine.dart';
 import 'core/theme/app_theme.dart';
 import 'core/util/format.dart';
+import 'features/shell/top_bar_frame.dart';
 
 class RecallFarmApp extends ConsumerStatefulWidget {
   const RecallFarmApp({super.key});
@@ -114,7 +115,14 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
         // Accessibility: honour text scaling up to 1.3 (layouts are tested at 360×640).
         final mq = MediaQuery.of(context);
         final scaler = mq.textScaler.clamp(minScaleFactor: 1.0, maxScaleFactor: 1.3);
-        return MediaQuery(data: mq.copyWith(textScaler: scaler), child: child ?? const SizedBox.shrink());
+        return MediaQuery(
+          data: mq.copyWith(textScaler: scaler),
+          child: RfTopBarFrame(
+            router: _router,
+            navigatorKey: _rootKey,
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
       },
     );
   }

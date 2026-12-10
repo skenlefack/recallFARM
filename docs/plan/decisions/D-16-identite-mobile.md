@@ -85,3 +85,29 @@ champs utilisent `border` (3,22 sur bg, 4,08 sur panel). Le texte sur lime/ambre
 ## Portee et effets
 - Ressources Android (icone, styles, couleurs) modifiees avec l'accord du PO bien qu'attribuees a mobile-socle.
 - Les goldens (reference Linux) changent tous : a regenerer sous Linux par l'orchestrateur.
+
+## En-tete global (2026-12-10)
+Demande directe du PO : « un bon header sur toutes les pages, logo a gauche, utilisateur connecte a droite, avec les
+icones notification et autres ». Ecart aux maquettes (qui n'ont pas d'en-tete commun) decide par le PO.
+
+- Un seul widget, `RfTopBar` (`apps/mobile/lib/features/shell/top_bar.dart`), pose par `RfTopBarFrame` dans le
+  `builder` de `MaterialApp.router` : il couvre les onglets (AppShell) ET les ecrans pousses hors coquille, sans
+  toucher chaque ecran. Fond `navBg`, 56 dp + barre d'etat, cibles 48 dp.
+- Gauche : bouton retour (seulement si la route peut revenir en arriere), `RfLogoMark`, « RecallFarm » (le texte est
+  coupe sans debordement a 320 px). Droite : synchro (synchronise / N en attente / en cours / hors ligne / erreur ;
+  appui = derniere synchro + « Synchroniser maintenant »), cloche (rappels du jour ou en retard + alertes ouvertes,
+  lus dans `remindersProvider` et `alertsProvider` ; appui = ecran des rappels, ou des alertes s'il n'y a que des
+  alertes), avatar (initiales du nom, sinon icone ; menu : nom + contact masque, « Mon compte et parametres »,
+  « Formules », « Se deconnecter » = la deconnexion et la confirmation existantes de `SettingsScreen.logout`).
+- Absent : onboarding (`/onboarding/*`, `/no-farm`), ecran de mise a jour, alerte critique plein ecran.
+- `ScreenHeader` ne repete plus le bouton retour simple quand l'en-tete global le porte (fermer « X » et retours
+  personnalises conserves) : un seul retour, le titre de la page reste sous l'en-tete. L'accueil garde
+  « Bonjour {prenom} » et le nom de la ferme.
+- La pastille texte `ConnectionBadge` des onglets est conservee (message explicite) en plus de l'icone nuage.
+- Contrastes calcules sur `navBg` (#005A9E) : blanc 7,10 ; textMuted 6,17 ; lime 5,49 ; cyan 4,94 ; amber 3,78 ;
+  errorText 5,44 (icones >= 3 : le corail 2,82 n'est pas utilise) ; `ink` sur lime 11,35, sur corail 5,83, sur
+  ambre 7,81 (initiales et pastilles).
+- Accessibilite : la barre est posee APRES le Navigator dans un `Stack` (un `ModalRoute` bloque la semantique de ce
+  qui est peint avant lui : en `Column`, TalkBack ne voyait plus la barre). Libelles : « Synchronise », « 3 en
+  attente d'envoi », « Notifications, 3 a traiter », « Compte de {nom} » (FR et EN).
+- Goldens : aucun ecran n'est capture avec la barre (elle vit dans `app.dart`) ; les goldens existants ne changent pas.
