@@ -1088,9 +1088,11 @@
           "$ref": "#/$defs/provenance"
         },
         "step": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Pas de saisie (decimal) ; informatif pour l'ecran."
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 1,
+          "description": "Pas du + / - de l ecran (ME-PARC-02), entier >= 1, defaut 1 : integer -> en unites ; money -> en unite mineure de la devise (ex. 500 XAF = 500) ; decimal -> en milliemes (0,1 = 100). Informatif pour l ecran : le moteur ne l impose pas (les bornes min/max seules font foi)."
         },
         "sanitary": {
           "type": "boolean",
