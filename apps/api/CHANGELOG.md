@@ -1,5 +1,26 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
+
+### Corrige (studio des packs, modele de menace Parcours C-01 a C-05)
+- **C-01** (SEC-PARC-07) : une approbation ne compte comme celle d'un referent sanitaire (RG-PAR-05) qu'avec le role `referent_sanitaire`
+  detenu explicitement (jamais par `platform_admin`) ET une attestation d'expert `active`, non expiree, verifiee par une autre personne, de
+  portee plateforme ou de la Structure du pack (`expert_attestations`). La ligne `referent_review` garde l'attestation et l'empreinte
+  approuvee ; les lignes anterieures sans attestation ne comptent plus. Un retrait d'attestation apres l'approbation n'efface pas la preuve.
+- **C-02** (SEC-PARC-12) : un pack `org` qui ajoute, modifie ou retire un contenu sanitaire (protocole, maladie ou acte, produit
+  medicamenteux, delai d'attente, antimicrobien...) exige un referent atteste, meme sans `review_required` ; `force_entities` ne leve pas
+  cette erreur (422 RG-PAR-05).
+- **C-03** (SEC-PARC-05) : `PATCH` et soumission reverifient role et portee pour l'auteur aussi.
+- **Q-PARC-SEC-12** (SEC-PARC-02) : toute route du studio sur le pack `org` d'une autre Structure repond 404, identique a une ressource
+  inexistante, avant tout autre controle et sans rien ecrire (au lieu de 403).
+- **C-04** (SEC-PARC-16) : chaque action du studio (creation, edition, soumission, relecture, publication, retour arriere) ecrit une ligne
+  `audit_log` (`entity = param_pack_version` : roles a l'instant, Structure, empreintes ; diff RFC 6902 borne a 64 Kio pour une edition) ;
+  la ligne `edit` de `param_publications` garde les deux empreintes.
+- **C-05** (SEC-PARC-18, cote serveur) : `scope_ref` pose par le serveur dans le contenu des brouillons et signe a la publication.
+- Tests : `src/studio/studio-guards.spec.ts`, `src/studio/studio.service.spec.ts`, `test/studio-securite-parcours.e2e-spec.ts` ; alignes :
+  `test/studio-security.e2e-spec.ts` (403 -> 404 entre Structures), `test/sec-droits.e2e-spec.ts` et `test/params-upgrade.e2e-spec.ts`
+  (referent avec attestation active).
+
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
 ### Ajoute
