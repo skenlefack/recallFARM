@@ -1487,3 +1487,12 @@ describe('parcours engine: J1, milestones as dated events', () => {
     expect(t5(gen([{ date: '2026-03-02', code: 'm1', value: '2026-03-07', seq: 1 }, { date: '2026-03-03', code: 'm1', value: null, seq: 2 }])).due_date).toBe('2026-03-06');
   });
 });
+
+describe('parcours engine: canonicalJournal (Q-PARC-MS01-02)', () => {
+  it('not a list -> empty; entries without object or id: unreadable at last, empty id first on equal at', () => {
+    expect(P.canonicalJournal('x')).toEqual([]);
+    const at = '2026-03-01T06:00:00Z';
+    const e = [3, { id: 'b', at }, { at }, { id: 'a', at: '2026-03-01T06:00:00.000Z' }, null, { id: 2, at }];
+    expect(P.canonicalJournal(e)).toEqual([{ at }, e[5], { id: 'a', at: '2026-03-01T06:00:00.000Z' }, { id: 'b', at }, 3, null]);
+  });
+});

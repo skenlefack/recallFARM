@@ -74,6 +74,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       'first_realisation',
       'remap',
       'start_preview',
+      'journal_order',
     ];
     expect(Object.keys(V).sort()).toEqual([...groups, 'fixtures', 'note', 'version'].sort());
     for (const g of groups) {
@@ -239,6 +240,16 @@ describe('parcours.json (shared vectors, TS)', () => {
     const a = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 1')));
     const b = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 2')));
     expect(a.occurrences).toEqual(b.occurrences);
+  });
+
+  describe('journal_order (canonicalJournal, Q-PARC-MS01-02)', () => {
+    it.each(named('journal_order'))('%s', (n, c) => {
+      const sorted: Json[] = P.canonicalJournal(c.entries);
+      expect(sorted.map((e) => e.id)).toEqual(c.expected_ids);
+      const notX = (ids: string[]): string[] => ids.filter((x) => !x.startsWith('x'));
+      expect(notX(P.canonicalJournal<Json>([...c.entries].reverse()).map((e) => e.id))).toEqual(notX(c.expected_ids));
+      if (c.values) subset((P.applyFarmAdjustments(docOf(c.doc), c.ctx, sorted) as Json).values, c.values, `${n} (values)`);
+    });
   });
 
   describe('start_preview (D-17 P-14)', () => {

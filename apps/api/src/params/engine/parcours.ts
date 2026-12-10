@@ -2369,3 +2369,24 @@ export function previewStartDate(
     .map((o) => ({ key: o.key, due_date_before: before.get(o.key)!.due_date, due_date_after: o.due_date, critical: o.critical }));
   return { ok: true, accepted: true, closing };
 }
+
+// ---- §9.4 ter Canonical order of the adjustment journal (Q-PARC-MS01-02) ----------------------------------------------------
+
+/**
+ * Order in which the server, the phone and the engine replay a journal: `at` normalised to the millisecond, then `id` in
+ * code unit order; entries with an unreadable `at` last, in their original order. Explicit tie-break on the original
+ * rank (never a sort assumed stable). The rank in this order is the `seq` of the events.
+ */
+export function canonicalJournal<T>(entries: T[] | unknown): T[] {
+  const list = (Array.isArray(entries) ? (entries as T[]) : []).map((e, i) => {
+    const r: Raw = e;
+    return { e, i, at: isObj(r) ? instantKey(r.at) : null, id: isObj(r) && isStr(r.id) ? r.id : '' };
+  });
+  list.sort((x, y) => {
+    if (x.at === null || y.at === null) return x.at === y.at ? x.i - y.i : x.at === null ? 1 : -1;
+    if (x.at !== y.at) return x.at < y.at ? -1 : 1;
+    if (x.id !== y.id) return x.id < y.id ? -1 : 1;
+    return x.i - y.i;
+  });
+  return list.map((x) => x.e);
+}
