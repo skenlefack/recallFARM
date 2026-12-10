@@ -14,6 +14,13 @@
   series sont bornees au parcours sans changer les cles (rang dans la serie entiere).
 - Tests ajoutes : rappel coupe sur une tache critique (refus du journal et rappel `app` garde a la generation), retrait
   apres deux realisations (la seconde est ecartee). `remapEntries` documente le sort des entrees orphelines.
+### Modifie (spec corrigee, main 3df98c6c)
+- Date de demarrage figee sur la fenetre EFFECTIVE de chaque occurrence (B1 : generation elle-meme, jalons et taches
+  personnelles retirees compris) ; instant d'effet `max(at, received_at)` et refus `antidate` (A6) ; ordre ecrit de
+  `adjusted.tasks` (A1) ; `quantity: null` = absent (A2) ; limite controlee au retour d'un retrait (A5) ; surcharge sans
+  desserrement temporel d'un element protege (S6) ; lecture defensive de l'etat ajuste et de la politique de suivi
+  (cle absente = moment ignore, `grave: null`) ; `remapEntries` rend `orphan_entries`. Nouveau test
+  `parcours.corpus.spec.ts` : les 600 cas de `vectors/parcours-corpus.json` rejoues contre `result`.
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 

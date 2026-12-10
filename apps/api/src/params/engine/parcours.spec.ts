@@ -42,7 +42,9 @@ function generate(spec: Json): Json {
     c.journal,
   );
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
-  return P.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
+  // adj_patch: first-level properties of the adjusted state replaced (forged state, review (a)).
+  const a2 = adj.ok && c.adj_patch ? { ...adj, ...c.adj_patch } : adj;
+  return P.generateTasks(doc, enr, a2.ok ? a2 : null, c.entries, c.ctx);
 }
 const policyOf = (c: Json): Json => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
 /** Opt-in bench (like workflows.spec.ts): PARCOURS_BENCH=1 npx jest src/params/engine/parcours.spec.ts */
@@ -240,6 +242,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       const r: Json = P.remapEntries(oldDoc, newDoc, c.enrollment, P.applyFarmAdjustments(oldDoc, ctx, []) as Json, P.applyFarmAdjustments(newDoc, ctx, []) as Json, c.entries, c.switched_at);
       expect(r.ok).toBe(c.expected.ok);
       expect(r.orphans).toEqual(c.expected.orphans);
+      if (c.expected.orphan_entry_ids) expect(r.orphan_entries.map((e: Json) => e.id)).toEqual(c.expected.orphan_entry_ids);
       expect(r.entries.length).toBe(c.expected.entries.length);
       c.expected.entries.forEach((e: Json, i: number) => subset(r.entries[i], e, `${n} [${i}]`));
     });

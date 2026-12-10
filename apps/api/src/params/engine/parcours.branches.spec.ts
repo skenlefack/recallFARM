@@ -1261,8 +1261,8 @@ describe('parcours engine: contracts v2 (B2, B3, B4, points 4, 6, 7, 11, 16)', (
     expect(P.remapEntries(mini(), mini(), enr, null, null, [], 'x')).toEqual({ ok: false, error: 'invalid_date' });
     expect(P.remapEntries({}, mini(), enr, null, null, [], '2026-03-08T00:00:00Z')).toEqual({ ok: false, error: 'invalid_parcours' });
     expect(P.remapEntries(mini(), {}, enr, null, null, [], '2026-03-08T00:00:00Z')).toEqual({ ok: false, error: 'invalid_parcours' });
-    expect(P.remapEntries(mini(), mini(), enr, null, null, 'x', '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [], orphans: [] });
-    expect(P.remapEntries(mini(), mini(), enr, null, null, [3, { key: 't_j5#0', at: 'x' }], '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [3, { key: 't_j5#0', at: 'x' }], orphans: [] });
+    expect(P.remapEntries(mini(), mini(), enr, null, null, 'x', '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [], orphans: [], orphan_entries: [] });
+    expect(P.remapEntries(mini(), mini(), enr, null, null, [3, { key: 't_j5#0', at: 'x' }], '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [3, { key: 't_j5#0', at: 'x' }], orphans: [], orphan_entries: [] });
   });
 
   it('point 4: an unreadable closing date is an error', () => {
@@ -1320,5 +1320,70 @@ describe('parcours engine: review of MP-PARC-01 (A3, A4, S2)', () => {
     expect(forged({ every_days: 4, from_day: -8, to_day: 1e9 }).occurrences.map((o: Json) => o.key)).toEqual(['f_x#2', 'f_x#3', 'f_x#4']);
     const g: Json = P.generateTasks(mini(), enr, adjOf({ values: { p_day: '8' } }), [], ctx);
     expect(g.occurrences.find((o: Json) => o.code === 't_param').day).toBe(7);
+  });
+});
+
+describe('parcours engine: corrected spec (A6, B1 effective windows, defensive policy and adjusted state)', () => {
+  const at = '2026-03-01T06:00:00Z';
+
+  it('A6: effective instant max(at, received_at), refusal antidate, limit from the context', () => {
+    const win = (extra: Record<string, unknown>): Json => ({ id: 'w', type: 'task_window', task: 't_j5', before_days: 0, after_days: 0, at, ...extra });
+    const adj = (journal: unknown[], ctx: Json = XAF): Json => P.applyFarmAdjustments(mini(), ctx, journal);
+    // Received 9 business days later: antidate (default 7), accepted with a limit of 10.
+    expect(adj([win({ received_at: '2026-03-10T06:00:00Z' })]).rejected).toEqual([{ id: 'w', reason: 'antidate' }]);
+    expect(adj([win({ received_at: '2026-03-10T06:00:00Z' })], { ...XAF, max_backdate_days: 10 }).window_events.t_j5[0].date).toBe(P.parcoursDay('2026-03-10'));
+    // A reception before at (clock skew) keeps at; the context reception is used when the entry has none.
+    expect(adj([win({ received_at: '2026-02-28T06:00:00Z' })]).window_events.t_j5[0].date).toBe(P.parcoursDay('2026-03-01'));
+    expect(adj([win({})], { ...XAF, received_at: '2026-03-03T06:00:00Z' }).window_events.t_j5[0].date).toBe(P.parcoursDay('2026-03-03'));
+    expect(adj([{ id: 's', type: 'start_date', date: '2026-03-02', at, received_at: '2026-03-12T06:00:00Z' }]).rejected).toEqual([{ id: 's', reason: 'antidate' }]);
+  });
+
+  it('generation ignores unreadable window events and windows of a forged state', () => {
+    const enr = { start_date: '2026-03-01', start_day: 0 };
+    const g: Json = P.generateTasks(
+      mini(),
+      enr,
+      { values: {}, personal_tasks: [{ code: 'f_x', label: 'X', day: 2, window: { before_days: -1, after_days: 0 } }, 3, { code: 'zz', day: 1 }], reminders_off: [4], adjusted: 'x', window_events: { t_j5: [3, { date: 'x', window: { before_days: 0, after_days: 0 } }, { date: 1, window: { before_days: 400, after_days: 0 } }] }, milestones: 'x' } as Json,
+      [],
+      { today: '2026-03-04' },
+    );
+    const by = (k: string): Json => g.occurrences.find((o: Json) => o.key === k);
+    expect([by('t_j5#0').window_start, by('t_j5#0').window_end]).toEqual(['2026-03-05', '2026-03-08']);
+    expect([by('f_x#0').window_start, by('f_x#0').window_end]).toEqual(['2026-03-03', '2026-03-03']);
+    expect(g.occurrences.filter((o: Json) => o.kind === 'perso').length).toBe(1);
+    expect((P.generateTasks(mini(), enr, 'x' as Json, [], { today: '2026-03-04' }) as Json).ok).toBe(true);
+  });
+
+  it('a policy with missing or invalid keys skips the moments, never NaN', () => {
+    const o: P.Occurrence = { key: 'k#0', code: 'k', n: 0, kind: 'tache', day: 0, due_date: '2026-03-02', window_start: '2026-03-02', window_end: '2026-03-03', phase: null, critical: true, category: undefined, reminder: 'app', ajuste: false, status: 'a_venir' };
+    expect(P.taskReminders([o], null as Json, '2026-03-01')).toEqual({ ok: true, reminders: [] });
+    expect(P.taskReminders([o], { reminders: 'x', limits: 'x' } as Json, '2026-03-01')).toEqual({ ok: true, reminders: [] });
+    const r: Json = P.taskReminders([o], { reminders: { before_open_days: 31, at_close: 'oui', after_close_days: 1, escalation: { after_close_days: 'x' } }, limits: { max_relances_per_task: -1 } } as Json, '2026-03-01');
+    expect(r.reminders).toEqual([]);
+    const esc: Json = P.taskReminders([o], { reminders: { before_open_days: 0, after_close_days: 0, escalation: { after_close_days: 1 } }, limits: { max_relances_per_task: 1 } } as Json, '2026-03-01');
+    expect(esc.reminders.map((x: Json) => x.moment)).toEqual(['ouverture', 'escalade']);
+    expect(P.executionReport([o], null as Json)).toMatchObject({ grave: null });
+    expect(P.executionReport([{ ...o, status: 'realisee_hors_delais', ecart_jours: 3 }], { grave_delay_days: 0 })).toMatchObject({ grave: null, late_mean_tenths: 30 });
+  });
+
+  it('remap gives orphaned entries back apart (orphan_entries)', () => {
+    const enr = { start_date: '2026-03-01', start_day: 0 };
+    const newDoc = mini({ tasks: mini().tasks.filter((t: Json) => t.code !== 't_j5') });
+    const e = { id: 'e1', key: 't_j5#0', state: 'fait', done_date: '2026-03-06', at: '2026-03-06T08:00:00Z' };
+    expect(P.remapEntries(mini(), newDoc, enr, null, null, [e, { ...e, id: 'e2' }], '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [], orphans: ['t_j5#0'], orphan_entries: [e, { ...e, id: 'e2' }] });
+  });
+});
+
+describe('parcours engine: B1, removed personal tasks still close the start date', () => {
+  it('a removed personal task keeps its effective window (window change included) in the closing computation', () => {
+    const doc = bare({ start_date_adjust: { max_days_before: 2, max_days_after: 3 }, tasks: [{ code: 't8', day: 8 }] });
+    const base = [
+      { id: 'p', type: 'task_add', task: { code: 'f_x', label: 'X', day: 1 } },
+      { id: 'w', type: 'task_window', task: 'f_x', before_days: 0, after_days: 2, at: '2026-03-01T06:00:00Z' },
+      { id: 'd', type: 'task_remove', code: 'f_x' },
+    ];
+    const run = (at: string): unknown => (P.applyFarmAdjustments(doc, XAF, [...base, { id: 's', type: 'start_date', date: '2026-03-02', at }]) as Json).rejected;
+    expect(run('2026-03-03T06:00:00Z')).toEqual([]);
+    expect(run('2026-03-05T06:00:00Z')).toEqual([{ id: 's', reason: 'fige' }]);
   });
 });
