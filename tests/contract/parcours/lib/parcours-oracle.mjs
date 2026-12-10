@@ -432,18 +432,16 @@ export function firstRealisationAt(entries) {
   }
   return best;
 }
-// Premiers jours d'occurrence (>= start_day) de chaque source, pour savoir si une fenetre est deja close (B3).
-function earliestWindowEnd(doc, day0, startDay, values, windowOf, personal) {
-  const last = doc.duration_days - 1; let best = null;
-  const consider = (d, w) => { if (d < startDay || d > last) return; const end = day0 + d + (w?.after_days ?? 0); if (best === null || end < best) best = end; };
-  const firstOf = (from, to, every) => { if (from >= startDay) return from; const k = Math.ceil((startDay - from) / every); const d = from + k * every; return d <= to ? d : null; };
-  for (const t of doc.tasks ?? []) {
-    const ph = t.phase ? doc.phases.find((p) => p.code === t.phase) : null;
-    const d = isInt(t.day) ? t.day : t.day_param ? values[t.day_param] : firstOf(t.from_day ?? (ph ? ph.from_day : -(doc.lead_days ?? 0)), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
-    if (isInt(d)) consider(d, windowOf(t.code, t.window));
-  }
-  for (const s of doc.health_steps ?? []) consider(s.offset_days, s.window);
-  for (const t of personal) { const d = isInt(t.day) ? t.day : firstOf(t.from_day, t.to_day, t.every_days); if (isInt(d)) consider(d, windowOf(t.code, t.window)); }
+// Revue du moteur TS B1 : plus petite fin de fenetre EFFECTIVE des occurrences du calendrier en vigueur, calculee par la
+// generation elle-meme (fenetre de la source, puis evenements de fenetre appliques tant que l'occurrence n'est pas close,
+// jalons compris), taches personnelles RETIREES comprises (un retrait suivi d'un retour arriere ne doit pas rouvrir une
+// occurrence). Meme brique que la regle Q-PARC-21 si le PO l'adopte (occurrence close ou non a une date donnee).
+function firstClose(doc, start, startDay, values, events, milestones, personalAll) {
+  const adj = { values, window_events: events, milestones, personal_tasks: personalAll, reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } };
+  const g = generateTasks(doc, { start_date: dateOf(start), start_day: startDay }, adj, [], { today: '9999-12-31' });
+  if (!g.ok) return null;
+  let best = null;
+  for (const o of g.occurrences) { const e = dayNumber(o.window_end); if (best === null || e < best) best = e; }
   return best;
 }
 
@@ -456,6 +454,18 @@ export function applyFarmAdjustments(doc, ctx, journal) {
   const offset = isInt(ctx.utc_offset_minutes) ? ctx.utc_offset_minutes : 0;
   const startDay = isInt(ctx.start_day) ? ctx.start_day : 0;
   const firstDone = instantKey(ctx.first_realisation_at);
+  const maxBack = isInt(ctx.max_backdate_days) ? ctx.max_backdate_days : 7;
+  // A6 : instant d'effet d'une entree = max(at, received_at) (reception serveur de l'entree, sinon ctx.received_at pour
+  // l'entree jugee a la reception ; absent hors ligne). Un at anterieur de plus de max_backdate_days (dates metier) a la
+  // reception est refuse `antidate`.
+  const effective = (x) => {
+    const at = instantKey(x.at); if (at === null) return null;
+    const rc = instantKey(x.received_at ?? ctx.received_at);
+    if (rc === null) return { at, eff: at, back: false };
+    return { at, eff: rc > at ? rc : at, back: businessDate(rc, offset) - businessDate(at, offset) > maxBack };
+  };
+  const personalAll = () => { const m = new Map(removedPersonal); for (const t of personal) m.set(t.code, t); return [...m.values()]; };
+  const allEvents = () => ({ ...removedEvents, ...events });
   const params = new Map((doc.params ?? []).map((p) => [p.code, p]));
   const tasks = new Map((doc.tasks ?? []).map((t) => [t.code, t]));
   const steps = new Set((doc.health_steps ?? []).map((s) => s.code));
@@ -463,6 +473,7 @@ export function applyFarmAdjustments(doc, ctx, journal) {
   const defaults = {}; for (const p of doc.params ?? []) defaults[p.code] = defaultValue(p, currency);
   const values = clone(defaults);
   let start = origin; const events = {}; const milestones = {}; const personal = []; const off = new Set();
+  const removedPersonal = new Map(); const removedEvents = {};
   const accepted = []; const rejected = [];
   const entries = Array.isArray(journal) ? journal : [];
   const inverse = new Map(); // id d'entree acceptee -> entree inverse (revert)
@@ -485,12 +496,12 @@ export function applyFarmAdjustments(doc, ctx, journal) {
       case 'start_date': {
         const sda = doc.start_date_adjust;
         if (!isObj(sda)) return 'non_ajustable';
-        const d = dayNumber(x.date); const atD = businessDate(x.at, offset);
-        if (d === null || atD === null) return 'type';
-        const k = instantKey(x.at);
-        if (firstDone !== null && k >= firstDone) return 'fige';
-        const close = earliestWindowEnd(doc, start - startDay, startDay, values, windowOf, personal);
-        if (close !== null && atD > close) return 'fige';
+        const d = dayNumber(x.date); const ef = effective(x);
+        if (d === null || ef === null) return 'type';
+        if (ef.back) return 'antidate';
+        if (firstDone !== null && ef.eff >= firstDone) return 'fige';
+        const close = firstClose(doc, start, startDay, values, allEvents(), milestones, personalAll());
+        if (close !== null && businessDate(ef.eff, offset) > close) return 'fige';
         if (d - origin < -sda.max_days_before || d - origin > sda.max_days_after) return 'hors_bornes';
         for (const m of doc.milestones ?? []) {
           const md = dayNumber(milestones[m.code]);
@@ -503,8 +514,10 @@ export function applyFarmAdjustments(doc, ctx, journal) {
         const t = tasks.get(x.task); const pt = personal.find((y) => y.code === x.task);
         if (!t && !pt) return steps.has(x.task) ? 'non_ajustable' : 'inconnu';
         if (t && (WINDOW_GUARDED(t) || !isObj(t.window_adjust))) return 'non_ajustable';
-        const atD = businessDate(x.at, offset);
-        if (!isInt(x.before_days) || !isInt(x.after_days) || atD === null) return 'type';
+        const ef = effective(x);
+        if (!isInt(x.before_days) || !isInt(x.after_days) || ef === null) return 'type';
+        if (ef.back) return 'antidate';
+        const atD = businessDate(ef.eff, offset);
         const maxB = t ? t.window_adjust.before_max : 30; const maxA = t ? t.window_adjust.after_max : 30;
         if (x.before_days < 0 || x.after_days < 0 || x.before_days > maxB || x.after_days > maxA) return 'hors_bornes';
         const base = t ? t.window : pt.window;
@@ -536,10 +549,13 @@ export function applyFarmAdjustments(doc, ctx, journal) {
         const k = personal.findIndex((y) => y.code === x.code);
         if (k < 0) return tasks.has(x.code) || steps.has(x.code) ? 'non_ajustable' : 'inconnu';
         const [removed] = personal.splice(k, 1); const ev = events[x.code]; delete events[x.code]; const wasOff = off.delete(x.code);
+        removedPersonal.set(removed.code, removed); if (ev) removedEvents[removed.code] = ev;
         return { inverse: { type: '_restore_personal', task: removed, events: ev, off: wasOff, index: k } };
       }
       case '_restore_personal': {
         if (personal.some((y) => y.code === x.task.code)) return 'doublon';
+        if (personal.length >= maxPerso) return 'limite';
+        removedPersonal.delete(x.task.code); delete removedEvents[x.task.code];
         personal.splice(Math.min(x.index, personal.length), 0, x.task);
         if (x.events) events[x.task.code] = x.events;
         if (x.off) off.add(x.task.code);
@@ -579,7 +595,7 @@ export function applyFarmAdjustments(doc, ctx, journal) {
       // (B2 : une date de demarrage figee ne se rouvre pas par un retour arriere).
       const inv = inverse.get(x.target);
       if (!isStr(x.target) || !inv || reverted.has(x.target)) return reject('revert_invalide');
-      const r = apply({ ...inv, at: x.at });
+      const r = apply({ ...inv, at: x.at, received_at: x.received_at });
       if (typeof r === 'string') return reject(r);
       reverted.add(x.target); accepted.push(id); return;
     }
@@ -591,7 +607,9 @@ export function applyFarmAdjustments(doc, ctx, journal) {
 
   const windows = {}; for (const [code, ev] of Object.entries(events)) if (ev.length) windows[code] = clone(ev[ev.length - 1].window);
   const baseWindow = (code) => (tasks.get(code)?.window ?? personal.find((y) => y.code === code)?.window ?? { before_days: 0, after_days: 0 });
-  const adjustedTasks = [...new Set([...Object.keys(events).filter((c) => events[c].length && canon(windows[c]) !== canon(baseWindow(c))), ...off])];
+  // A1 : ordre ecrit = ordre des taches du parcours, puis ordre des taches personnelles (jamais l'ordre des cles d'un objet).
+  const isAdj = (c) => (events[c] && events[c].length && canon(windows[c]) !== canon(baseWindow(c))) || off.has(c);
+  const adjustedTasks = [...(doc.tasks ?? []).map((t) => t.code), ...personal.map((t) => t.code)].filter(isAdj);
   return {
     ok: true, values, start_date: dateOf(start), windows, window_events: events, milestones, personal_tasks: personal, reminders_off: [...off],
     accepted, rejected,
@@ -863,7 +881,7 @@ export function budget(doc, values, count, currency) {
   }
   const lines = []; const missing = []; let cost = 0; let revenue = 0;
   for (const l of doc.budget_lines ?? []) {
-    const q = l.quantity !== undefined ? l.quantity : values?.[l.quantity_param];
+    const q = l.quantity !== undefined && l.quantity !== null ? l.quantity : values?.[l.quantity_param]; // A2 : null vaut absent
     if (!dec(q, 3) || q < 0) return { ok: false, error: 'invalid_quantity', line: l.code };
     const qm = Math.round(q * 1000);
     const base = l.basis === 'sujet_initial' ? count : l.basis === 'sujet_final' ? final : 1;

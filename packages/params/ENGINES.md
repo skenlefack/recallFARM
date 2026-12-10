@@ -937,7 +937,13 @@ intrants, objets `kpi`, especes, sources) sont des controles du studio (§9.14),
 
 ### 9.4 `applyFarmAdjustments(doc, ctx, journal)` -> etat ajuste
 `ctx` : `{ currency, start_date (date choisie a l'ouverture), start_day?, first_realisation_at?, utc_offset_minutes?,
-max_personal_tasks? (defaut 20, politique de suivi) }`.
+max_personal_tasks? (defaut 20, politique de suivi), received_at?, max_backdate_days? (defaut 7) }`.
+- **Instant d'effet** d'une entree (revue du moteur A6) = `max(at, received_at)`, ou `received_at` est l'instant de reception
+  serveur de l'entree (colonne `received_at` de `parcours_adjustments`, rejouee avec l'entree), sinon `ctx.received_at`
+  (entree jugee a la reception), sinon `at` seul (mobile hors ligne). Une entree dont la date metier de `at` precede de
+  plus de `max_backdate_days` celle de sa reception est refusee `antidate` (`start_date`, `task_window`, et un `revert` de
+  ces types). La **date d'effet** est la date metier de l'instant d'effet : c'est elle qui juge le figement (`fige`) et la
+  fermeture des fenetres (un ajustement antidate ne rouvre rien).
 - `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `at` (normalise a la milliseconde) des entrees `fait`
   de **toutes** les lignes `parcours_task_logs` du lot (orphelines comprises) dont `id`, `at` et `done_date` sont
   lisibles ; `null` sinon. Calcule par l'appelant, hors ligne comme au serveur (revue v2 point 7, vecteurs
@@ -956,13 +962,14 @@ propre position et avec son propre `at`**, soumis aux memes refus que le type de
 figee ne se rouvre pas ; un retour sur une fenetre close ne la rouvre pas) ; s'il est refuse, la cible reste appliquee.
 Inverses : `param` -> valeur precedente ; `start_date` -> date precedente ; `task_window` -> fenetre precedente ; `task_add`
 -> retrait ; `task_remove` -> la tache revient a sa place (fenetre et rappel coupe compris) ; `reminder_off`/`on` ->
-etat precedent ; `milestone` -> date precedente ou jalon efface. La cible reste dans `accepted` (elle a ete appliquee).
+etat precedent ; `milestone` -> date precedente ou jalon efface. Le retour d'une tache personnelle retiree est soumis a
+`doublon` puis `limite` (revue du moteur A5). La cible reste dans `accepted` (elle a ete appliquee).
 
 | type | champs | refus (dans cet ordre) |
 |---|---|---|
 | `param` | `code`, `value` | `inconnu`, `verrouille_structure` ou `non_ajustable`, `type`, `devise`, `hors_bornes` |
-| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`) ; `type` (`date` ou `at` illisible) ; `fige` si `at >= first_realisation_at` (D-17 P-12) **ou** si la date metier de `at` est posterieure a la fin de fenetre la plus proche des occurrences du calendrier en vigueur (une fenetre est deja close : B3) ; `hors_bornes` (`date` hors de `[origine - max_days_before, origine + max_days_after]`) ; `jalon` (un jalon deja saisi sortirait de son `max_shift_days`, point 12) |
-| `task_window` | `task`, `before_days`, `after_days`, `at` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type` (dont `at` illisible), `hors_bornes` (personnelle : 0..30). Accepte : evenement `{ date: date metier de at, window }` ajoute a `window_events[task]` |
+| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`) ; `type` (`date` ou `at` illisible) ; `antidate` ; `fige` si l'instant d'effet `>= first_realisation_at` (D-17 P-12) **ou** si la date d'effet est posterieure a la premiere fin de fenetre **effective** des occurrences du calendrier en vigueur (une fenetre est deja close : B3, revue du moteur B1) ; `hors_bornes` (`date` hors de `[origine - max_days_before, origine + max_days_after]`) ; `jalon` (un jalon deja saisi sortirait de son `max_shift_days`, point 12) |
+| `task_window` | `task`, `before_days`, `after_days`, `at` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type` (dont `at` illisible), `antidate`, `hors_bornes` (personnelle : 0..30). Accepte : evenement `{ date: date d'effet, window }` ajoute a `window_events[task]` |
 | `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
 | `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
 | `reminder_off`, `reminder_on` | `task` | `inconnu` ou `non_ajustable` (critique, sans rappel, `farm_can_disable: false`) |
@@ -970,14 +977,19 @@ etat precedent ; `milestone` -> date precedente ou jalon efface. La cible reste 
 | `revert` | `target`, `at` | `id_invalide`, `revert_invalide`, puis les refus de l'inverse |
 | autre | | `type_inconnu` |
 
-Fin de fenetre la plus proche (B3) : pour chaque source (taches, etapes, taches personnelles), premier jour d'occurrence
-`>= start_day` (recurrence : premier terme de la suite `>= start_day`), fin = `day0 + jour + after_days` (fenetre en
-vigueur) ; minimum de ces fins. Les jalons ne sont pas comptes (calcul prudent).
+Premiere fin de fenetre effective (revue du moteur B1, remplace le calcul « fenetre en vigueur, jalons non comptes »,
+qui laissait elargir une fenetre deja close puis deplacer le demarrage) : minimum des `window_end` des occurrences que
+`generateTasks` produirait avec l'etat courant du journal, c'est-a-dire avec la fenetre de chaque occurrence calculee
+comme au §9.6 regle 3 (fenetre de la source, puis evenements appliques seulement tant que l'occurrence n'est pas close),
+les **jalons** saisis (un jalon qui avance une echeance la ferme plus tot) et les taches personnelles **retirees** (avec
+leurs evenements : un retrait suivi d'un retour arriere ne rouvre pas une occurrence close). Le meme calcul sert la regle
+de Q-PARC-21 si le PO l'adopte (occurrence close ou non a une date).
 
 Sortie : `{ ok, values (tous les parametres ; money = { amount_minor, currency } dans la devise de la ferme, `null` si le
 parcours ne la prevoit pas), start_date, windows (derniere fenetre par tache, affichage), window_events, milestones,
 personal_tasks, reminders_off, accepted (ids, ordre du journal), rejected [{ id, reason }], adjusted { params (valeur
-differente du defaut, ordre du parcours), tasks (fenetre differente de celle du parcours, ou rappel coupe), start_date
+differente du defaut, ordre du parcours), tasks (fenetre differente de celle du parcours, ou rappel coupe ; ordre ECRIT : ordre des taches du parcours, puis ordre des
+taches personnelles, jamais l'ordre des cles d'un objet : revue du moteur A1), start_date
 (differente de l'origine) } }`. Erreurs : `invalid_parcours`, `invalid_currency`, `invalid_date`. Le serveur rejoue le
 journal **a la reception** avec le document en vigueur (verrous de Structure compris, Q-PARC-SEC-13) et la version suivie
 par le lot (SEC-PARC-27) ; le mobile fait de meme hors ligne et ignore une valeur hors bornes deja presente en base
@@ -1072,7 +1084,8 @@ denominateur est nul ; `late_mean_tenths` = arrondi(10 x somme des ecarts positi
 `grave` = non realisees + hors delais d'au moins `grave_delay_days` ; groupes tries par code (phase nulle : `_`).
 
 ### 9.10 `budget(doc, values, count, currency)`
-Pertes : `final = count - arrondi(count x round(pertes x 100) / 10000)`. Ligne : `q_milli = round(q x 1000)`, base
+Pertes : `final = count - arrondi(count x round(pertes x 100) / 10000)`. Ligne : `q` = `quantity` si present et non `null`, sinon
+le parametre `quantity_param` (revue du moteur A2 : `null` vaut absent) ; `q_milli = round(q x 1000)`, base
 (`sujet_initial` = count, `sujet_final` = final, `lot` = 1), montant = arrondi(q_milli x base x prix / 1000) ; chaque
 produit controle **avant** multiplication (`b > floor((2^53 - 1) / a)` -> `overflow`). Prix absent ou d'une autre
 devise : ligne `amount_minor: null`, code dans `missing`, totaux `null`. Sortie `{ currency, count, final_count, lines,
