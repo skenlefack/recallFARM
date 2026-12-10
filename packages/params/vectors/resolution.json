@@ -101,6 +101,43 @@
     {"name":"Q-PAR-WF-08 (h) ferme : deux champs refuses -> deux rejets dans l'ordre des cles, le champ libre accepte n'en donne pas","farm":{"country":"CM","speculations":["volaille"]},"org_pack":{"pack":"org.demo","version":"0.1.0","level":"org","objects":[{"kind":"alert_rule","code":"q_par_wf_08_h","steps":[{"code":"s1","offset_days":10,"disease":"d","route":"im"}],"override":{"steps":{"policy":"ajout_seulement"},"steps.route":{"policy":"libre"}}}]},"farm_settings":{"alert_rule:q_par_wf_08_h":{"steps":[{"code":"s2","disease":"x","route":"orale","note":"n"}]}},"expect":{"kind_code":"alert_rule:q_par_wf_08_h","steps":[{"code":"s1","offset_days":10,"disease":"d","route":"im"}],"rejected":[{"kind":"alert_rule","code":"q_par_wf_08_h","property":"steps.s2.disease","by_pack":"ferme","reason":"verrouillee"},{"kind":"alert_rule","code":"q_par_wf_08_h","property":"steps.s2.note","by_pack":"ferme","reason":"verrouillee"}]}},
     {"name":"Q-PAR-WF-08 (i) le meme element pose par un pack org -> ajoute sans controle des champs (niveaux de pack inchanges)","farm":{"country":"CM","speculations":["volaille"]},"org_pack":{"pack":"org.demo","version":"0.1.0","level":"org","objects":[{"kind":"alert_rule","code":"q_par_wf_08_i","steps":[{"code":"s1","offset_days":10,"disease":"d","route":"im"}],"override":{"steps":{"policy":"ajout_seulement"},"steps.offset_days":{"policy":"bornee","min":0,"max":100}}},{"kind":"alert_rule","code":"q_par_wf_08_i","steps":[{"code":"s2","offset_days":"abc","disease":"x"}]}]},"expect":{"kind_code":"alert_rule:q_par_wf_08_i","steps":[{"code":"s1","offset_days":10,"disease":"d","route":"im"},{"code":"s2","offset_days":"abc","disease":"x"}],"rejected":[]}},
     {"name":"Q-PAR-WF-08 (j) pile reelle CM, scenario B1 sur chien_cm (zz, \"abc\", rage) -> steps inchange, rejets dans l'ordre des cles recues","farm":{"country":"CM","speculations":["chien"]},"farm_settings":{"vaccination_protocol:chien_cm":{"steps":[{"code":"zz","offset_days":"abc","disease":"rage"}]}},"expect":{"kind_code":"vaccination_protocol:chien_cm","step_codes":["chppil_s8","chppil_s12","rage_m3"],"rejected":[{"kind":"vaccination_protocol","code":"chien_cm","property":"steps.zz.offset_days","by_pack":"ferme","reason":"verrouillee"},{"kind":"vaccination_protocol","code":"chien_cm","property":"steps.zz.disease","by_pack":"ferme","reason":"verrouillee"}]}},
-    {"name":"Q-PAR-WF-09 intention d'origine de Q-PAR-WF-04 (2) et (3) au niveau pack : element nouveau pose par un pack org, champ sous ajout_seulement et champ borne en ecart sans ancienne valeur -> ajoute sans controle","farm":{"country":"CM","speculations":["volaille"]},"org_pack":{"pack":"org.demo","version":"0.1.0","level":"org","objects":[{"kind":"alert_rule","code":"q_par_wf_09_pack","etapes":[{"code":"e1","duree":3}],"override":{"etapes":{"policy":"ajout_seulement"},"etapes.duree":{"policy":"ajout_seulement"},"etapes.offset_days":{"policy":"bornee","min_delta":-2,"max_delta":2}}},{"kind":"alert_rule","code":"q_par_wf_09_pack","etapes":[{"code":"e3","duree":1,"offset_days":40}]}]},"expect":{"kind_code":"alert_rule:q_par_wf_09_pack","etapes":[{"code":"e1","duree":3},{"code":"e3","duree":1,"offset_days":40}],"rejected":[]}}
+    {"name":"Q-PAR-WF-09 intention d'origine de Q-PAR-WF-04 (2) et (3) au niveau pack : element nouveau pose par un pack org, champ sous ajout_seulement et champ borne en ecart sans ancienne valeur -> ajoute sans controle","farm":{"country":"CM","speculations":["volaille"]},"org_pack":{"pack":"org.demo","version":"0.1.0","level":"org","objects":[{"kind":"alert_rule","code":"q_par_wf_09_pack","etapes":[{"code":"e1","duree":3}],"override":{"etapes":{"policy":"ajout_seulement"},"etapes.duree":{"policy":"ajout_seulement"},"etapes.offset_days":{"policy":"bornee","min_delta":-2,"max_delta":2}}},{"kind":"alert_rule","code":"q_par_wf_09_pack","etapes":[{"code":"e3","duree":1,"offset_days":40}]}]},"expect":{"kind_code":"alert_rule:q_par_wf_09_pack","etapes":[{"code":"e1","duree":3},{"code":"e3","duree":1,"offset_days":40}],"rejected":[]}},
+    {
+      "name": "R-BB01-03 bornee avec values d objets : egalite structurelle, ordre des cles indifferent (jsonb reordonne) ; cle en trop ou valeur differente refusee",
+      "farm": { "country": "CM", "speculations": ["volaille"] },
+      "org_pack": {
+        "pack": "org.demo", "version": "0.1.0", "level": "org",
+        "objects": [
+          {
+            "kind": "alert_rule", "code": "r_bb01_03_values",
+            "fenetre": { "from": 1, "to": 3 },
+            "fenetre_b": { "from": 1, "to": 3 },
+            "fenetre_c": { "from": 1, "to": 3 },
+            "override": {
+              "fenetre": { "policy": "bornee", "values": [{ "from": 1, "to": 3 }, { "from": 4, "to": 7 }] },
+              "fenetre_b": { "policy": "bornee", "values": [{ "from": 1, "to": 3 }, { "from": 4, "to": 7 }] },
+              "fenetre_c": { "policy": "bornee", "values": [{ "from": 1, "to": 3 }, { "from": 4, "to": 7 }] }
+            }
+          }
+        ]
+      },
+      "farm_settings": {
+        "alert_rule:r_bb01_03_values": {
+          "fenetre": { "to": 7.0, "from": 4 },
+          "fenetre_b": { "to": 7, "from": 4, "x": 0 },
+          "fenetre_c": { "to": 8, "from": 4 }
+        }
+      },
+      "expect": {
+        "kind_code": "alert_rule:r_bb01_03_values",
+        "fenetre": { "from": 4, "to": 7 },
+        "fenetre_b": { "from": 1, "to": 3 },
+        "fenetre_c": { "from": 1, "to": 3 },
+        "rejected": [
+          { "kind": "alert_rule", "code": "r_bb01_03_values", "property": "fenetre_b", "by_pack": "ferme", "reason": "bornee" },
+          { "kind": "alert_rule", "code": "r_bb01_03_values", "property": "fenetre_c", "by_pack": "ferme", "reason": "bornee" }
+        ]
+      }
+    }
   ]
 }

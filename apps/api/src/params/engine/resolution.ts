@@ -22,6 +22,20 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/**
+ * Canonical JSON for structural equality (ENGINES.md §1 rule (g), R-BB01-03): keys of every object sorted recursively in
+ * code unit order, lists in their order, numbers by value (7 = 7.0). Never raw JSON.stringify: PostgreSQL jsonb reorders
+ * keys, and an equal value would be refused.
+ */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  if (isPlainObject(v)) {
+    const keys = Object.keys(v).sort(); // default sort = UTF-16 code unit order; keys are unique
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
 function isCodedList(v: unknown): v is Array<Record<string, unknown>> {
   return Array.isArray(v) && v.every((x) => isPlainObject(x) && typeof x.code === 'string');
 }
@@ -88,7 +102,7 @@ function checkPolicy(
       return { ok: false, reason: 'verrouillee' };
     case 'bornee': {
       if (Array.isArray(policy.values)) {
-        return policy.values.some((x) => JSON.stringify(x) === JSON.stringify(newValue)) ? { ok: true } : { ok: false, reason: 'bornee' };
+        return policy.values.some((x) => canonicalJson(x) === canonicalJson(newValue)) ? { ok: true } : { ok: false, reason: 'bornee' };
       }
       if (typeof newValue !== 'number') return { ok: false, reason: 'bornee' };
       if (policy.min_delta !== undefined || policy.max_delta !== undefined) {
