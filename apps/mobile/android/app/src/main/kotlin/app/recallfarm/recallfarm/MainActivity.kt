@@ -3,12 +3,31 @@ package app.recallfarm.recallfarm
 import android.os.Bundle
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import java.security.KeyStore
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         KeystoreWarmup.start()
         super.onCreate(savedInstanceState)
+    }
+
+    /**
+     * `reportFullyDrawn`: called by StartupTrace once the first screen of the app is shown (the loading screen is
+     * only the first frame). Android logs it as "Fully drawn" (time to full display, also in Android vitals), which
+     * measures the real cold start in release builds too.
+     */
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.recallfarm/startup").setMethodCallHandler { call, result ->
+            if (call.method == "reportFullyDrawn") {
+                reportFullyDrawn()
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
     }
 }
 

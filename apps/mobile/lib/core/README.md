@@ -139,3 +139,27 @@ la premiere synchro et, ensuite, « maintenant » ne recule jamais sous la derni
 ### Non livre faute de contrat (voir `docs/plan/requests.md`)
 Preferences de notification par canal et heures calmes (EF-NOT-01), interrupteurs de fonctionnalite
 (`GET /v1/feature-flags` sans schema de reponse, EF-ANA-04).
+
+## Demarrage et indicateur de chargement (D-16, 2026-12-10)
+
+`main.dart` affiche tout de suite `StartupGate` (`core/startup/startup_gate.dart`) : la premiere image est l'ecran
+de chargement (meme bleu, meme marque de 72 dp au meme endroit que le splash natif `drawable/splash_mark.xml`),
+pendant que `bootstrap()` (`core/startup/bootstrap.dart`) construit le socle, puis un fondu de 250 ms mene a
+l'application. Aucune attente artificielle ; une erreur d'initialisation affiche « RecallFarm n'a pas pu demarrer »
+et « Reessayer ».
+
+- Trousseau : un seul `readAll` (`readSecureSnapshot`) sert la cle de la base, son marqueur et les jetons. Une cle
+  de base absente de l'instantane est relue directement avant qu'une nouvelle soit generee.
+- Ordre : dates, notifications et connectivite pendant l'ouverture de la base ; session, droits et packs ensemble
+  ensuite ; `SyncEngine.start(syncNow: false)` ; la premiere synchro part apres la premiere image de l'application
+  (`AppServices.startBackgroundWork`). Aucune attente reseau au demarrage.
+- `MainActivity` precharge les primitives Tink et le keystore Android pendant le demarrage du moteur (aucune cle
+  lue ni creee ; `proguard-rules.pro` garde leurs noms en release) et expose `reportFullyDrawn` (canal
+  `app.recallfarm/startup`) : Android journalise « Fully drawn » quand l'application est affichee.
+- `StartupTrace` chronometre chaque etape (`[startup] ...` en debug et profile, rien en release) ; mesure :
+  `integration_test/scripts/measure_startup.sh`.
+
+`RfLoader` (`core/widgets/loader.dart`) : le logo qui respire (1 -> 1,15) et dont le point fait le tour des cercles
+en 1,4 s, immobile si « reduire les animations ». Reutilisable comme indicateur de chargement (`size`,
+`semanticsLabel`). Les trois `CircularProgressIndicator` restants (bouton occupe de `PillButton`, E42 certificat,
+E50 abonnement) ne sont pas remplaces : le logo citron disparait sur un bouton citron et ces ecrans ont des goldens.

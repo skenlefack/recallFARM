@@ -510,7 +510,18 @@ flutter drive --driver=integration_test/driver/integration_test_driver.dart \
 ```
 
 Démarrage à froid : `integration_test/scripts/measure_cold_start.sh <apk> [runs]` (`am start -W` ;
-FlutterActivity retarde le premier dessin Android jusqu'à la première frame Flutter). 2G simulée :
+FlutterActivity retarde le premier dessin Android jusqu'à la première frame Flutter, qui est depuis le
+2026-12-10 l'écran de chargement : TotalTime ne mesure plus l'arrivée sur l'application). Par étape :
+`ADB=... integration_test/scripts/measure_startup.sh <apk debug|profile> [runs] [serial]` lit le journal
+`[startup]` de `StartupTrace` (temps depuis l'entrée de `main()`, debug et profile seulement) et donne
+`proc->first_frame` (écran de chargement) et `proc->ready` (application affichée) depuis le `Start proc`
+d'ActivityManager. Test sur appareil : `integration_test/startup_bootstrap_test.dart` (bootstrap réel,
+réouverture de la base avec la même clé, `StartupGate` jusqu'à E01). Si l'émulateur manque de place pour l'APK
+debug (~97 Mo), le lancer en profile x86_64 :
+`flutter build apk --profile --split-per-abi --target-platform android-x64 -t integration_test/<test>.dart`
+puis `flutter drive --profile --driver=integration_test/driver/integration_test_driver.dart
+--target=integration_test/<test>.dart --use-application-binary=build/app/outputs/flutter-apk/app-x86_64-profile.apk`.
+2G simulée :
 `adb emu network speed edge && adb emu network delay edge` (retour : `speed full`, `delay none`).
 
 ### Bench 2G déterministe (hôte, sans émulateur)
@@ -544,7 +555,7 @@ Mesures du 2026-11-10, poste de dev Windows (émulateur x86_64 non accéléré a
 
 | Exigence | Cible | Mesure | Statut |
 |---|---|---|---|
-| Taille APK (ENF-PER-04) | < 25 Mo | 12,6 Mo (arm64), 11,9 Mo (armv7), signés | ✅ |
+| Taille APK (ENF-PER-04) | < 25 Mo | 12,6 Mo (arm64), 11,9 Mo (armv7), signés ; 2026-12-10 (sans base tz) : 12,4 Mo (arm64), 11,9 Mo (armv7) | ✅ |
 | Démarrage à froid jusqu'à E01 | < 3 s | médianes 3,2 à 3,9 s, min 2,1 à 2,4 s (`am start -W`, 2×6 lancements entrelacés avant/après) ; une série au calme : médiane 2,65 s | ❌ non démontré : bruit de l'hôte > écart entre versions |
 | Ouverture base chiffrée | — | 276 ms (phrase de passe, PBKDF2) → 13 ms (clé brute) | ✅ gain mesuré |
 | 50 cycles mode avion | 0 perte | 50/50 journaux, 50/50 dépenses au centime, 0 doublon ; 5 relances hors ligne, 10 coupures après envoi ; dernière modification hors ligne conservée | ✅ |
@@ -553,3 +564,33 @@ Mesures du 2026-11-10, poste de dev Windows (émulateur x86_64 non accéléré a
 | 500 changements, 2G simulée, revue v11 (borne basse) | EDGE < 10 s, GPRS < 20 s (Q-SYNC-03) | 2026-11-30, TLS modélisé, cycle de rattrapage (push + pull + clé + manifeste + packs + `/me`, 10 requêtes) : **EDGE** file vidée 18,7 à 23,4 s, cycle 22,5 à 27,2 s, dont réseau 8,5 s (push 4,7 ; pull 0,5 ; paramètres et `/me` 3,2 dont packs 1,6) et serveur 14 à 18,7 s ; **GPRS** file vidée 23,5 à 27,2 s, cycle 30,3 à 33,9 s, dont réseau 16,9 s (push 10,2) | ❌ serveur hors budget sur cet hôte chargé ; mesure de la cible sur la file vidée proposée (Q-SYNC-03) |
 | 500 changements, émulateur `speed edge` (API 36) | — | 14,6 s (avant) / 16,2 s (après), API locale ; **le débit n'est pas réellement limité** : `adb emu network status` annonce 473,6 kbit/s mais 28 Ko de pull passent en 157 ms ; le temps mesuré est presque entièrement celui du serveur | ne sert plus de mesure 2G (bench hôte ci-dessus) |
 | Parcours pilote | vert 3 fois de suite | 3/3 verts (OTP → exploitation → lot → saisie → 5 rappels locaux + 5 serveur) | ✅ |
+
+### Démarrage à froid par étape (2026-12-10, émulateur Pixel 7 API 36 x86_64, 2 Go, utilisateur non connecté)
+
+`measure_startup.sh`, 4 à 6 lancements à froid par série, médianes (min-max). « proc » = journal `Start proc`.
+Avant = main b1729b75 instrumenté de la même façon ; l'écran visible avant `first_frame` est le splash natif.
+
+| Étape (ms depuis `main()`, profile) | Avant | Après |
+|---|---|---|
+| lectures du trousseau (clé, marqueur, 2 jetons) | 1 614-2 438 (clé) + 113-145 (marqueur) + ~150 (jetons) en série | 1 `readAll` 1 300-1 590, en parallèle de la 1re image |
+| ouverture SQLCipher (clé brute) | 86-102 | 100-157 |
+| session, droits, packs | 145-167 + 81-84 + 63-70 en série | ~80-100 ensemble |
+| notifications (base tz complète), connectivité | 11-29, 6-14 en série | en parallèle, base tz supprimée |
+| `sync.start` (sans réseau dans les deux cas) | 75-92 | 28-47 ; 1re synchro après l'affichage |
+| `main` → 1re image Flutter | 2 364 (2 270-2 395) : l'app | 1 138 (1 043-1 209) : écran de chargement |
+| `main` → application affichée | 2 364 | 1 782 (1 604-1 977) |
+
+| Mesure depuis le démarrage du processus | Avant | Après |
+|---|---|---|
+| profile : 1re image Flutter | 3 608 (3 459-3 790) | 2 417 (2 289-2 598) |
+| profile : application affichée | 3 608 (3 459-3 790) | 2 979 (2 849-3 366) |
+| profile, sans le préchauffage du keystore : application affichée | — | 3 927 (3 314-4 761) |
+| debug (JIT, assertions) : 1re image Flutter | 6 289 (6 268-6 530) | 4 382 (4 040-4 690) |
+| debug : application affichée | 6 289 (6 268-6 530) | 6 069 (5 822-6 258) |
+| release : `am start -W` TotalTime (avant : l'app ; après : 1re image) | 1 430 (1 286-1 530) | 800 (765-893) |
+| release : « Fully drawn » (`reportFullyDrawn`) | — | 801-853, égal à TotalTime : l'app est prête avant le 1er dessin Android |
+
+Le debug reste lent par nature (≈ 0,7 s de compilation JIT de la première image de l'application, 1,9 s avant) :
+juger le démarrage sur un APK profile ou release. Sur l'émulateur, le premier dessin Flutter attend ≈ 1,1 s la
+surface Android après l'entrée de `main()` ; le préchauffage des primitives Tink et du keystore pendant ce temps
+retire ≈ 0,9 s au chemin critique (série « sans le préchauffage »). À refaire sur un vrai téléphone 2 Go (D-10).

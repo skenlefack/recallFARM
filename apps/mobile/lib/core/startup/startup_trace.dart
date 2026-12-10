@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 /// Startup instrumentation (ENF cold start < 3 s): times each bootstrap step from the entry of `main()`.
 ///
@@ -46,6 +47,20 @@ class StartupTrace {
       final end = _clock.elapsedMilliseconds;
       task.finish();
       _log('[startup] $name $start->$end ms (${end - start} ms)');
+    }
+  }
+
+  static const MethodChannel _channel = MethodChannel('app.recallfarm/startup');
+
+  /// The first screen of the app is shown: Android `Activity.reportFullyDrawn` ("Fully drawn" in the system log and
+  /// time to full display in Android vitals), in every build mode. No-op where the channel does not exist (tests, iOS).
+  static Future<void> reportFullyDrawn() async {
+    try {
+      await _channel.invokeMethod<void>('reportFullyDrawn');
+    } on MissingPluginException {
+      // no native side (tests, iOS): nothing to report
+    } on PlatformException catch (e) {
+      debugPrint('reportFullyDrawn failed: ${e.code}');
     }
   }
 

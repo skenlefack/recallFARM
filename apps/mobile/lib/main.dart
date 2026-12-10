@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
@@ -22,7 +23,10 @@ void main() {
 
   runApp(StartupGate<AppServices>(
     init: bootstrap,
-    onReady: (services) => services.startBackgroundWork(),
+    onReady: (services) {
+      services.startBackgroundWork();
+      unawaited(StartupTrace.reportFullyDrawn());
+    },
     builder: (context, services) => ProviderScope(
       overrides: services.overrides,
       child: const RecallFarmApp(),

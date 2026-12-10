@@ -67,7 +67,12 @@ class AppServices {
 /// The database stays encrypted (SQLCipher, key in the keystore) and packs keep their signature checks: only the order
 /// and the number of round trips change. On failure, what was started is released before the error is rethrown, so
 /// that a retry starts from scratch.
-Future<AppServices> bootstrap({FlutterSecureStorage storage = kSecureStorage}) async {
+///
+/// [openDb] replaces the SQLCipher database in host tests (same schema through FFI); never set in the app.
+Future<AppServices> bootstrap({
+  FlutterSecureStorage storage = kSecureStorage,
+  @visibleForTesting Future<LocalDb> Function(Map<String, String>? secrets)? openDb,
+}) async {
   final notifications = NotificationService();
   final connectivity = ConnectivityService();
   LocalDb? db;
@@ -81,19 +86,20 @@ Future<AppServices> bootstrap({FlutterSecureStorage storage = kSecureStorage}) a
     final connectivityReady = StartupTrace.step('connectivity_start', connectivity.start);
 
     final snapshot = await secrets;
-    final openDb = await StartupTrace.step('db_open', () => LocalDb.open(storage: storage, secrets: snapshot));
-    db = openDb;
+    final database = await StartupTrace.step(
+        'db_open', () => openDb != null ? openDb(snapshot) : LocalDb.open(storage: storage, secrets: snapshot));
+    db = database;
     final tokens = TokenStore(storage);
     if (snapshot != null) tokens.preload(snapshot);
-    final session = AppSession(openDb, tokens);
-    final entitlements = EntitlementsService(openDb);
+    final session = AppSession(database, tokens);
+    final entitlements = EntitlementsService(database);
     final api = ApiClient(
       tokens: tokens,
       readOnlyEvents: ReadOnlyEvents.shared, // the instance of the shell and of readOnlyEventsProvider
       onServerTime: (t) => unawaited(entitlements.recordServerTime(t)),
       onSessionExpired: () => debugPrint('session expired: OTP needed at next online action'),
     );
-    final params = ParamsRepository(openDb, api);
+    final params = ParamsRepository(database, api);
     await Future.wait([
       StartupTrace.step('session_load', session.load),
       StartupTrace.step('entitlements_load', entitlements.load),
@@ -106,7 +112,7 @@ Future<AppServices> bootstrap({FlutterSecureStorage storage = kSecureStorage}) a
     session.addListener(() => api.language = session.language);
 
     final sync = SyncEngine(
-      db: openDb,
+      db: database,
       api: api,
       session: session,
       connectivity: connectivity,
@@ -125,7 +131,7 @@ Future<AppServices> bootstrap({FlutterSecureStorage storage = kSecureStorage}) a
     await StartupTrace.step('sync_start', () => sync.start(syncNow: false));
 
     return AppServices(
-      db: openDb,
+      db: database,
       tokens: tokens,
       api: api,
       notifications: notifications,
