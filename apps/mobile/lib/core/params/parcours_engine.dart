@@ -1,0 +1,1896 @@
+// Pure Dart — no Flutter imports. Contract: packages/params/ENGINES.md §9 (D-17 P-1 to P-12, ADR-023).
+// Twin of apps/api/src/params/engine/parcours.ts: both pass packages/params/vectors/parcours.json (RG-PAR-02); the
+// architect's oracle tests/contract/parcours/lib/parcours-oracle.mjs is the reference of behaviour (it prevails over
+// the prose in case of doubt) and test/engines/parcours_test.dart compares this engine to it on a generated corpus.
+//
+// No species, no country, no I/O, no clock ("today" is an input), deterministic: same inputs, same outputs, no random
+// identifier. Inputs and outputs are JSON-shaped values (maps, lists, strings, numbers) exactly as stored and synced;
+// a missing key and a `null` value are told apart where the contract does (JS `undefined` / `null`).
+// Business dates `YYYY-MM-DD` in the country time zone, whole UTC days, never DateTime.parse (expr/dates.dart).
+library;
+
+import 'expr/dates.dart' show civilFromDays, daysFromCivil;
+
+/// Limits of ENGINES.md §9.15.
+const int kParcoursMaxOccurrences = 10000;
+const int _maxSafe = 9007199254740991;
+
+/// Closed list of task statuses (D-17 P-10), in report order.
+const List<String> kParcoursTaskStatuses = [
+  'a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', //
+  'sans_objet',
+];
+
+/// Closed list of reasons for a postponement or a cancellation (SEC-PARC-38).
+const List<String> kParcoursReasons = [
+  'lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', //
+  'meteo', 'deja_fait_ailleurs', 'autre',
+];
+
+/// A structural error of a parcours: [path] in the document and [code] (ENGINES.md §9.2).
+class ParcoursIssue {
+  const ParcoursIssue(this.path, this.code);
+  final String path;
+  final String code;
+
+  Map<String, dynamic> toJson() => {'path': path, 'code': code};
+}
+
+// ---- JSON value helpers (JavaScript semantics where the contract relies on them) --------------------------------------
+
+/// Marker of a missing key (JS `undefined`), distinct from an explicit `null`.
+class _Undefined {
+  const _Undefined();
+}
+
+const Object _u = _Undefined();
+
+final RegExp _snake = RegExp(r'^[a-z0-9_]{1,50}$');
+final RegExp _perso = RegExp(r'^f_[a-z0-9_]{1,48}$');
+final RegExp _dateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+final RegExp _instantRe = RegExp(r'^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$');
+final RegExp _currencyRe = RegExp(r'^[A-Z]{3}$');
+final RegExp _rangeRe = RegExp(r'^([\^~=]?)(\d+)\.(\d+)\.(\d+)$');
+final RegExp _versionRe = RegExp(r'^(\d+)\.(\d+)\.(\d+)$');
+
+bool _isNum(Object? v) => v is num && v.isFinite;
+bool _isInt(Object? v) => v is int || (v is double && v.isFinite && v == v.truncateToDouble());
+bool _isSnake(Object? v) => v is String && _snake.hasMatch(v);
+
+/// Value of [k] in [o], or [_u] when [o] is not an object or has no such key.
+Object? _g(Object? o, String k) => o is Map && o.containsKey(k) ? o[k] : _u;
+
+/// Value of [k] in [o], `null` when missing (JS `o?.k ?? null` reading).
+Object? _v(Object? o, String k) {
+  final x = _g(o, k);
+  return identical(x, _u) ? null : x;
+}
+
+bool _own(Object? o, String k) => o is Map && o.containsKey(k);
+
+int _int(Object? v) => (v as num).toInt();
+
+/// JS truthiness.
+bool _truthy(Object? v) {
+  if (v == null || identical(v, _u) || v == false) return false;
+  if (v is num) return v != 0 && !v.isNaN;
+  if (v is String) return v.isNotEmpty;
+  return true;
+}
+
+/// JS strict equality on JSON values (objects by identity).
+bool _same(Object? a, Object? b) {
+  if (identical(a, _u) || identical(b, _u)) return identical(a, b);
+  if (a == null || b == null) return a == null && b == null;
+  if (a is num && b is num) return a == b;
+  if (a is String && b is String) return a == b;
+  if (a is bool && b is bool) return a == b;
+  return identical(a, b);
+}
+
+bool _listHas(Object? list, Object? v) => list is List && list.any((x) => _same(x, v));
+
+/// JS ToNumber of a JSON value (NaN for objects and missing values).
+double _num(Object? v) {
+  if (v is num) return v.toDouble();
+  if (v == null) return 0;
+  if (v is bool) return v ? 1 : 0;
+  if (v is String) {
+    final s = v.trim();
+    return s.isEmpty ? 0 : (double.tryParse(s) ?? double.nan);
+  }
+  if (v is List) return v.isEmpty ? 0 : (v.length == 1 ? _num(_str(v.first)) : double.nan);
+  return double.nan;
+}
+
+bool _lt(Object? a, Object? b) => _num(a) < _num(b);
+bool _gt(Object? a, Object? b) => _num(a) > _num(b);
+
+/// JS number formatting (integers without a decimal part).
+String _numStr(num n) => n is double && n.isFinite && n == n.truncateToDouble() && n.abs() < 1e21 ? n.toInt().toString() : n.toString();
+
+/// JS String() of a JSON value.
+String _str(Object? v) {
+  if (identical(v, _u)) return 'undefined';
+  if (v == null) return 'null';
+  if (v is String) return v;
+  if (v is num) return _numStr(v);
+  if (v is bool) return v.toString();
+  if (v is List) return v.map((x) => x == null ? '' : _str(x)).join(',');
+  return '[object Object]';
+}
+
+String _jsonStr(String s) {
+  final b = StringBuffer('"');
+  for (final c in s.codeUnits) {
+    if (c == 0x22) {
+      b.write(r'\"');
+    } else if (c == 0x5c) {
+      b.write(r'\\');
+    } else if (c == 0x0a) {
+      b.write(r'\n');
+    } else if (c == 0x0d) {
+      b.write(r'\r');
+    } else if (c == 0x09) {
+      b.write(r'\t');
+    } else if (c == 0x08) {
+      b.write(r'\b');
+    } else if (c == 0x0c) {
+      b.write(r'\f');
+    } else if (c < 0x20) {
+      b.write('\\u${c.toRadixString(16).padLeft(4, '0')}');
+    } else {
+      b.writeCharCode(c);
+    }
+  }
+  b.write('"');
+  return b.toString();
+}
+
+/// Canonical form (sorted keys) used to compare values of a `bornee` policy.
+String _canon(Object? v) {
+  if (v is List) return '[${v.map(_canon).join(',')}]';
+  if (v is Map) {
+    final keys = v.keys.map((k) => k as String).toList()..sort();
+    return '{${keys.map((k) => '${_jsonStr(k)}:${_canon(v[k])}').join(',')}}';
+  }
+  if (identical(v, _u)) return 'undefined';
+  if (v is String) return _jsonStr(v);
+  if (v is num) return v.isFinite ? _numStr(v) : 'null';
+  return _str(v);
+}
+
+/// Deep copy of a JSON value into mutable maps and lists.
+Object? _clone(Object? v) {
+  if (v is Map) return <String, dynamic>{for (final e in v.entries) e.key as String: _clone(e.value)};
+  if (v is List) return <dynamic>[for (final x in v) _clone(x)];
+  return v;
+}
+
+/// `dec(v, n)`: a finite number with at most [n] decimals.
+bool _dec(Object? v, int n) {
+  if (!_isNum(v)) return false;
+  final x = (v as num) * _pow10(n);
+  return (x - _jsRound(x)).abs() < 1e-6;
+}
+
+num _pow10(int n) => n == 3 ? 1000 : n == 2 ? 100 : n == 1 ? 10 : 1;
+
+/// JS Math.round (half towards +infinity).
+int _jsRound(num x) {
+  final f = x.floorToDouble();
+  return (x - f >= 0.5 ? f + 1 : f).toInt();
+}
+
+/// Half-up rounding of n / d (d > 0), floor computed as in the contract (IEEE division then floor).
+int _roundDiv(int n, int d) {
+  final q = (n / d).floor();
+  final r = n - q * d;
+  return 2 * r >= d ? q + 1 : q;
+}
+
+int _roundDivSigned(int n, int d) => n < 0 ? -_roundDiv(-n, d) : _roundDiv(n, d);
+
+int? _mul(int a, int b) => a != 0 && b > (_maxSafe / a).floor() ? null : a * b;
+
+// ---- Business dates ---------------------------------------------------------------------------------------------------
+
+/// Day number (days from 1970-01-01) of a strict `YYYY-MM-DD`, or null.
+int? parcoursDayNumber(Object? s) {
+  if (s is! String) return null;
+  final m = _dateRe.firstMatch(s);
+  if (m == null) return null;
+  final y = int.parse(m[1]!);
+  final mo = int.parse(m[2]!);
+  final d = int.parse(m[3]!);
+  if (mo < 1 || mo > 12 || d < 1) return null;
+  final leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+  const dim = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (d > (mo == 2 && leap ? 29 : dim[mo - 1])) return null;
+  return daysFromCivil(y, mo, d);
+}
+
+/// `YYYY-MM-DD` of a day number.
+String parcoursDateOf(int n) => civilFromDays(n);
+
+/// Normalised UTC instant `YYYY-MM-DDTHH:MM:SS.fffZ` (comparable as text), or null.
+String? _instantKey(Object? s) {
+  if (s is! String) return null;
+  final m = _instantRe.firstMatch(s);
+  if (m == null || parcoursDayNumber(m[1]) == null) return null;
+  if (int.parse(m[2]!) > 23 || int.parse(m[3]!) > 59 || int.parse(m[4]!) > 59) return null;
+  return '${m[1]}T${m[2]}:${m[3]}:${m[4]}.${(m[5] ?? '').padRight(3, '0')}Z';
+}
+
+Map<String, dynamic> _fail(String error) => {'ok': false, 'error': error};
+
+// ---- §9.2 Structure -------------------------------------------------------------------------------------------------------
+
+class _Phase {
+  _Phase(this.from, this.to);
+  final int from;
+  final int to;
+}
+
+class _Info {
+  final Map<String, _Phase> phases = {};
+  final Set<String> phaseCodes = {};
+  final Map<String, Map> params = {};
+  final Set<String> kpis = {};
+  final Set<String> codes = {};
+}
+
+class _Analysis {
+  _Analysis(this.errors, this.info);
+  final List<ParcoursIssue> errors;
+  final _Info info;
+}
+
+bool _windowOk(Object? w) {
+  if (w is! Map) return false;
+  final b = w['before_days'];
+  final a = w['after_days'];
+  return _isInt(b) && _isInt(a) && (b as num) >= 0 && (b) <= 365 && (a as num) >= 0 && a <= 365;
+}
+
+_Analysis _analyse(Object? doc) {
+  final errors = <ParcoursIssue>[];
+  final info = _Info();
+  void e(String path, String code) => errors.add(ParcoursIssue(path, code));
+  if (doc is! Map) return _Analysis([const ParcoursIssue('', 'not_object')], info);
+
+  final dd = doc['duration_days'];
+  final int? duration = _isInt(dd) && (dd as num) >= 1 && dd <= 3650 ? _int(dd) : null;
+  if (duration == null) e('duration_days', 'duration_invalid');
+  final leadRaw = doc['lead_days'];
+  final Object lead = leadRaw ?? 0;
+  final int first = _isInt(lead) && (lead as num) >= 0 && lead <= 90 ? -_int(lead) : 0;
+  if (first == 0 && !(lead is num && lead == 0)) e('lead_days', 'lead_days_invalid');
+  final int last = duration == null ? 3649 : duration - 1;
+
+  List? list(String name, int max) {
+    final v = doc[name];
+    if (v == null) return const [];
+    if (v is! List || v.length > max) {
+      e(name, '${name}_invalid');
+      return null;
+    }
+    return v;
+  }
+
+  // phases
+  final phases = doc['phases'];
+  if (phases is! List || phases.isEmpty || phases.length > 60) {
+    e('phases', 'phases_invalid');
+  } else {
+    var prevTo = first - 1;
+    var prevOk = true;
+    for (var i = 0; i < phases.length; i++) {
+      final p = phases[i];
+      final at = 'phases[$i]';
+      if (p is! Map) {
+        e(at, 'phase_invalid');
+        prevOk = false;
+        continue;
+      }
+      final code = p['code'];
+      var codeOk = _isSnake(code);
+      if (!codeOk) {
+        e('$at.code', 'phase_code_invalid');
+      } else if (info.phaseCodes.contains(code)) {
+        e('$at.code', 'phase_duplicate');
+        codeOk = false;
+      } else {
+        info.phaseCodes.add(code as String);
+      }
+      final f = p['from_day'];
+      final t = p['to_day'];
+      final bounds = _isInt(f) && _isInt(t) && (f as num) >= first && f <= (t as num) && t <= 3649;
+      if (!bounds) {
+        e(at, 'phase_bounds');
+        prevOk = false;
+        continue;
+      }
+      if (prevOk && _int(f) != prevTo + 1) e('$at.from_day', 'phase_gap');
+      if (codeOk) info.phases[code as String] = _Phase(_int(f), _int(t));
+      prevTo = _int(t);
+      prevOk = true;
+    }
+    final lp = phases.last;
+    if (duration != null && lp is Map && _isInt(lp['to_day']) && _int(lp['to_day']) != duration - 1) e('phases', 'phase_end');
+  }
+
+  // params (pre-pass: their validity is needed by tasks and budget, reported in their order below)
+  final paramErrors = <ParcoursIssue>[];
+  final rawParams = doc['params'];
+  final List? params = rawParams == null ? const [] : (rawParams is List && rawParams.length <= 50 ? rawParams : null);
+  if (params != null) {
+    final seen = <String>{};
+    for (var i = 0; i < params.length; i++) {
+      final p = params[i];
+      final at = 'params[$i]';
+      void pe(String path, String code) => paramErrors.add(ParcoursIssue(path, code));
+      if (p is! Map) {
+        pe(at, 'param_invalid');
+        continue;
+      }
+      final code = p['code'];
+      if (!_isSnake(code)) {
+        pe('$at.code', 'param_code_invalid');
+        continue;
+      }
+      if (seen.contains(code)) {
+        pe('$at.code', 'param_duplicate');
+        continue;
+      }
+      seen.add(code as String);
+      final n0 = paramErrors.length;
+      final type = p['type'];
+      final def = _g(p, 'default');
+      final mn = _g(p, 'min');
+      final mx = _g(p, 'max');
+      if (type != 'integer' && type != 'decimal' && type != 'money' && type != 'choice') {
+        pe('$at.type', 'param_type_invalid');
+      } else if (type == 'integer') {
+        if (!(_isInt(def) && _isInt(mn) && _isInt(mx) && (mn as num) <= (def as num) && def <= (mx as num))) pe(at, 'param_bounds');
+      } else if (type == 'decimal') {
+        if (!(_dec(def, 3) && _dec(mn, 3) && _dec(mx, 3) && (mn as num) <= (def as num) && def <= (mx as num))) pe(at, 'param_bounds');
+      } else if (type == 'choice') {
+        final vs = p['values'];
+        final ok = vs is List &&
+            vs.isNotEmpty &&
+            vs.every(_isSnake) &&
+            vs.toSet().length == vs.length &&
+            _listHas(vs, def);
+        if (!ok) pe(at, 'param_values');
+      } else {
+        final bc = p['by_currency'];
+        final ok = bc is Map &&
+            bc.isNotEmpty &&
+            bc.entries.every((en) {
+              final m = en.value;
+              if (!_currencyRe.hasMatch(en.key as String) || m is! Map) return false;
+              final d = _g(m, 'default');
+              if (!(_isInt(d) && (d as num) >= 0)) return false;
+              final a = _g(m, 'min');
+              final b = _g(m, 'max');
+              return (identical(a, _u) || (_isInt(a) && (a as num) >= 0 && a <= d)) &&
+                  (identical(b, _u) || (_isInt(b) && (b as num) >= d));
+            });
+        if (!ok) pe(at, 'param_money');
+      }
+      final adj = p['adjustable'];
+      if (adj is! bool) {
+        pe('$at.adjustable', 'param_adjustable_invalid');
+      } else if (adj && p['sanitary'] == true) {
+        pe('$at.adjustable', 'param_sanitary_adjustable');
+      }
+      if (paramErrors.length == n0) info.params[code] = p;
+    }
+  }
+
+  // tasks
+  final tasks = list('tasks', 1000);
+  if (tasks != null) {
+    for (var i = 0; i < tasks.length; i++) {
+      final t = tasks[i];
+      final at = 'tasks[$i]';
+      if (t is! Map) {
+        e(at, 'task_invalid');
+        continue;
+      }
+      final code = t['code'];
+      if (!_isSnake(code)) {
+        e('$at.code', 'task_code_invalid');
+        continue;
+      }
+      if ((code as String).startsWith('f_')) {
+        e('$at.code', 'task_code_reserved');
+        continue;
+      }
+      if (info.codes.contains(code)) {
+        e('$at.code', 'task_duplicate');
+        continue;
+      }
+      info.codes.add(code);
+      _Phase? phase;
+      if (t['phase'] != null) {
+        final ph = t['phase'];
+        if (ph is! String || !info.phaseCodes.contains(ph)) {
+          e('$at.phase', 'task_phase_unknown');
+        } else {
+          phase = info.phases[ph];
+        }
+      }
+      bool has(String k) => t[k] != null;
+      final kinds = ['day', 'day_param', 'every_days'].where(has).length;
+      if (kinds != 1 || (!has('every_days') && (has('from_day') || has('to_day')))) {
+        e(at, 'task_schedule');
+      } else if (has('day')) {
+        final d = t['day'];
+        if (!_isInt(d) || (d as num) < first || d > last) {
+          e('$at.day', 'task_day_invalid');
+        } else if (phase != null && (d < phase.from || d > phase.to)) {
+          e('$at.day', 'task_day_outside_phase');
+        }
+      } else if (has('day_param')) {
+        final dp = t['day_param'];
+        final p = dp is String ? info.params[dp] : null;
+        if (p == null || p['type'] != 'integer' || (p['min'] as num) < first || (p['max'] as num) > last) {
+          e('$at.day_param', 'task_day_param_invalid');
+        } else if (phase != null && ((p['min'] as num) < phase.from || (p['max'] as num) > phase.to)) {
+          e('$at.day_param', 'task_day_outside_phase');
+        }
+      } else {
+        final ev = t['every_days'];
+        if (!_isInt(ev) || (ev as num) < 1 || ev > 365) e('$at.every_days', 'task_every_invalid');
+        final Object? from = has('from_day') ? t['from_day'] : (phase != null ? phase.from : first);
+        final Object? to = has('to_day') ? t['to_day'] : (phase != null ? phase.to : last);
+        if (!_isInt(from) ||
+            !_isInt(to) ||
+            (from as num) < first ||
+            from > (to as num) ||
+            to > last ||
+            (phase != null && (from < phase.from || to > phase.to))) {
+          e(at, 'task_range_invalid');
+        }
+      }
+      if (has('window') && !_windowOk(t['window'])) e('$at.window', 'task_window_invalid');
+      if (has('late_limit_days')) {
+        final l = t['late_limit_days'];
+        if (!(_isInt(l) && (l as num) >= 0 && l <= 365)) e('$at.late_limit_days', 'task_late_limit_invalid');
+      }
+      if (has('window_adjust')) {
+        final wa = t['window_adjust'];
+        if (t['critical'] == true || t['sanitary'] == true) {
+          e('$at.window_adjust', 'task_window_adjust_forbidden');
+        } else {
+          final w = t['window'];
+          final Object wb = _v(w, 'before_days') ?? 0;
+          final Object wf = _v(w, 'after_days') ?? 0;
+          final ok = wa is Map &&
+              _isInt(wa['before_max']) &&
+              _isInt(wa['after_max']) &&
+              (wa['before_max'] as num) >= 0 &&
+              (wa['after_max'] as num) >= 0 &&
+              (wa['before_max'] as num) <= 365 &&
+              (wa['after_max'] as num) <= 365 &&
+              _num(wb) <= _num(wa['before_max']) &&
+              _num(wf) <= _num(wa['after_max']);
+          if (!ok) e('$at.window_adjust', 'task_window_adjust_invalid');
+        }
+      }
+    }
+  }
+
+  // health_steps
+  final steps = list('health_steps', 200);
+  if (steps != null) {
+    for (var i = 0; i < steps.length; i++) {
+      final s = steps[i];
+      final at = 'health_steps[$i]';
+      if (s is! Map) {
+        e(at, 'step_invalid');
+        continue;
+      }
+      final code = s['code'];
+      if (!_isSnake(code)) {
+        e('$at.code', 'step_code_invalid');
+        continue;
+      }
+      if (info.codes.contains(code)) {
+        e('$at.code', 'step_duplicate');
+        continue;
+      }
+      info.codes.add(code as String);
+      if (!_isSnake(s['disease'])) e('$at.disease', 'step_disease_invalid');
+      final o = s['offset_days'];
+      if (!_isInt(o) || (o as num) < first || o > last) e('$at.offset_days', 'step_offset_invalid');
+      if (s['window'] != null && !_windowOk(s['window'])) e('$at.window', 'step_window_invalid');
+    }
+  }
+
+  if (params == null) {
+    e('params', 'params_invalid');
+  } else {
+    errors.addAll(paramErrors);
+  }
+
+  // kpis
+  final kpis = list('kpis', 50);
+  if (kpis != null) {
+    final seen = <String>{};
+    for (var i = 0; i < kpis.length; i++) {
+      final k = kpis[i];
+      final at = 'kpis[$i]';
+      if (k is! Map) {
+        e(at, 'kpi_invalid');
+        continue;
+      }
+      final code = k['code'];
+      if (!_isSnake(code)) {
+        e('$at.code', 'kpi_code_invalid');
+        continue;
+      }
+      if (seen.contains(code)) {
+        e('$at.code', 'kpi_duplicate');
+        continue;
+      }
+      seen.add(code as String);
+      final n0 = errors.length;
+      if (!_isSnake(k['kpi'])) e('$at.kpi', 'kpi_ref_invalid');
+      if (k['direction'] != 'max' && k['direction'] != 'min') e('$at.direction', 'kpi_direction_invalid');
+      final hasT = k['target'] != null;
+      final hasC = k['curve'] != null;
+      if (!hasT && !hasC) e(at, 'kpi_target_invalid');
+      if (hasT && !_isNum(k['target'])) e('$at.target', 'kpi_target_invalid');
+      if (hasC) {
+        final c = k['curve'];
+        var ok = c is List && c.length >= 2 && c.length <= 400;
+        if (ok) {
+          for (var j = 0; j < c.length && ok; j++) {
+            final p = c[j];
+            ok = p is Map &&
+                _isInt(p['day']) &&
+                (p['day'] as num) >= first &&
+                (p['day'] as num) <= last &&
+                _isNum(p['value']) &&
+                (j == 0 || (p['day'] as num) > ((c[j - 1] as Map)['day'] as num));
+          }
+        }
+        if (!ok) e('$at.curve', 'kpi_curve_invalid');
+      }
+      final tol = k['tolerance_pct'];
+      if (tol != null && !(_isNum(tol) && (tol as num) >= 0 && tol <= 100)) e('$at.tolerance_pct', 'kpi_tolerance_invalid');
+      if (errors.length == n0) info.kpis.add(code);
+    }
+  }
+
+  // alerts
+  final alerts = list('alerts', 50);
+  if (alerts != null) {
+    final seen = <String>{};
+    for (var i = 0; i < alerts.length; i++) {
+      final a = alerts[i];
+      final at = 'alerts[$i]';
+      if (a is! Map) {
+        e(at, 'alert_invalid');
+        continue;
+      }
+      final code = a['code'];
+      if (!_isSnake(code)) {
+        e('$at.code', 'alert_code_invalid');
+        continue;
+      }
+      if (seen.contains(code)) {
+        e('$at.code', 'alert_duplicate');
+        continue;
+      }
+      seen.add(code as String);
+      final kpi = a['kpi'];
+      if (!(kpi is String && info.kpis.contains(kpi))) e('$at.kpi', 'alert_kpi_unknown');
+      if (!const ['>', '>=', '<', '<='].contains(a['op'])) e('$at.op', 'alert_op_invalid');
+      final hc = a['threshold_curve'] != null;
+      final th = a['threshold'];
+      if (hc == _isNum(th) || (th != null && !_isNum(th))) {
+        e('$at.threshold', 'alert_threshold_invalid');
+      } else if (hc) {
+        final c = a['threshold_curve'];
+        var ok = c is List && c.length >= 2;
+        if (ok) {
+          for (var j = 0; j < c.length && ok; j++) {
+            final p = c[j];
+            ok = p is Map &&
+                _isInt(p['day']) &&
+                _isNum(p['value']) &&
+                (j == 0 || (p['day'] as num) > ((c[j - 1] as Map)['day'] as num));
+          }
+        }
+        if (!ok) e('$at.threshold_curve', 'alert_threshold_invalid');
+      }
+      if (!const ['info', 'attention', 'critique'].contains(a['severity'])) e('$at.severity', 'alert_severity_invalid');
+      final ph = a['phases'];
+      if (ph != null && !(ph is List && ph.isNotEmpty && ph.every((p) => p is String && info.phaseCodes.contains(p)))) {
+        e('$at.phases', 'alert_phase_unknown');
+      }
+    }
+  }
+
+  // budget
+  final blp = doc['budget_loss_param'];
+  final bool? lossOk = blp == null ? null : (blp is String && info.params[blp]?['type'] == 'decimal');
+  if (lossOk == false) e('budget_loss_param', 'budget_loss_param_invalid');
+  final lines = list('budget_lines', 100);
+  if (lines != null) {
+    final seen = <String>{};
+    for (var i = 0; i < lines.length; i++) {
+      final l = lines[i];
+      final at = 'budget_lines[$i]';
+      if (l is! Map) {
+        e(at, 'line_invalid');
+        continue;
+      }
+      final code = l['code'];
+      if (!_isSnake(code)) {
+        e('$at.code', 'line_code_invalid');
+        continue;
+      }
+      if (seen.contains(code)) {
+        e('$at.code', 'line_duplicate');
+        continue;
+      }
+      seen.add(code as String);
+      if (l['kind'] != 'cout' && l['kind'] != 'recette') e('$at.kind', 'line_kind_invalid');
+      final basis = l['basis'];
+      if (!const ['sujet_initial', 'sujet_final', 'lot'].contains(basis)) {
+        e('$at.basis', 'line_basis_invalid');
+      } else if (basis == 'sujet_final' && lossOk != true) {
+        e('$at.basis', 'line_loss_missing');
+      }
+      final hq = l['quantity'] != null;
+      final hp = l['quantity_param'] != null;
+      final qpk = l['quantity_param'];
+      final qp = hp && qpk is String ? info.params[qpk] : null;
+      final q = l['quantity'];
+      if (hq == hp ||
+          (hq && !(_dec(q, 3) && (q as num) >= 0 && q <= 1e6)) ||
+          (hp && !(qp != null && (qp['type'] == 'integer' || qp['type'] == 'decimal') && (qp['min'] as num) >= 0))) {
+        e('$at.quantity', 'line_quantity_invalid');
+      }
+      final pp = l['price_param'];
+      if (!(pp is String && info.params[pp]?['type'] == 'money')) e('$at.price_param', 'line_price_invalid');
+    }
+  }
+
+  final ms = list('milestones', 20);
+  final msCodes = <String>{};
+  if (ms != null) {
+    for (var i = 0; i < ms.length; i++) {
+      final m = ms[i];
+      final at = 'milestones[$i]';
+      if (m is! Map || !_isSnake(m['code']) || msCodes.contains(m['code'])) {
+        e(at, 'milestone_invalid');
+        continue;
+      }
+      msCodes.add(m['code'] as String);
+      final d = m['day'];
+      final prev = i > 0 ? ms[i - 1] : null;
+      if (!_isInt(d) ||
+          (d as num) < first ||
+          d > last ||
+          (prev is Map && _isInt(prev['day']) && d <= (prev['day'] as num))) {
+        e('$at.day', 'milestone_day_invalid');
+      }
+      final s = m['max_shift_days'];
+      if (!_isInt(s) || (s as num) < 0 || s > 365) e('$at.max_shift_days', 'milestone_shift_invalid');
+    }
+  }
+  final an = doc['anchor'];
+  if (an != null &&
+      !(an is Map &&
+          (an['type'] == 'debut' ||
+              (an['type'] == 'cible' &&
+                  _isInt(an['target_day']) &&
+                  (an['target_day'] as num) >= first &&
+                  (an['target_day'] as num) <= last)))) {
+    e('anchor', 'anchor_invalid');
+  }
+  final sda = doc['start_date_adjust'];
+  if (sda != null &&
+      !(sda is Map &&
+          _isInt(sda['max_days_before']) &&
+          _isInt(sda['max_days_after']) &&
+          (sda['max_days_before'] as num) >= 0 &&
+          (sda['max_days_before'] as num) <= 30 &&
+          (sda['max_days_after'] as num) >= 0 &&
+          (sda['max_days_after'] as num) <= 90)) {
+    e('start_date_adjust', 'start_adjust_invalid');
+  }
+  return _Analysis(errors, info);
+}
+
+bool _valid(Object? doc) => _analyse(doc).errors.isEmpty;
+
+// ---- §9.3 Resolution -----------------------------------------------------------------------------------------------------
+
+const Set<String> _reserved = {'kind', 'code', 'version', 'level', 'base', 'override', 'param_locks', 'i18n', 'derived_from'};
+
+String? _checkValue(Object? pol, Object? nv, Object? ov, bool hasOld) {
+  if (pol == null || identical(pol, _u)) return null;
+  if (pol is! Map) return 'verrouillee';
+  final p = pol['policy'];
+  if (p == 'libre') return null;
+  if (p == 'verrouillee') return 'verrouillee';
+  if (p == 'ajout_seulement') return 'ajout_seulement';
+  if (p != 'bornee') return 'verrouillee';
+  final values = pol['values'];
+  if (values is List) {
+    final c = _canon(nv);
+    return values.any((x) => _canon(x) == c) ? null : 'bornee';
+  }
+  if (!_isNum(nv)) return 'bornee';
+  final minD = _g(pol, 'min_delta');
+  final maxD = _g(pol, 'max_delta');
+  if (!identical(minD, _u) || !identical(maxD, _u)) {
+    if (!hasOld || !_isNum(ov)) return 'bornee';
+    final d = (nv as num) - (ov as num);
+    return (identical(minD, _u) || d >= _num(minD)) && (identical(maxD, _u) || d <= _num(maxD)) ? null : 'bornee';
+  }
+  final mn = _g(pol, 'min');
+  final mx = _g(pol, 'max');
+  return (identical(mn, _u) || (nv as num) >= _num(mn)) && (identical(mx, _u) || (nv as num) <= _num(mx)) ? null : 'bornee';
+}
+
+/// npm semantics on strict MAJOR.MINOR.PATCH (`^`, `~`, `=` or bare).
+bool parcoursVersionSatisfies(Object? version, Object? range) {
+  final m = _rangeRe.firstMatch(range == null ? '' : _str(range));
+  final n = _versionRe.firstMatch(version == null ? '' : _str(version));
+  if (m == null || n == null) return false;
+  final a = double.parse(m[2]!), b = double.parse(m[3]!), c = double.parse(m[4]!);
+  final x = double.parse(n[1]!), y = double.parse(n[2]!), z = double.parse(n[3]!);
+  final ge = x != a ? x > a : (y != b ? y > b : z >= c);
+  switch (m[1]) {
+    case '^':
+      return a > 0 ? x == a && ge : (b > 0 ? x == 0 && y == b && ge : x == 0 && y == 0 && z == c);
+    case '~':
+      return x == a && y == b && ge;
+    default:
+      return x == a && y == b && z == c;
+  }
+}
+
+bool _windowGuarded(Object? t) => _v(t, 'critical') == true || _v(t, 'sanitary') == true;
+
+/// Entries of a JS object spread (`{...v}`).
+Map<String, dynamic> _spread(Object? v) {
+  if (v is Map) return {for (final e in v.entries) e.key as String: e.value};
+  if (v is List) return {for (var i = 0; i < v.length; i++) '$i': v[i]};
+  if (v is String) return {for (var i = 0; i < v.length; i++) '$i': v[i]};
+  return {};
+}
+
+Object? _find(Object? list, Object? code) {
+  if (list is! List) return null;
+  for (final x in list) {
+    if (_same(_g(x, 'code'), code)) return x;
+  }
+  return null;
+}
+
+// ---- §9.4 Farm adjustments ---------------------------------------------------------------------------------------------
+
+String? _paramValue(Map p, Object? v, String currency) {
+  final type = p['type'];
+  if (type == 'integer') {
+    if (!_isInt(v)) return 'type';
+    return (v as num) >= (p['min'] as num) && v <= (p['max'] as num) ? null : 'hors_bornes';
+  }
+  if (type == 'decimal') {
+    if (!_dec(v, 3)) return 'type';
+    return (v as num) >= (p['min'] as num) && v <= (p['max'] as num) ? null : 'hors_bornes';
+  }
+  if (type == 'choice') {
+    if (v is! String) return 'type';
+    return _listHas(p['values'], v) ? null : 'hors_bornes';
+  }
+  if (v is! Map || !_isInt(v['amount_minor']) || v['currency'] is! String) return 'type';
+  final m = _v(p['by_currency'], currency);
+  if (v['currency'] != currency || m is! Map) return 'devise';
+  final amount = v['amount_minor'] as num;
+  final mx = _g(m, 'max');
+  return amount >= (_v(m, 'min') as num? ?? 0) && (identical(mx, _u) || amount <= _num(mx)) ? null : 'hors_bornes';
+}
+
+Object? _defaultValue(Map p, String currency) {
+  if (p['type'] == 'money') {
+    final m = _v(p['by_currency'], currency);
+    return _truthy(m) ? {'amount_minor': _v(m, 'default'), 'currency': currency} : null;
+  }
+  return _clone(p['default']);
+}
+
+// ---- §9.6 Generation ----------------------------------------------------------------------------------------------------
+
+class _Occ {
+  _Occ(this.seq, this.key, this.code, this.n, this.kind, this.day, this.due, this.ws, this.we, this.before, this.after,
+      this.phase, this.extra);
+  final int seq;
+  final String key;
+  final Object? code;
+  final int n;
+  final String kind;
+  final int day;
+  final int due;
+  final int ws;
+  final int we;
+  final int before;
+  final int after;
+  final String? phase;
+  final _Extra extra;
+}
+
+class _Extra {
+  _Extra({required this.critical, required this.hasCategory, this.category, required this.reminder, required this.ajuste, this.lateLimit});
+  final bool critical;
+  final bool hasCategory;
+  final Object? category;
+  final String reminder;
+  final bool ajuste;
+  final int? lateLimit;
+}
+
+class _TooMany implements Exception {
+  const _TooMany();
+}
+
+class _Enrollment {
+  _Enrollment(this.s, this.sd, this.day0);
+  final int s;
+  final int sd;
+  final int day0;
+}
+
+Object _enrollment(Object? doc, Object? enr) {
+  if (!_valid(doc)) return 'invalid_parcours';
+  final s = parcoursDayNumber(_v(enr, 'start_date'));
+  if (s == null) return 'invalid_date';
+  final Object sd = _v(enr, 'start_day') ?? 0;
+  final d = doc as Map;
+  final lead = d['lead_days'] == null ? 0 : _int(d['lead_days']);
+  if (!_isInt(sd) || (sd as num) < -lead || sd > _int(d['duration_days']) - 1) return 'invalid_start_day';
+  return _Enrollment(s, _int(sd), s - _int(sd));
+}
+
+Map? _phaseAt(Map doc, int d) {
+  for (final p in doc['phases'] as List) {
+    if ((p['from_day'] as num) <= d && d <= (p['to_day'] as num)) return p as Map;
+  }
+  return null;
+}
+
+const List<String> _moments = ['ouverture', 'fermeture', 'retard', 'escalade'];
+
+// ---- Public API ------------------------------------------------------------------------------------------------------------
+
+/// The parcours engine (ENGINES.md §9). Static, pure functions over JSON-shaped values.
+abstract final class ParcoursEngine {
+  /// §9.2 Structural errors, in checking order; empty = valid.
+  static List<ParcoursIssue> parcoursErrors(Object? doc) => _analyse(doc).errors;
+
+  /// §9.3 Global parcours + Structure overlay: generic policies (§1, org level), sanitary tightening (SEC-PARC-36),
+  /// Structure locks that only tighten (SEC-PARC-41). `{ doc, stamp, rejected, base_incompatible }`.
+  static Map<String, dynamic> resolveParcours(Object? globalDoc, Object? overlay) {
+    final g = globalDoc is Map ? globalDoc : const <String, dynamic>{};
+    final out = _clone(g) as Map<String, dynamic>;
+    final rejected = <Map<String, dynamic>>[];
+    String stamp(Map d) => '${_str(_g(d, 'level'))}:${_str(_g(d, 'code'))}@${_str(_g(d, 'version'))}';
+    if (overlay == null) return {'doc': out, 'stamp': stamp(g), 'rejected': rejected, 'base_incompatible': false};
+    final base = _g(overlay, 'base');
+    if (base is! Map || !_same(_g(base, 'code'), _g(g, 'code')) || !parcoursVersionSatisfies(_v(g, 'version'), _v(base, 'version_range'))) {
+      return {'doc': out, 'stamp': stamp(g), 'rejected': rejected, 'base_incompatible': true};
+    }
+    final o = overlay as Map;
+    final ovRaw = g['override'];
+    final Map ov = ovRaw is Map ? ovRaw : const {};
+    Object? pol(String k) => ov.containsKey(k) ? ov[k] : _u;
+    void reject(String property, String reason) => rejected.add({'property': property, 'reason': reason});
+
+    for (final prop in o.keys.cast<String>()) {
+      if (_reserved.contains(prop)) continue;
+      final nv = o[prop];
+      final old = _g(out, prop);
+      final p = pol(prop);
+      if (!identical(p, _u) && p != null && !(p is Map && p['policy'] == 'libre')) {
+        final oldList = old == null || identical(old, _u) ? <dynamic>[] : old;
+        if (p is Map &&
+            p['policy'] == 'ajout_seulement' &&
+            nv is List &&
+            oldList is List &&
+            [...nv, ...oldList].every((x) => x is Map && x['code'] is String)) {
+          final list = oldList;
+          for (final el in nv.cast<Map>()) {
+            final i = list.indexWhere((x) => (x as Map)['code'] == el['code']);
+            if (i < 0) {
+              list.add(_clone(el));
+              continue;
+            }
+            final target = list[i] as Map;
+            for (final f in el.keys.cast<String>()) {
+              if (f == 'code') continue;
+              final fp = ov.containsKey('$prop.$f') ? ov['$prop.$f'] : pol(f);
+              final r = _checkValue(fp, el[f], _g(target, f), target.containsKey(f));
+              if (r != null) {
+                reject('$prop.${el['code']}.$f', r);
+              } else {
+                target[f] = _clone(el[f]);
+              }
+            }
+          }
+          out[prop] = list;
+          continue;
+        }
+        final r = _checkValue(p, nv, old, out.containsKey(prop));
+        if (r != null) {
+          reject(prop, r);
+        } else {
+          out[prop] = _clone(nv);
+        }
+        continue;
+      }
+      final pointed = ov.keys.cast<String>().where((k) {
+        final x = ov[k];
+        return k.startsWith('$prop.') && x != null && !(x is Map && x['policy'] == 'libre');
+      });
+      if (pointed.isNotEmpty && !(nv is Map && old is Map)) {
+        reject(prop, 'verrouillee');
+        continue;
+      }
+      out[prop] = _clone(nv);
+    }
+    final oi = o['i18n'];
+    if (oi is Map) {
+      final cur = out['i18n'];
+      final i18n = cur is Map ? cur : <String, dynamic>{};
+      out['i18n'] = i18n;
+      for (final en in oi.entries) {
+        i18n[en.key] = <String, dynamic>{..._spread(i18n[en.key]), ..._spread(_clone(en.value))};
+      }
+    }
+    // Tightening only for sanitary and critical content (SEC-PARC-36), whatever the policies.
+    for (final listName in const ['tasks', 'health_steps']) {
+      final gl = g[listName];
+      if (gl is! List) continue;
+      final isStep = listName == 'health_steps';
+      for (final gi in gl) {
+        final r = _find(_g(out, listName), _g(gi, 'code'));
+        if (r is! Map) continue;
+        final code = _str(_g(gi, 'code'));
+        if (_v(gi, 'critical') == true && r['critical'] != true) {
+          r['critical'] = true;
+          reject('$listName.$code.critical', 'desserrement');
+        }
+        if (_v(gi, 'sanitary') == true && r['sanitary'] != true) {
+          r['sanitary'] = true;
+          reject('$listName.$code.sanitary', 'desserrement');
+        }
+        if (isStep || _windowGuarded(gi)) {
+          final Object gw = _v(gi, 'window') ?? const {'before_days': 0, 'after_days': 0};
+          final Object rw = r['window'] ?? const {'before_days': 0, 'after_days': 0};
+          if (_gt(_g(rw, 'before_days'), _g(gw, 'before_days')) || _gt(_g(rw, 'after_days'), _g(gw, 'after_days'))) {
+            final gwin = _v(gi, 'window');
+            if (_truthy(gwin)) {
+              r['window'] = _clone(gwin);
+            } else {
+              r.remove('window');
+            }
+            reject('$listName.$code.window', 'desserrement');
+          }
+        }
+      }
+    }
+    // Structure locks for its members (SEC-PARC-41): accepted only if they tighten, each one whole or nothing.
+    final locks = o['param_locks'];
+    for (final lock in locks is List ? locks : const []) {
+      final lockCode = _g(lock, 'code');
+      final prop = 'param_locks.${_str(lockCode)}';
+      final p = _find(out['params'] ?? const [], lockCode);
+      if (p is! Map) {
+        reject(prop, 'inconnu');
+        continue;
+      }
+      final next = _clone(p) as Map<String, dynamic>;
+      final type = p['type'];
+      String? reason;
+      if (_own(lock, 'min')) {
+        final mn = (lock as Map)['min'];
+        if (!_isNum(mn) || type == 'money' || type == 'choice' || _lt(mn, _g(p, 'min')) || _gt(mn, _g(p, 'max'))) {
+          reason = 'desserrement';
+        } else {
+          next['min'] = mn;
+        }
+      }
+      if (reason == null && _own(lock, 'max')) {
+        final mx = (lock as Map)['max'];
+        if (!_isNum(mx) || type == 'money' || type == 'choice' || _gt(mx, _g(p, 'max')) || _lt(mx, _g(next, 'min'))) {
+          reason = 'desserrement';
+        } else {
+          next['max'] = mx;
+        }
+      }
+      if (reason == null && _own(lock, 'value')) {
+        final v = (lock as Map)['value'];
+        bool inRange() => _num(v) >= _num(_g(next, 'min')) && _num(v) <= _num(_g(next, 'max'));
+        final values = p['values'];
+        final ok = type == 'choice'
+            ? (values is List ? _listHas(values, v) : (values is String && values.contains(_str(v))))
+            : type == 'integer'
+                ? _isInt(v) && inRange()
+                : type == 'decimal'
+                    ? _dec(v, 3) && inRange()
+                    : false;
+        if (!ok) {
+          reason = 'desserrement';
+        } else {
+          next['default'] = v;
+          next['adjustable'] = false;
+        }
+      }
+      if (reason == null && _own(lock, 'adjustable')) {
+        if ((lock as Map)['adjustable'] != false) {
+          reason = 'desserrement';
+        } else {
+          next['adjustable'] = false;
+        }
+      }
+      if (reason != null) {
+        reject(prop, reason);
+        continue;
+      }
+      if (_isNum(next['default']) && _isNum(next['min']) && (next['default'] as num) < (next['min'] as num)) next['default'] = next['min'];
+      if (_isNum(next['default']) && _isNum(next['max']) && (next['default'] as num) > (next['max'] as num)) next['default'] = next['max'];
+      next['locked_by_org'] = true;
+      p.addAll(next);
+    }
+    return {
+      'doc': out,
+      'stamp': '${stamp(g)}+org:${_str(_g(o, 'code'))}@${_str(_g(o, 'version'))}',
+      'rejected': rejected,
+      'base_incompatible': false,
+    };
+  }
+
+  /// §9.4 Replays the farm journal (append-only, ordered): each entry accepted or refused, a refusal changes nothing.
+  /// Out-of-bounds values are refused exactly as on the server (SEC-PARC-27, 28); a parameter locked by the Structure
+  /// answers `verrouille_structure` (SEC-PARC-41).
+  static Map<String, dynamic> applyFarmAdjustments(Object? doc, Object? ctx, Object? journal) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    final cur = _v(ctx, 'currency');
+    if (cur is! String || !_currencyRe.hasMatch(cur)) return _fail('invalid_currency');
+    final origin = parcoursDayNumber(_v(ctx, 'start_date'));
+    if (origin == null) return _fail('invalid_date');
+    final d = doc as Map;
+    final c = ctx as Map;
+    final currency = cur;
+    final maxPerso = _isInt(c['max_personal_tasks']) ? _int(c['max_personal_tasks']) : 20;
+    final docParams = (d['params'] as List?) ?? const [];
+    final docTasks = (d['tasks'] as List?) ?? const [];
+    final docSteps = (d['health_steps'] as List?) ?? const [];
+    final params = <String, Map>{for (final p in docParams) p['code'] as String: p as Map};
+    final tasks = <String, Map>{for (final t in docTasks) t['code'] as String: t as Map};
+    final steps = <String>{for (final s in docSteps) s['code'] as String};
+    final last = _int(d['duration_days']) - 1;
+    final values = <String, dynamic>{for (final p in docParams) p['code'] as String: _defaultValue(p as Map, currency)};
+    var start = origin;
+    final windows = <String, dynamic>{};
+    final milestones = <String, dynamic>{};
+    final personal = <Map<String, dynamic>>[];
+    final off = <String>{};
+    final accepted = <String>[];
+    final rejected = <Map<String, dynamic>>[];
+    final adjParams = <String>{};
+    final adjTasks = <String>{};
+    var adjStart = false;
+    final entries = journal is List ? journal : const [];
+    String idOf(Object? x, int i) => _v(x, 'id') is String ? _v(x, 'id') as String : '#$i';
+    Map<String, dynamic>? personalOf(Object? code) {
+      for (final p in personal) {
+        if (_same(p['code'], code)) return p;
+      }
+      return null;
+    }
+
+    final reverted = <int>{};
+    final badRevert = <int>{};
+    for (var i = 0; i < entries.length; i++) {
+      final x = entries[i];
+      if (x is! Map || x['type'] != 'revert') continue;
+      final target = _g(x, 'target');
+      var j = -1;
+      for (var k = 0; k < i; k++) {
+        final y = entries[k];
+        if (y is Map && _same(_g(y, 'id'), target)) {
+          j = k;
+          break;
+        }
+      }
+      if (target is! String || j < 0 || (entries[j] as Map)['type'] == 'revert') {
+        badRevert.add(i);
+      } else {
+        reverted.add(j);
+      }
+    }
+
+    for (var i = 0; i < entries.length; i++) {
+      final x = entries[i];
+      final id = idOf(x, i);
+      void reject(String reason) => rejected.add({'id': id, 'reason': reason});
+      if (x is Map && x['type'] == 'revert') {
+        if (badRevert.contains(i)) {
+          reject('revert_invalide');
+        } else {
+          accepted.add(id);
+        }
+        continue;
+      }
+      if (reverted.contains(i)) continue;
+      if (x is! Map) {
+        reject('type_inconnu');
+        continue;
+      }
+      if (x['id'] is! String) {
+        reject('id_invalide');
+        continue;
+      }
+      final String? reason = switch (x['type']) {
+        'param' => () {
+            final code = x['code'];
+            final p = code is String ? params[code] : null;
+            if (p == null) return 'inconnu';
+            if (p['adjustable'] != true) return _truthy(p['locked_by_org']) ? 'verrouille_structure' : 'non_ajustable';
+            final r = _paramValue(p, _v(x, 'value'), currency);
+            if (r != null) return r;
+            values[code as String] = _clone(x['value']);
+            adjParams.add(code);
+            return null;
+          }(),
+        'start_date' => () {
+            final sda = d['start_date_adjust'];
+            if (sda is! Map) return 'non_ajustable';
+            final firstDone = _instantKey(c['first_realisation_at']);
+            final at = _instantKey(x['at']);
+            if (at == null) return 'type';
+            if (firstDone != null && at.compareTo(firstDone) >= 0) return 'fige';
+            final nd = parcoursDayNumber(x['date']);
+            if (nd == null) return 'type';
+            if (nd - origin < -_int(sda['max_days_before']) || nd - origin > _int(sda['max_days_after'])) return 'hors_bornes';
+            start = nd;
+            adjStart = nd != origin;
+            return null;
+          }(),
+        'task_window' => () {
+            final code = x['task'];
+            final t = code is String ? tasks[code] : null;
+            final pt = personalOf(code);
+            if (t == null && pt == null) return code is String && steps.contains(code) ? 'non_ajustable' : 'inconnu';
+            if (t != null && (_windowGuarded(t) || t['window_adjust'] is! Map)) return 'non_ajustable';
+            final b = x['before_days'];
+            final a = x['after_days'];
+            if (!_isInt(b) || !_isInt(a)) return 'type';
+            final maxB = t != null ? _int((t['window_adjust'] as Map)['before_max']) : 30;
+            final maxA = t != null ? _int((t['window_adjust'] as Map)['after_max']) : 30;
+            if ((b as num) < 0 || (a as num) < 0 || b > maxB || a > maxA) return 'hors_bornes';
+            windows[code as String] = {'before_days': b, 'after_days': a};
+            adjTasks.add(code);
+            return null;
+          }(),
+        'task_add' => () {
+            if (d['allow_personal_tasks'] == false) return 'non_ajustable';
+            final t = x['task'];
+            if (t is! Map || t['code'] is! String || !_perso.hasMatch(t['code'] as String)) return 'type';
+            final label = t['label'];
+            if (label is! String || label.isEmpty || label.length > 280) return 'type';
+            if (personalOf(t['code']) != null) return 'doublon';
+            if (personal.length >= maxPerso) return 'limite';
+            final hd = _isInt(t['day']);
+            final he = _isInt(t['every_days']);
+            if (hd == he || (t.containsKey('day') && !hd) || (t.containsKey('every_days') && !he)) return 'type';
+            if (hd && ((t['day'] as num) < 0 || (t['day'] as num) > last)) return 'hors_bornes';
+            final Object from = t['from_day'] ?? 0;
+            final Object to = t['to_day'] ?? last;
+            if (he) {
+              if (!_isInt(from) || !_isInt(to)) return 'type';
+              final ev = t['every_days'] as num;
+              if (ev < 1 || ev > 365 || (from as num) < 0 || from > (to as num) || to > last) return 'hors_bornes';
+            }
+            if (t.containsKey('window')) {
+              final w = t['window'];
+              if (!(w is Map && _isInt(w['before_days']) && _isInt(w['after_days']))) return 'type';
+            }
+            final w = t['window'];
+            if (_truthy(w)) {
+              final b = (w as Map)['before_days'] as num;
+              final a = w['after_days'] as num;
+              if (b < 0 || a < 0 || b > 30 || a > 30) return 'hors_bornes';
+            }
+            personal.add({
+              'code': t['code'],
+              'label': label,
+              if (hd) 'day': t['day'] else ...{'every_days': t['every_days'], 'from_day': from, 'to_day': to},
+              'window': _clone(w ?? const {'before_days': 0, 'after_days': 0}),
+              'category': _isSnake(t['category']) ? t['category'] : 'autre',
+            });
+            return null;
+          }(),
+        'task_remove' => () {
+            final code = x['code'];
+            final k = personal.indexWhere((y) => _same(y['code'], code));
+            if (k < 0) return code is String && (tasks.containsKey(code) || steps.contains(code)) ? 'non_ajustable' : 'inconnu';
+            personal.removeAt(k);
+            windows.remove(code);
+            off.remove(code);
+            return null;
+          }(),
+        'reminder_off' || 'reminder_on' => () {
+            final code = x['task'];
+            final t = code is String ? tasks[code] : null;
+            final pt = personalOf(code);
+            if (t == null && pt == null) return code is String && steps.contains(code) ? 'non_ajustable' : 'inconnu';
+            if (x['type'] == 'reminder_off') {
+              final rem = t?['reminder'];
+              if (t != null && (t['critical'] == true || _v(rem, 'enabled') != true || _v(rem, 'farm_can_disable') == false)) {
+                return 'non_ajustable';
+              }
+              off.add(code as String);
+              adjTasks.add(code);
+            } else {
+              off.remove(code);
+            }
+            return null;
+          }(),
+        'milestone' => () {
+            final m = _find(d['milestones'] ?? const [], _g(x, 'code'));
+            if (m is! Map) return 'inconnu';
+            final md = parcoursDayNumber(x['date']);
+            if (md == null) return 'type';
+            final expected = start - _num(c['start_day'] ?? 0) + (m['day'] as num);
+            if ((md - expected).abs() > (m['max_shift_days'] as num)) return 'hors_bornes';
+            milestones[m['code'] as String] = x['date'];
+            return null;
+          }(),
+        _ => 'type_inconnu',
+      };
+      if (reason != null) {
+        reject(reason);
+      } else {
+        accepted.add(id);
+      }
+    }
+    return {
+      'ok': true,
+      'values': values,
+      'start_date': parcoursDateOf(start),
+      'windows': windows,
+      'milestones': milestones,
+      'personal_tasks': personal,
+      'reminders_off': off.toList(),
+      'accepted': accepted,
+      'rejected': rejected,
+      'adjusted': {'params': adjParams.toList(), 'tasks': adjTasks.toList(), 'start_date': adjStart},
+    };
+  }
+
+  /// §9.5 Phase of a business date for an enrollment.
+  static Map<String, dynamic> phaseOn(Object? doc, Object? enrollment, Object? date) {
+    final b = _enrollment(doc, enrollment);
+    if (b is String) return _fail(b);
+    final e = b as _Enrollment;
+    final t = parcoursDayNumber(date);
+    if (t == null) return _fail('invalid_date');
+    final d = doc as Map;
+    final day = t - e.day0;
+    final status = t < e.s ? 'avant' : (day >= _int(d['duration_days']) ? 'termine' : 'en_cours');
+    final p = status == 'en_cours' ? _phaseAt(d, day) : null;
+    return {
+      'ok': true,
+      'day': day,
+      'day0_date': parcoursDateOf(e.day0),
+      'status': status,
+      'phase': p?['code'],
+      'phase_index': p == null ? null : (d['phases'] as List).indexOf(p),
+      'day_in_phase': p == null ? null : day - _int(p['from_day']),
+      'days_left_in_phase': p == null ? null : _int(p['to_day']) - day,
+    };
+  }
+
+  /// §9.6 Generates every occurrence (P-10) with its stable key `<code>#<n>`, window and computed status.
+  /// Deterministic and idempotent; order: due date, then generation rank (explicit tie-break, stable at any size).
+  static Map<String, dynamic> generateTasks(Object? doc, Object? enrollment, Object? adj, Object? entries, Object? ctx) {
+    final bx = _enrollment(doc, enrollment);
+    if (bx is String) return _fail(bx);
+    final b = bx as _Enrollment;
+    final today = parcoursDayNumber(_v(ctx, 'today'));
+    if (today == null) return _fail('invalid_date');
+    final closedRaw = _v(enrollment, 'closed_on');
+    final closed = closedRaw == null ? null : parcoursDayNumber(closedRaw);
+    if (closedRaw != null && closed == null) return _fail('invalid_date');
+    final d = doc as Map;
+    final c = ctx as Map;
+    final a = adj is Map ? adj : const <String, dynamic>{};
+    final aValues = a['values'] is Map ? a['values'] as Map : const {};
+    final aWindows = a['windows'] is Map ? a['windows'] as Map : const {};
+    final aMilestones = a['milestones'];
+    final aOff = a['reminders_off'] is List ? a['reminders_off'] as List : const [];
+    final aPersonal = a['personal_tasks'] is List ? a['personal_tasks'] as List : const [];
+    final aAdjParams = _v(a['adjusted'], 'params');
+    final optional = c['optional_statuses'] is List ? c['optional_statuses'] as List : const [];
+    final last = _int(d['duration_days']) - 1;
+    final lead = d['lead_days'] == null ? 0 : _int(d['lead_days']);
+    final phases = d['phases'] as List;
+
+    // Milestones (§9.6): from the planned day of an entered milestone, due dates follow its real date.
+    final ms = <(int, int)>[];
+    for (final m in (d['milestones'] as List?) ?? const []) {
+      final real = parcoursDayNumber(_v(aMilestones, m['code'] as String));
+      if (real != null) ms.add((_int(m['day']), real));
+    }
+    int shift(int day) {
+      var k = 0;
+      for (final (md, real) in ms) {
+        if (md <= day) k = real - (b.day0 + md);
+      }
+      return k;
+    }
+
+    final occ = <_Occ>[];
+    void push(Object? code, String kind, Iterable<int> days, Object? win, _Extra extra) {
+      final before = win == null ? 0 : _int(_v(win, 'before_days') ?? 0);
+      final after = win == null ? 0 : _int(_v(win, 'after_days') ?? 0);
+      var n = 0;
+      for (final day in days) {
+        final rank = n++;
+        if (day < b.sd || day > last) continue;
+        final due = b.day0 + day + shift(day);
+        occ.add(_Occ(occ.length, '${_str(code)}#$rank', code, rank, kind, day, due, due - before, due + after, before, after,
+            _phaseAt(d, day)?['code'] as String?, extra));
+        if (occ.length > kParcoursMaxOccurrences) throw const _TooMany();
+      }
+    }
+
+    Iterable<int> range(int from, int to, int every) sync* {
+      if (every < 1) {
+        if (from <= to) throw const _TooMany();
+        return;
+      }
+      for (var x = from; x <= to; x += every) {
+        yield x;
+      }
+    }
+
+    String reminderOf(Map t, bool critical) {
+      if (_listHas(aOff, t['code']) && !critical) return 'aucun';
+      final rem = t['reminder'];
+      if (_v(rem, 'enabled') == true) return _v(rem, 'channel_class') == 'externe' ? 'externe' : 'app';
+      return critical ? 'app' : 'aucun';
+    }
+
+    try {
+      for (final t in ((d['tasks'] as List?) ?? const []).cast<Map>()) {
+        Map? ph;
+        if (_truthy(t['phase'])) {
+          for (final p in phases) {
+            if (p['code'] == t['phase']) {
+              ph = p as Map;
+              break;
+            }
+          }
+        }
+        final Iterable<int> days;
+        if (_isInt(t['day'])) {
+          days = [_int(t['day'])];
+        } else if (_truthy(t['day_param'])) {
+          final adjusted = aValues[t['day_param']];
+          final p = (d['params'] as List).firstWhere((p) => p['code'] == t['day_param']) as Map;
+          // A forged non-integer value in the local base is ignored (SEC-PARC-28): the parcours default applies.
+          days = [_int(_isInt(adjusted) ? adjusted : p['default'])];
+        } else {
+          days = range(_int(t['from_day'] ?? (ph != null ? ph['from_day'] : -lead)), _int(t['to_day'] ?? (ph != null ? ph['to_day'] : last)),
+              _int(t['every_days']));
+        }
+        final critical = t['critical'] == true;
+        final ll = t['late_limit_days'];
+        push(
+            t['code'],
+            'tache',
+            days,
+            aWindows[t['code']] ?? t['window'],
+            _Extra(
+              critical: critical,
+              hasCategory: t.containsKey('category'),
+              category: t['category'],
+              reminder: reminderOf(t, critical),
+              lateLimit: _isInt(ll) ? _int(ll) : null,
+              ajuste: aWindows.containsKey(t['code']) ||
+                  _listHas(aOff, t['code']) ||
+                  (t.containsKey('day_param') && _listHas(aAdjParams, t['day_param'])),
+            ));
+      }
+      for (final s in ((d['health_steps'] as List?) ?? const []).cast<Map>()) {
+        push(s['code'], 'soin', [_int(s['offset_days'])], s['window'],
+            _Extra(critical: s['critical'] != false, hasCategory: true, category: 'sante', reminder: 'protocole', ajuste: false));
+      }
+      for (final t in aPersonal.whereType<Map>()) {
+        final days = _isInt(t['day']) ? [_int(t['day'])] : range(_int(t['from_day']), _int(t['to_day']), _int(t['every_days']));
+        push(t['code'], 'perso', days, aWindows[t['code']] ?? t['window'],
+            _Extra(critical: false, hasCategory: true, category: t['category'], reminder: _listHas(aOff, t['code']) ? 'aucun' : 'app', ajuste: true));
+      }
+    } on _TooMany {
+      return _fail('too_many_occurrences');
+    }
+    // Explicit tie-break (Dart's List.sort is not stable): due date, then generation rank.
+    occ.sort((x, y) => x.due != y.due ? x.due.compareTo(y.due) : x.seq.compareTo(y.seq));
+
+    final byKey = <String, _Occ>{for (final o in occ) o.key: o};
+    final ignored = <Map<String, dynamic>>[];
+    final orphans = <String>[];
+    final latest = <String, (String, Map)>{};
+    final list = entries is List ? entries : const [];
+    for (var i = 0; i < list.length; i++) {
+      final en = list[i];
+      void ig(String reason) => ignored.add({'index': i, 'reason': reason});
+      if (en is! Map || en['key'] is! String) {
+        ig('cle_invalide');
+        continue;
+      }
+      final at = _instantKey(en['at']);
+      if (at == null) {
+        ig('horodatage_invalide');
+        continue;
+      }
+      final key = en['key'] as String;
+      final o = byKey[key];
+      if (o == null) {
+        if (!orphans.contains(key)) orphans.add(key);
+        continue;
+      }
+      final state = en['state'];
+      if (state == 'fait') {
+        final dd = parcoursDayNumber(en['done_date']);
+        if (dd == null) {
+          ig('date_invalide');
+          continue;
+        }
+        if (dd > today) {
+          ig('date_future');
+          continue;
+        }
+        if (dd < b.s) {
+          ig('avant_demarrage');
+          continue;
+        }
+      } else if (state == 'annule' || state == 'reporte') {
+        if (!kParcoursReasons.contains(en['reason'])) {
+          ig('motif_requis');
+          continue;
+        }
+        if (state == 'annule' && o.extra.critical) {
+          ig('critique');
+          continue;
+        }
+        if (state == 'reporte') {
+          if (!_listHas(optional, 'reportee')) {
+            ig('statut_inactif');
+            continue;
+          }
+          final nd = parcoursDayNumber(en['new_date']);
+          if (nd == null) {
+            ig('date_invalide');
+            continue;
+          }
+          if (o.extra.critical && (nd < o.ws || nd > o.we)) {
+            ig('critique');
+            continue;
+          }
+        }
+      } else {
+        ig('etat_invalide');
+        continue;
+      }
+      final prev = latest[key];
+      if (prev == null || at.compareTo(prev.$1) >= 0) latest[key] = (at, en);
+    }
+
+    final out = <Map<String, dynamic>>[];
+    for (final o in occ) {
+      final x = o.extra;
+      final r = <String, dynamic>{
+        'key': o.key,
+        'code': o.code,
+        'n': o.n,
+        'kind': o.kind,
+        'day': o.day,
+        'due_date': parcoursDateOf(o.due),
+        'window_start': parcoursDateOf(o.ws),
+        'window_end': parcoursDateOf(o.we),
+        'phase': o.phase,
+        'critical': x.critical,
+        if (x.hasCategory) 'category': x.category,
+        'reminder': x.reminder,
+        'ajuste': x.ajuste,
+      };
+      out.add(r);
+      final en = latest[o.key]?.$2;
+      final state = en?['state'];
+      if (state == 'fait') {
+        final snap = en!['window_snapshot'];
+        final snapOk = snap is Map && parcoursDayNumber(snap['start']) != null && parcoursDayNumber(snap['end']) != null;
+        final ws = snapOk ? parcoursDayNumber(snap['start'])! : o.ws;
+        final we = snapOk ? parcoursDayNumber(snap['end'])! : o.we;
+        final dd = parcoursDayNumber(en['done_date'])!;
+        r['done_date'] = en['done_date'];
+        final ecart = dd < ws ? dd - ws : (dd > we ? dd - we : 0);
+        r['ecart_jours'] = ecart;
+        r['status'] = ecart == 0 ? 'realisee_dans_les_delais' : 'realisee_hors_delais';
+        if (x.lateLimit != null && ecart > x.lateLimit!) {
+          r['status'] = 'non_realisee';
+          r['trop_tard'] = true;
+        }
+        continue;
+      }
+      if (state == 'annule') {
+        r['status'] = 'annulee';
+        r['reason'] = en!['reason'];
+        continue;
+      }
+      var ws = o.ws;
+      var we = o.we;
+      var reportee = false;
+      if (state == 'reporte') {
+        final nd = parcoursDayNumber(en!['new_date'])!;
+        ws = nd - o.before;
+        we = nd + o.after;
+        reportee = true;
+        r['reportee'] = true;
+        r['due_date'] = en['new_date'];
+        r['window_start'] = parcoursDateOf(ws);
+        r['window_end'] = parcoursDateOf(we);
+        r['reason'] = en['reason'];
+      }
+      if (closed != null && we >= closed) {
+        r['status'] = 'sans_objet';
+        r['reason'] = 'lot_cloture';
+        continue;
+      }
+      if (c['suspended'] == true && o.kind == 'soin' && ws > today) {
+        r['status'] = 'sans_objet';
+        r['reason'] = 'version_suspendue';
+        continue;
+      }
+      r['status'] = today < ws ? (reportee ? 'reportee' : 'a_venir') : (today <= we ? 'en_cours' : 'non_realisee');
+    }
+    return {'ok': true, 'day0_date': parcoursDateOf(b.day0), 'occurrences': out, 'ignored_entries': ignored, 'orphans': orphans};
+  }
+
+  /// §9.7 Health steps as a `vaccination_protocol` for the reminder engine (§2), reference = start date (day 0).
+  static Map<String, dynamic> healthProtocol(Object? doc, Object? diseases) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    final d = doc as Map;
+    final known = diseases is List ? diseases : null;
+    final steps = <Map<String, dynamic>>[];
+    final ignored = <Map<String, dynamic>>[];
+    for (final s in ((d['health_steps'] as List?) ?? const []).cast<Map>()) {
+      if (known != null && !_listHas(known, s['disease'])) {
+        ignored.add({'step': s['code'], 'reason': 'maladie_inconnue'});
+        continue;
+      }
+      steps.add({
+        'code': s['code'],
+        'disease': s['disease'],
+        'offset_days': s['offset_days'],
+        for (final k in const ['route', 'withdrawal_meat_days', 'withdrawal_eggs_days', 'withdrawal_milk_days'])
+          if (s.containsKey(k)) k: s[k],
+      });
+    }
+    final species = _g(d['subject'], 'species');
+    return {
+      'ok': true,
+      'protocol': {
+        'kind': 'vaccination_protocol',
+        'code': 'parcours.${_str(d['code'])}',
+        if (!identical(species, _u)) 'species': species,
+        'reference': 'start_date',
+        'mandatory': false,
+        'steps': steps,
+        if (d.containsKey('production_type')) 'production_type': d['production_type'],
+      },
+      'ignored': ignored,
+    };
+  }
+
+  /// §9.8 Reminder dates of the task occurrences in `[today, today + 7]` (quotas and quiet hours: the scheduler).
+  static Map<String, dynamic> taskReminders(Object? occurrences, Object? policy, Object? today) {
+    final t = parcoursDayNumber(today);
+    if (t == null) return _fail('invalid_date');
+    final r = _v(policy, 'reminders');
+    final maxRel = _g(_v(policy, 'limits'), 'max_relances_per_task');
+    final out = <(Map<String, dynamic>, int, int, String)>[];
+    final occ = occurrences is List ? occurrences : const [];
+    for (var idx = 0; idx < occ.length; idx++) {
+      final o = occ[idx];
+      if (o is! Map) continue;
+      if (!const ['app', 'externe'].contains(o['reminder']) ||
+          !const ['a_venir', 'en_cours', 'reportee', 'non_realisee'].contains(o['status'])) {
+        continue;
+      }
+      final ws = parcoursDayNumber(o['window_start']);
+      final we = parcoursDayNumber(o['window_end']);
+      if (ws == null || we == null) continue;
+      final cls = o['reminder'] as String;
+      final cand = <(String, int, String)>[('ouverture', ws - _int(_v(r, 'before_open_days') ?? 0), cls)];
+      if (_truthy(_v(r, 'at_close')) && we > ws) cand.add(('fermeture', we, cls));
+      var rel = 0;
+      final acd = _v(r, 'after_close_days');
+      if (_gt(acd, 0) && _lt(rel, maxRel)) {
+        cand.add(('retard', we + _int(acd), cls));
+        rel++;
+      }
+      final esc = _v(r, 'escalation');
+      if (_truthy(esc) && (o['critical'] == true || !_truthy(_v(esc, 'critical_only'))) && _lt(rel, maxRel)) {
+        cand.add(('escalade', we + _int(_v(esc, 'after_close_days') ?? 0), 'externe'));
+        rel++;
+      }
+      final seen = <int>{};
+      for (final (moment, day, klass) in cand) {
+        if (day < t || day > t + 7 || seen.contains(day)) continue;
+        seen.add(day);
+        out.add((
+          {'key': o['key'], 'moment': moment, 'send_date': parcoursDateOf(day), 'channel_class': klass, 'critical': o['critical']},
+          idx,
+          _moments.indexOf(moment),
+          parcoursDateOf(day),
+        ));
+      }
+    }
+    out.sort((x, y) {
+      final c = x.$4.compareTo(y.$4);
+      if (c != 0) return c;
+      return x.$2 != y.$2 ? x.$2.compareTo(y.$2) : x.$3.compareTo(y.$3);
+    });
+    return {'ok': true, 'reminders': [for (final x in out) x.$1]};
+  }
+
+  /// §9.9 Execution report: counts and rates per status, by phase and by category (sorted codes, null phase `_`).
+  static Map<String, dynamic> executionReport(Object? occurrences, Object? policy) {
+    final grave = _v(policy, 'grave_delay_days');
+    final occ = (occurrences is List ? occurrences : const []).whereType<Map>().toList();
+    Map<String, dynamic> metrics(List<Map> list) {
+      final by = <String, dynamic>{for (final s in kParcoursTaskStatuses) s: 0};
+      var lateSum = 0, lateN = 0, crit = 0, g = 0, adj = 0;
+      for (final o in list) {
+        final s = _str(_g(o, 'status'));
+        by[s] = by[s] is int ? (by[s] as int) + 1 : null;
+        final ecart = o['ecart_jours'];
+        if (s == 'realisee_hors_delais' && _gt(ecart, 0)) {
+          lateSum += _int(ecart);
+          lateN++;
+          if (_num(ecart) >= _num(grave)) g++;
+        }
+        if (s == 'non_realisee') {
+          g++;
+          if (_truthy(o['critical'])) crit++;
+        }
+        if (_truthy(o['ajuste'])) adj++;
+      }
+      final den = (by['realisee_dans_les_delais'] as int) + (by['realisee_hors_delais'] as int) + (by['non_realisee'] as int);
+      return {
+        'total': list.length,
+        'by_status': by,
+        'on_time_bp': den != 0 ? _roundDiv(10000 * (by['realisee_dans_les_delais'] as int), den) : null,
+        'late_mean_tenths': lateN != 0 ? _roundDiv(10 * lateSum, lateN) : null,
+        'critical_missed': crit,
+        'grave': g,
+        'adjusted': adj,
+      };
+    }
+
+    Map<String, dynamic> group(String field) {
+      final m = <String, List<Map>>{};
+      for (final o in occ) {
+        final v = o[field];
+        final k = v == null ? '_' : _str(v);
+        (m[k] ??= []).add(o);
+      }
+      final keys = m.keys.toList()..sort();
+      return {for (final k in keys) k: metrics(m[k]!)};
+    }
+
+    return {'ok': true, ...metrics(occ), 'by_phase': group('phase'), 'by_category': group('category')};
+  }
+
+  /// §9.10 Forecast budget in integer minor units of [currency] (never a float amount).
+  static Map<String, dynamic> budget(Object? doc, Object? values, Object? count, Object? currency) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    if (!_isInt(count) || (count as num) < 1 || count > 10000000) return _fail('invalid_count');
+    final d = doc as Map;
+    final n = _int(count);
+    var finalCount = n;
+    final loss = d['budget_loss_param'];
+    if (_truthy(loss)) {
+      final v = _v(values, loss as String);
+      if (!_dec(v, 2) || (v as num) < 0 || v > 100) return _fail('invalid_loss');
+      finalCount = n - _roundDiv(n * _jsRound(v * 100), 10000);
+    }
+    final lines = <Map<String, dynamic>>[];
+    final missing = <Object?>[];
+    var cost = 0, revenue = 0;
+    for (final l in ((d['budget_lines'] as List?) ?? const []).cast<Map>()) {
+      final q = l.containsKey('quantity') ? l['quantity'] : _v(values, _str(l['quantity_param']));
+      if (!_dec(q, 3) || (q as num) < 0) return {'ok': false, 'error': 'invalid_quantity', 'line': l['code']};
+      final qm = _jsRound(q * 1000);
+      final base = l['basis'] == 'sujet_initial' ? n : (l['basis'] == 'sujet_final' ? finalCount : 1);
+      final price = _v(values, _str(l['price_param']));
+      if (price is! Map || price['currency'] != currency || !_isInt(price['amount_minor'])) {
+        lines.add({'code': l['code'], 'kind': l['kind'], 'quantity_milli': qm, 'base_count': base, 'amount_minor': null});
+        missing.add(l['code']);
+        continue;
+      }
+      final a1 = _mul(qm, base);
+      final a2 = a1 == null ? null : _mul(a1, _int(price['amount_minor']));
+      if (a2 == null) return {'ok': false, 'error': 'overflow', 'line': l['code']};
+      final amount = _roundDiv(a2, 1000);
+      if (l['kind'] == 'cout') {
+        cost += amount;
+      } else {
+        revenue += amount;
+      }
+      if (cost > _maxSafe || revenue > _maxSafe) return {'ok': false, 'error': 'overflow', 'line': l['code']};
+      lines.add({'code': l['code'], 'kind': l['kind'], 'quantity_milli': qm, 'base_count': base, 'amount_minor': amount});
+    }
+    final done = missing.isEmpty;
+    final margin = done ? revenue - cost : null;
+    return {
+      'ok': true,
+      'currency': currency,
+      'count': n,
+      'final_count': finalCount,
+      'lines': lines,
+      'missing': missing,
+      'cost_minor': done ? cost : null,
+      'revenue_minor': done ? revenue : null,
+      'margin_minor': margin,
+      'margin_per_subject_minor': done ? _roundDivSigned(margin!, n) : null,
+    };
+  }
+
+  /// §9.11 Target of an indicator on a day: linear interpolation of its curve (bounded at the ends), else `target`.
+  static num? targetOn(Object? kpi, Object? day) {
+    final c = _v(kpi, 'curve');
+    final dd = _num(day);
+    if (c is List && c.length >= 2) {
+      num dayOf(int i) => _num(_v(c[i], 'day'));
+      Object? valueOf(int i) => _v(c[i], 'value');
+      if (dd <= dayOf(0)) return valueOf(0) as num?;
+      if (dd >= dayOf(c.length - 1)) return valueOf(c.length - 1) as num?;
+      for (var i = 0; i < c.length - 1; i++) {
+        if (dd == dayOf(i)) return valueOf(i) as num?;
+        if (dd < dayOf(i + 1)) {
+          final v0 = valueOf(i) as num;
+          final v1 = valueOf(i + 1) as num;
+          return v0 + ((v1 - v0) * ((day as num) - dayOf(i))) / (dayOf(i + 1) - dayOf(i));
+        }
+      }
+    }
+    final t = _v(kpi, 'target');
+    return _isNum(t) ? t as num : null;
+  }
+
+  /// §9.11 Actual against target with a tolerance in percent: atteint, proche, ecart, inconnu.
+  static Map<String, dynamic> compare(Object? direction, Object? tol, Object? target, Object? actual) {
+    if (!_isNum(target) || !_isNum(actual)) return {'status': 'inconnu', 'delta': null};
+    final tg = target as num, ac = actual as num;
+    final m = (tg.abs() * (tol == null ? 0 : _num(tol))) / 100;
+    final delta = ac - tg;
+    if (direction == 'max') return {'status': ac <= tg ? 'atteint' : (ac <= tg + m ? 'proche' : 'ecart'), 'delta': delta};
+    return {'status': ac >= tg ? 'atteint' : (ac >= tg - m ? 'proche' : 'ecart'), 'delta': delta};
+  }
+
+  /// §9.11 Before / now: amelioration, stable, degradation (margin = |before| x tol / 100).
+  static Map<String, dynamic> evolution(Object? direction, Object? tol, Object? before, Object? now) {
+    if (!_isNum(before) || !_isNum(now)) return {'status': 'inconnu', 'delta': null};
+    final b = before as num, n = now as num;
+    final m = (b.abs() * (tol == null ? 0 : _num(tol))) / 100;
+    final delta = n - b;
+    final better = direction == 'max' ? n < b - m : n > b + m;
+    final worse = direction == 'max' ? n > b + m : n < b - m;
+    return {'status': better ? 'amelioration' : (worse ? 'degradation' : 'stable'), 'delta': delta};
+  }
+
+  /// §9.11 One gap per indicator of the parcours; `provisional` while the lot is not closed.
+  static Map<String, dynamic> kpiGaps(Object? doc, Object? day, Object? actuals, Object? closed) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    final gaps = <Map<String, dynamic>>[];
+    for (final k in (((doc as Map)['kpis'] as List?) ?? const []).cast<Map>()) {
+      final target = targetOn(k, day);
+      final av = _v(actuals, k['code'] as String);
+      final actual = _isNum(av) ? av : null;
+      gaps.add({
+        'code': k['code'],
+        'kpi': k['kpi'],
+        'target': target,
+        'actual': actual,
+        ...compare(k['direction'], _v(k, 'tolerance_pct'), target, actual),
+        'provisional': k['provisional'] == true && closed != true,
+      });
+    }
+    return {'ok': true, 'gaps': gaps};
+  }
+
+  /// §9.11 Alerts crossed on a day: alerts without phases or of the current phase (null outside the parcours).
+  static Map<String, dynamic> alertsOn(Object? doc, Object? phase, Object? values, Object? day) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    Object? thr(Map a) => _truthy(a['threshold_curve']) ? targetOn({'curve': a['threshold_curve']}, day) : a['threshold'];
+    bool op(Object? o, num x, Object? y) {
+      if (!_isNum(y)) return false;
+      final t = y as num;
+      return switch (o) { '>' => x > t, '>=' => x >= t, '<' => x < t, '<=' => x <= t, _ => false };
+    }
+
+    final out = <Map<String, dynamic>>[];
+    for (final a in (((doc as Map)['alerts'] as List?) ?? const []).cast<Map>()) {
+      final ph = a['phases'];
+      if (_truthy(ph) && !(phase != null && _listHas(ph, phase))) continue;
+      final v = _v(values, a['kpi'] as String);
+      if (!_isNum(v) || !op(a['op'], v as num, thr(a))) continue;
+      out.add({
+        'code': a['code'],
+        'kpi': a['kpi'],
+        'value': v,
+        'threshold': thr(a),
+        'severity': a['severity'],
+        if (_truthy(a['propose'])) 'propose': a['propose'],
+        if (_truthy(a['blocks'])) 'blocks': a['blocks'],
+      });
+    }
+    return {'ok': true, 'alerts': out};
+  }
+
+  /// §9.12 First date after [start] where the daily temperatures (tenths of a degree) reach [requiredDd].
+  static Map<String, dynamic> degreeDaysEnd(Object? start, Object? requiredDd, Object? temps, Object? referenceC) {
+    final s = parcoursDayNumber(start);
+    if (s == null) return _fail('invalid_date');
+    if (!_dec(requiredDd, 1) || (requiredDd as num) <= 0) return _fail('invalid_required');
+    if (!_dec(referenceC, 1) || (referenceC as num) <= 0) return _fail('invalid_reference');
+    final need = _jsRound(requiredDd * 10);
+    final ref = _jsRound(referenceC * 10);
+    var sum = 0, estimated = 0;
+    for (var day = s + 1; day <= s + 3650; day++) {
+      final v = temps is Map ? temps[parcoursDateOf(day)] : null;
+      final int? t = _dec(v, 1) && (v as num) > 0 && v < 50 ? _jsRound(v * 10) : null;
+      if (t == null) estimated++;
+      sum += t ?? ref;
+      if (sum >= need) return {'ok': true, 'end_date': parcoursDateOf(day), 'days': day - s, 'estimated_days': estimated};
+    }
+    return _fail('too_long');
+  }
+
+  /// §9.13 Target anchor: day 0 = target date - `anchor.target_day`.
+  static Map<String, dynamic> startFromTarget(Object? doc, Object? target) {
+    if (!_valid(doc)) return _fail('invalid_parcours');
+    final an = (doc as Map)['anchor'];
+    if (an is! Map || an['type'] != 'cible') return _fail('not_anchored');
+    final t = parcoursDayNumber(target);
+    if (t == null) return _fail('invalid_date');
+    return {'ok': true, 'start_date': parcoursDateOf(t - _int(an['target_day'])), 'start_day': 0};
+  }
+
+  /// §9.13 End of the withdrawal period: act + max(product notice, parcours floor); neither: null (RG-VEN-02).
+  static Map<String, dynamic> withdrawalUntil(Object? act, Object? productDays, Object? floorDays) {
+    final d = parcoursDayNumber(act);
+    if (d == null) return _fail('invalid_date');
+    bool ok(Object? v) => v == null || (_isInt(v) && (v as num) >= 0 && v <= 3650);
+    if (!ok(productDays) || !ok(floorDays)) return _fail('invalid_days');
+    final ds = [productDays, floorDays].where(_isInt).map(_int).toList();
+    return {'ok': true, 'until': ds.isEmpty ? null : parcoursDateOf(d + ds.reduce(_max))};
+  }
+}
+
+int _max(int a, int b) => a > b ? a : b;
