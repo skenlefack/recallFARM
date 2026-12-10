@@ -170,7 +170,7 @@ test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles
   assert.deepEqual(C.CatalogueEntry.properties.difficulte.oneOf[0].enum, ['facile', 'moyen', 'exigeant']);
   assert.deepEqual(PS.properties.difficulte.enum, ['facile', 'moyen', 'exigeant']);
   assert.equal(PS.properties.difficulty, undefined);
-  assert.deepEqual(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.enum, ['prix_moyens_pays', 'prix_ferme']);
+  assert.deepEqual(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.enum, ['prix_moyens_pays', 'prix_par_defaut', 'prix_ferme']);
   assert.match(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.description, /prix moyens du pays/);
   const att = { validator_display: null, quality: 'veterinaire', validated_at: '2026-12-10T00:00:00Z', content_hash: 'a'.repeat(64) };
   assert.deepEqual(V.errors(att, S('Attestation')), [], 'validateur sans accord : nom nul accepte');
@@ -180,5 +180,16 @@ test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles
   assert.equal(D.ferme.non_realisee, 'Pas faite');
   assert.equal(F['x-media'].proof_photo.max_bytes, 300 * 1024);
   assert.equal(F['x-media'].proof_photo.retention_days, 730);
-  assert.equal(F['x-baseline'].volaille.fields.length, 5);
+  // Contre-relecture v2 point 3 : aucune espece dans le contrat ; la situation de depart est un formulaire de pack.
+  assert.equal(F['x-baseline'].volaille, undefined);
+  assert.match(F['x-baseline'].rule, /farm_baseline du pack filiere/);
+  // Point 7 : les defauts d une devise ne sont pas des prix moyens d un pays.
+  assert.match(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.description, /prix moyens par defaut/);
+  // Point 2 : log_date du mobile = decalage du pays recu avec le manifeste.
+  assert.match(F['x-task-log'].log_date, /manifeste/);
+  const PP = readJson('docs/contracts/schemas/pack-objet-prix-parcours.schema.json');
+  assert.deepEqual(unknownKeywords(PP), []);
+  const VPP = makeValidator(PP);
+  assert.deepEqual(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500, prix_aliment_kg: 330 }, sources: ['releve marche Douala 2026-11'] }), []);
+  assert.ok(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500.5 }, sources: ['x x x'] }).length > 0, 'montant flottant refuse');
 });
