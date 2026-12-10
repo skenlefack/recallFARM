@@ -151,7 +151,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
   const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, ...c }] });
-  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
   assert.ok(V.errors(cell({ masked: false, farms: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
   // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
   assert.ok(V.errors(cell({ masked: true, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
@@ -220,4 +220,15 @@ test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minima
   assert.deepEqual(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM' }, S('AccountHit')), []);
   assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6 90 00 00 01', country: 'CM' }, S('AccountHit')).length > 0, 'numero complet refuse');
   assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM', email: 'a@b.c' }, S('AccountHit')).length > 0, 'e-mail refuse');
+});
+
+test('R-WEB02-04 : libelles resolus dans les reponses, aucun libelle sur une cellule masquee', () => {
+  assert.match(F['x-labels'].masked, /AUCUN libelle/);
+  const cell = (c) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'poulet_chair_45j', ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: 'Poulet de chair' }), S('OrgImpactView')).length > 0, 'libelle sur cellule masquee refuse');
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null, observance_class: 'forte' }), S('OrgImpactView')).length > 0, 'classe d observance sur cellule masquee refusee');
+  assert.deepEqual(V.errors(cell({ masked: false, farms: 6, indicators: [{ kpi: 'mortalite', label: 'Mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration' }], on_time_bp: 7000, parcours_label: 'Poulet de chair en 45 jours' }), S('OrgImpactView')), []);
+  const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ farms: null, masked: true, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
 });
