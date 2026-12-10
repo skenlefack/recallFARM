@@ -51,7 +51,7 @@ class LimitsDto {
   @ApiProperty({ type: QuietHoursDto }) @ValidateNested() @Type(() => QuietHoursDto) quiet_hours: QuietHoursDto;
 }
 
-class MoneyDto {
+class OrgBudgetMoneyDto {
   @ApiProperty() @IsInt() @Min(0) amount_minor: number;
   @ApiProperty({ example: 'XAF' }) @IsString() @Matches(/^[A-Z]{3}$/) currency: string;
 }
@@ -59,7 +59,7 @@ class MoneyDto {
 export class OrgMessagingDto {
   @ApiProperty({ type: RemindersDto }) @ValidateNested() @Type(() => RemindersDto) reminders: RemindersDto;
   @ApiProperty({ type: LimitsDto }) @ValidateNested() @Type(() => LimitsDto) limits: LimitsDto;
-  @ApiPropertyOptional({ type: MoneyDto, nullable: true }) @IsOptional() @ValidateNested() @Type(() => MoneyDto) monthly_budget?: MoneyDto | null;
+  @ApiPropertyOptional({ type: OrgBudgetMoneyDto, nullable: true }) @IsOptional() @ValidateNested() @Type(() => OrgBudgetMoneyDto) monthly_budget?: OrgBudgetMoneyDto | null;
 }
 
 /** Structure views of the breeding paths (docs/contracts/parcours.openapi.json: Impact_org, Adjustments_org, OrgMessaging_get, OrgMessaging_put). */

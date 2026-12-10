@@ -4821,6 +4821,32 @@
         ],
         "type": "object"
       },
+      "EscalationDto": {
+        "properties": {
+          "after_close_days": {
+            "type": "number"
+          },
+          "critical_only": {
+            "type": "boolean"
+          },
+          "to": {
+            "items": {
+              "enum": [
+                "organisation",
+                "veterinaire"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "after_close_days",
+          "to",
+          "critical_only"
+        ],
+        "type": "object"
+      },
       "ExpenseDto": {
         "properties": {
           "amount": {
@@ -5772,6 +5798,27 @@
         ],
         "type": "object"
       },
+      "LimitsDto": {
+        "properties": {
+          "external_per_farm_day": {
+            "maximum": 2,
+            "type": "number"
+          },
+          "max_relances_per_task": {
+            "maximum": 3,
+            "type": "number"
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHoursDto"
+          }
+        },
+        "required": [
+          "external_per_farm_day",
+          "max_relances_per_task",
+          "quiet_hours"
+        ],
+        "type": "object"
+      },
       "LinkInvalidErrorView": {
         "description": "Une seule regle pour un lien inconnu, expire, deja utilise ou revoque. Message : « Ce lien n est plus valable. Si vous avez deja confirme, connectez-vous. Sinon, demandez-en un nouveau. »",
         "properties": {
@@ -6066,6 +6113,44 @@
             "uniqueItems": true
           }
         },
+        "type": "object"
+      },
+      "OrgBudgetMoneyDto": {
+        "properties": {
+          "amount_minor": {
+            "type": "number"
+          },
+          "currency": {
+            "example": "XAF",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "OrgMessagingDto": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/LimitsDto"
+          },
+          "monthly_budget": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrgBudgetMoneyDto"
+              }
+            ]
+          },
+          "reminders": {
+            "$ref": "#/components/schemas/RemindersDto"
+          }
+        },
+        "required": [
+          "reminders",
+          "limits"
+        ],
         "type": "object"
       },
       "OtpRequestDto": {
@@ -7352,6 +7437,23 @@
         ],
         "type": "object"
       },
+      "QuietHoursDto": {
+        "properties": {
+          "from": {
+            "example": "20:00",
+            "type": "string"
+          },
+          "to": {
+            "example": "07:00",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "ReasonDto": {
         "properties": {
           "reason": {
@@ -7890,6 +7992,32 @@
         "required": [
           "id",
           "error"
+        ],
+        "type": "object"
+      },
+      "RemindersDto": {
+        "properties": {
+          "after_close_days": {
+            "type": "number"
+          },
+          "at_close": {
+            "type": "boolean"
+          },
+          "before_open_days": {
+            "type": "number"
+          },
+          "escalation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EscalationDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "before_open_days",
+          "at_close",
+          "after_close_days"
         ],
         "type": "object"
       },
@@ -16809,6 +16937,205 @@
             "bearer": []
           }
         ],
+        "tags": [
+          "organisations"
+        ]
+      }
+    },
+    "/v1/organisations/{orgId}/parcours-adjustments": {
+      "get": {
+        "operationId": "Adjustments_org",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": true,
+            "schema": {
+              "example": "2026-Q4",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "parcours",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "accept-language",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ajustements des membres : agreges (instantane), ou par ferme sous consentement et dans le farmer_scope d un agent",
+        "tags": [
+          "organisations"
+        ]
+      }
+    },
+    "/v1/organisations/{orgId}/parcours-impact": {
+      "get": {
+        "operationId": "Impact_org",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": true,
+            "schema": {
+              "example": "2026-Q4",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "speculation",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "accept-language",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Apport agrege pour la Structure (k >= 5 fermes consentantes), lu dans les instantanes nocturnes",
+        "tags": [
+          "organisations"
+        ]
+      }
+    },
+    "/v1/organisations/{orgId}/parcours-messaging": {
+      "get": {
+        "operationId": "OrgMessaging_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "example": "2026-12",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Messages et quotas de la Structure : regles, plafonds P-12, consommation et cout du mois",
+        "tags": [
+          "organisations"
+        ]
+      },
+      "put": {
+        "operationId": "OrgMessaging_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgMessagingDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ecrit task_tracking_policy dans le BROUILLON du pack org (publication par le studio des packs)",
         "tags": [
           "organisations"
         ]
