@@ -46,11 +46,30 @@ Future<GoRouter> pumpBar(
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.reset);
   final rootKey = GlobalKey<NavigatorState>();
+  final modals = RfModalObserver();
   Widget stub(GoRouterState s) => Scaffold(body: Center(child: Text('STUB ${s.uri.path}')));
   final router = GoRouter(
     navigatorKey: rootKey,
+    observers: [modals],
     initialLocation: start,
     routes: [
+      GoRoute(
+        path: '/form',
+        builder: (c, s) => PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            showDialog<void>(
+              context: c,
+              builder: (d) => AlertDialog(
+                title: const Text('Quitter la saisie ?'),
+                actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('Rester'))],
+              ),
+            );
+          },
+          child: const Scaffold(body: TextField(key: Key('champ'))),
+        ),
+      ),
       GoRoute(path: '/header', builder: (c, s) => const Scaffold(body: ScreenHeader(title: 'Titre'))),
       GoRoute(path: '/settings', builder: (c, s) => const SettingsScreen()),
       GoRoute(path: '/:a', builder: (c, s) => stub(s)),
@@ -73,7 +92,7 @@ Future<GoRouter> pumpBar(
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       builder: (context, c) => MediaQuery(
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
-        child: RfTopBarFrame(router: router, navigatorKey: rootKey, child: c!),
+        child: RfTopBarFrame(router: router, navigatorKey: rootKey, modalObserver: modals, child: c!),
       ),
     ),
   ));
@@ -244,6 +263,46 @@ void main() {
     expect(find.byType(IconButton), findsNothing);
     expect(sem('Retour'), findsOneWidget);
     expect(find.text('Titre'), findsOneWidget);
+  });
+
+  barTest('bar back and system back respect PopScope: the confirmation shows, nothing is lost', (t) async {
+    final router = await pumpBar(t, Rig());
+    unawaited(router.push('/form'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('champ')), 'Bande de décembre');
+    await t.tap(sem('Retour'));
+    await t.pumpAndSettle();
+    expect(find.text('Quitter la saisie ?'), findsOneWidget);
+    await t.tap(find.text('Rester'));
+    await t.pumpAndSettle();
+    expect(find.text('Bande de décembre'), findsOneWidget);
+    await t.binding.handlePopRoute(); // Android system back
+    await t.pumpAndSettle();
+    expect(find.text('Quitter la saisie ?'), findsOneWidget);
+    await t.tap(find.text('Rester'));
+    await t.pumpAndSettle();
+    expect(find.text('Bande de décembre'), findsOneWidget);
+  });
+
+  barTest('while a dialog or sheet is open the bar is covered: bell, avatar and sync cannot be tapped', (t) async {
+    final router = await pumpBar(t, Rig(), alerts: [
+      {'id': 'a', 'status': 'ouverte'}
+    ]);
+    unawaited(router.push('/form'));
+    await t.pumpAndSettle();
+    await t.tap(sem('Retour')); // opens the confirmation dialog
+    await t.pumpAndSettle();
+    expect(find.text('Quitter la saisie ?'), findsOneWidget);
+    expect(t.getSemantics(sem('Notifications, 1 à traiter')).owner, isNull,
+        reason: 'detached from the semantics tree under the scrim');
+    await t.tapAt(const Offset(300, 28)); // where the avatar / bell sit
+    await t.pumpAndSettle();
+    expect(find.text('Mon compte et paramètres'), findsNothing);
+    expect(location(router), '/form');
+    await t.tap(find.text('Rester'));
+    await t.pumpAndSettle();
+    expect(t.getSemantics(sem('Notifications, 1 à traiter')).label, 'Notifications, 1 à traiter',
+        reason: 'back to normal once closed');
   });
 
   barTest('hidden on onboarding and on the critical alert', (t) async {

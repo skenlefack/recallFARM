@@ -25,6 +25,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
   final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
   final _messengerKey = GlobalKey<ScaffoldMessengerState>(debugLabel: 'messenger');
   int _shownRevocation = 0;
+  final _modals = RfModalObserver();
   late final GoRouter _router;
   StreamSubscription<String>? _tapSub;
   Timer? _debounce;
@@ -33,7 +34,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
   void initState() {
     super.initState();
     final session = ref.read(sessionProvider);
-    _router = buildRouter(session, _rootKey);
+    _router = buildRouter(session, _rootKey, observers: [_modals]);
     _tapSub = ref.read(notificationServiceProvider).taps.listen((route) {
       if (session.farmId != null) _router.push(route);
     });
@@ -120,6 +121,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
           child: RfTopBarFrame(
             router: _router,
             navigatorKey: _rootKey,
+            modalObserver: _modals,
             child: child ?? const SizedBox.shrink(),
           ),
         );

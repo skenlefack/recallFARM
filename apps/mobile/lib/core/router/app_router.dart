@@ -117,7 +117,8 @@ VoidCallback attachVersionGate(GoRouter router, VersionGate gate, {bool Function
 }
 
 /// [versionGate] defaults to [VersionGate.shared], the instance the API client and the sync engine use.
-GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey, {VersionGate? versionGate}) {
+GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey,
+    {VersionGate? versionGate, List<NavigatorObserver> observers = const []}) {
   final gate = versionGate ?? VersionGate.shared;
   final shellKey = GlobalKey<NavigatorState>(debugLabel: 'shell');
   String? q(GoRouterState s, String name) => s.uri.queryParameters[name];
@@ -241,6 +242,7 @@ GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey, {Ver
     },
     routingConfig: config,
     navigatorKey: rootKey,
+    observers: observers,
     // Cold start of a refused version (stored, also offline): the update screen first.
     initialLocation: gate.mustShow ? updateRequiredPath : '/home',
     refreshListenable: session,
@@ -255,6 +257,7 @@ class _RfGoRouter extends GoRouter {
     required this.onDispose,
     required super.routingConfig,
     super.navigatorKey,
+    super.observers,
     super.initialLocation,
     super.refreshListenable,
   }) : super.routingConfig();
