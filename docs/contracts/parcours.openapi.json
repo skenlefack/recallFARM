@@ -5770,6 +5770,18 @@
        }
       ]
      },
+     "author_name": {
+      "oneOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Nom affiche seulement, jamais de contact ; null sans accord de diffusion pour un appelant de Structure (x-person-names, Q-WEB-PARC-10)."
+     },
      "editors": {
       "type": "array",
       "items": {
@@ -6144,6 +6156,18 @@
       "type": "string",
       "format": "uuid"
      },
+     "actor_name": {
+      "oneOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Nom affiche seulement, jamais de contact ; null sans accord de diffusion pour un appelant de Structure (x-person-names, Q-WEB-PARC-10)."
+     },
      "actor_roles": {
       "type": "array",
       "items": {
@@ -6485,9 +6509,15 @@
       ]
      },
      "base_stamp": {
-      "type": [
-       "string",
-       "null"
+      "oneOf": [
+       {
+        "type": "string",
+        "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+        "description": "Empreinte de la version de base : <level>:<code>@<version>, ex. global:volaille_chair_45j@1.2.0 (x-signature.base_stamp)."
+       },
+       {
+        "type": "null"
+       }
       ]
      },
      "base_incompatible": {
@@ -6497,7 +6527,9 @@
       "$ref": "#/components/schemas/ParcoursDocument"
      },
      "stamp": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\+(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*))?$",
+      "description": "Empreinte resolue (ENGINES.md 9.3) : <level>:<code>@<version>, ou global:<code>@<v>+org:<code>@<v> pour une surcharge."
      },
      "rejected": {
       "type": "array",
@@ -7328,7 +7360,9 @@
       ]
      },
      "stamp": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\+(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*))?$",
+      "description": "Empreinte resolue (ENGINES.md 9.3) : <level>:<code>@<version>, ou global:<code>@<v>+org:<code>@<v> pour une surcharge."
      },
      "derived_from": {
       "oneOf": [
@@ -10012,7 +10046,8 @@
   "envelope": "SignedParcoursEnvelope",
   "canonical": "JSON canonique des packs (cles triees, sans espace, nombres JSON standard) de l enveloppe complete ; Ed25519 par KeysService.signPack (Q-PARC-BE01-04).",
   "who": "MP-PARC-04 signe a la publication et stocke parcours_versions.signature ; le manifeste rend cette signature, ou la recalcule a l identique (Ed25519 deterministe) : les deux doivent etre egales (test e2e).",
-  "surcharge": "base = version globale appariee : celle du catalogue (publiee, compatible) ou celle epinglee par le lot ouvert ; le manifeste liste les deux (Q-PARC-BE01-10)."
+  "surcharge": "base = version globale appariee : celle du catalogue (publiee, compatible) ou celle epinglee par le lot ouvert ; le manifeste liste les deux (Q-PARC-BE01-10).",
+  "base_stamp": "parcours_versions.base_stamp d une surcharge = empreinte de la base resolue a sa publication, format EXACT <level>:<code>@<version> (motif ^(global|org):[a-z0-9_]{1,50}@<semver>$ ; en pratique global:<code>@<version>), sans espace ni zero en tete. L API ferme ne sert l enveloppe signee d une surcharge qu avec la base dont la chaine level + \":\" + code + \"@\" + version est egale octet pour octet a base_stamp. null pour une version sans base (document global, copie). Les champs stamp (OverlayResolution, SignedParcoursEnvelope) suivent ENGINES.md 9.3 : une empreinte, ou global:<code>@<v>+org:<code>@<v>."
  },
  "x-task-log": {
   "namespace": "6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d",
@@ -10145,6 +10180,15 @@
   "console": "statuts du dossier tels quels (a_venir, en_cours, realisee_dans_les_delais, realisee_hors_delais, non_realisee, annulee, sans_objet, reportee)",
   "param_step": "Pas du + / - d un parametre ajustable = champ `step` du parametre dans le document du parcours (schema parcours, entier >= 1, defaut 1) : integer -> unites ; money -> unite mineure de la devise (500 XAF = 500) ; decimal -> milliemes (0,1 = 100). Informatif : seules les bornes min/max font foi (ENGINES.md §9.4).",
   "validator_without_consent": "Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)"
+ },
+ "x-person-names": {
+  "applies_to": [
+   "ParcoursVersionView.author_name",
+   "TransitionRecord.actor_name"
+  ],
+  "content": "Nom affiche seulement (users.display_name, 120 caracteres au plus) ; jamais telephone, e-mail ni autre contact (Q-WEB-PARC-10).",
+  "rule": "Meme minimisation que validator_display (F6, revue MP04) : un appelant de Structure (admin_structure, expert_structure) ne recoit le nom d une personne HORS de sa Structure (equipe de plateforme, expert de plateforme) que si cette personne a donne son accord de diffusion (expert_attestations.display_consent ACTIVE) ; sinon null. Personne de la meme Structure : nom rendu. Appelant de plateforme (param_author, param_publisher, expert_elevage) : nom rendu. Compte supprime ou anonymise : null.",
+  "display_when_null": "Le client affiche le role ou la qualite (actor_roles, « Equipe RecallFarm », « Valide par un veterinaire »), jamais l identifiant."
  },
  "x-labels": {
   "rule": "Les reponses de lecture (catalogue, apport, ajustements de Structure) portent des libelles RESOLUS dans la langue de Accept-Language (repli fr) : parcours = i18n[title_key] du document resolu ; indicateur = i18n[kpi.code] du parcours, sinon i18n du pack qui definit l objet kpi ; parametre = i18n[param.label_key] du parcours ; sinon le code. Le client n a jamais a resoudre une cle.",
