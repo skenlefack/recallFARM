@@ -39,6 +39,9 @@ const { createDataSource, runMigrations } = require('../src/database/data-source
 const { createApp } = require('../src/bootstrap');
 const { runSeed } = require('../src/seed/seed');
 const { ParcoursImpactService } = require('../src/analytics/parcours-impact/parcours-impact.service');
+const { loadFarmInputs, consentingFarms } = require('../src/analytics/parcours-impact/loader');
+const { computeCycle } = require('../src/analytics/parcours-impact/farm-impact');
+const { ParamsService } = require('../src/params/params.service');
 const { ParcoursImpactScheduler } = require('../src/analytics/parcours-impact/parcours-impact.scheduler');
 const { generateTasks, taskLogId } = require('../src/params/engine/parcours');
 const { todayIn, addDays } = require('../src/common/dates');
@@ -620,6 +623,34 @@ describe('kpi_finals (Q-PARC-BE01-02): the Structure reads the values written at
     await svc.run();
     const mort = cell(await rows(org), 'mini')!.indicators!.find((i) => i.kpi === 'mortalite_cumulee')!;
     expect(mort).toMatchObject({ now: 9, contributors: 5 });
+  });
+});
+
+describe('the adjustment journal of a farm reaches the snapshot (R-BB01-02)', () => {
+  it('the loader unfolds the payload: a parameter adjusted by the farm moves the occurrences used by the snapshot', async () => {
+    const org = await newOrg();
+    const [f] = await farmers(org, 1);
+    const enr = (await one(`SELECT id FROM parcours_enrollments WHERE farm_id = $1`, [f.farm])).id;
+    const load = async () => {
+      const farms = (await consentingFarms(ds)).filter((x: { id: string }) => x.id === f.farm);
+      const params = app.get(ParamsService, { strict: false });
+      const inputs = await loadFarmInputs(ds, params, farms, { from: addDays(TODAY, -800), todayOf: async () => ({ today: TODAY, tz: 'Africa/Douala' }) });
+      return inputs[0];
+    };
+    const due = (input: { cycles: unknown[] } & Record<string, unknown>) => computeCycle(input.cycles[0], input).occurrences.find((o: { key: string }) => o.key === 't_param#0').due_date;
+    const before = await load();
+    const base = due(before);
+    await db.query(
+      `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, outcome) VALUES ($1, $2, $3, 'param', '{"code":"p_day","value":9}', $4, $5, 'accepte')`,
+      [randomUUID(), f.farm, enr, `${addDays(TODAY, -39)}T08:00:00.000Z`, f.user],
+    );
+    await db.query(`INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, outcome, reason) VALUES ($1, $2, $3, 'param', '{"code":"p_day","value":6}', $4, $5, 'refuse', 'hors bornes')`, [
+      randomUUID(), f.farm, enr, `${addDays(TODAY, -38)}T08:00:00.000Z`, f.user,
+    ]);
+    const after = await load();
+    expect(after.cycles[0].journal).toHaveLength(1); // the refused entry is not replayed
+    expect(after.cycles[0].journal[0]).toMatchObject({ type: 'param', code: 'p_day', value: 9 });
+    expect(due(after) > base).toBe(true);
   });
 });
 

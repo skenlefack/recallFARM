@@ -86,6 +86,20 @@ describe('computeCycle (P-8, P-10)', () => {
   });
 });
 
+describe('the adjustment journal reaches the engine (R-BB01-02)', () => {
+  const dueOf = (c: CycleInput, key: string) => computeCycle(c, farm([]))!.occurrences.find((o) => o.key === key)!.due_date;
+  it('a parameter adjusted by the farm moves the occurrences that depend on it', () => {
+    const base = dueOf(cycle(), 't_param#0');
+    const adjusted = dueOf(cycle({ journal: [{ id: 'a1', type: 'param', code: 'p_day', value: 9, at: '2026-03-02T08:00:00.000Z', received_at: '2026-03-02T08:00:01.000Z' }] }), 't_param#0');
+    expect(adjusted).not.toBe(base);
+    expect(adjusted > base).toBe(true); // p_day 7 -> 9: two days later
+  });
+  it('the raw stored row (payload still folded) changes nothing: this is the form the loader used to pass', () => {
+    const raw = { id: 'a1', type: 'param', payload: { code: 'p_day', value: 9 }, at: '2026-03-02T08:00:00.000Z', outcome: 'accepte' } as unknown as CycleInput['journal'][number];
+    expect(dueOf(cycle({ journal: [raw] }), 't_param#0')).toBe(dueOf(cycle(), 't_param#0'));
+  });
+});
+
 describe('kpi_finals (Q-PARC-BE01-02, x-impact)', () => {
   it('the values written at closing, keyed by the code of the indicator, win over the expression', () => {
     const r = computeCycle(cycle({ kpi_finals: { k1: 7, k2: 1500 } }), farm([]))!;
