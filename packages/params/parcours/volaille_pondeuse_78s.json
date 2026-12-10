@@ -29,7 +29,8 @@
       "label_key": "jalon.reforme",
       "sources": [
         "lefisk_2026",
-        "estimation_redacteur"
+        "estimation_redacteur",
+        "conversion_mp07"
       ],
       "a_valider": true
     }
@@ -516,6 +517,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "to_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -652,6 +656,11 @@
         "rcp_toltrazuril",
         "acia_amprolium"
       ],
+      "field_sources": {
+        "every_days": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -704,7 +713,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -734,7 +743,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -1136,6 +1145,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -1158,6 +1170,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -1180,6 +1195,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -1202,6 +1220,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -1295,6 +1316,17 @@
         "lohmann_lb_classic_2021",
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "target": [
+          "conversion_mp07"
+        ],
+        "tolerance_pct": [
+          "conversion_mp07"
+        ],
+        "baseline": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1309,6 +1341,17 @@
         "lohmann_lb_classic_2021",
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "target": [
+          "conversion_mp07"
+        ],
+        "tolerance_pct": [
+          "conversion_mp07"
+        ],
+        "baseline": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -1327,6 +1370,11 @@
       "sources": [
         "pack_filiere_volaille"
       ],
+      "field_sources": {
+        "propose": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1338,8 +1386,14 @@
       "propose": "service_request",
       "label_key": "alerte.mortalite_critique",
       "sources": [
-        "estimation_redacteur"
+        "estimation_redacteur",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "propose": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -1373,6 +1427,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "max": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1380,7 +1439,7 @@
       "type": "integer",
       "default": 112,
       "min": 98,
-      "max": 125,
+      "max": 126,
       "adjustable": true,
       "unit": "j",
       "label_key": "param.age_transfert_j",
@@ -1456,9 +1515,19 @@
       "unit": "%",
       "label_key": "param.mortalite_cible_pct",
       "sources": [
-        "lohmann_lb_classic_2021",
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "default": [
+          "conversion_mp07"
+        ],
+        "min": [
+          "conversion_mp07"
+        ],
+        "max": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1527,8 +1596,14 @@
       "label_key": "param.prix_soins_sujet",
       "sources": [
         "lefisk_2026",
-        "estimation_redacteur"
+        "estimation_redacteur",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1544,8 +1619,14 @@
       "adjustable": true,
       "label_key": "param.prix_divers_sujet",
       "sources": [
-        "lefisk_2026"
+        "lefisk_2026",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1563,6 +1644,11 @@
       "sources": [
         "lefisk_2026"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1581,6 +1667,11 @@
         "lefisk_2026",
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1598,6 +1689,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1649,6 +1745,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -1771,7 +1872,8 @@
       "label_key": "budget.vente_oeufs",
       "sources": [
         "lefisk_2026",
-        "estimation_redacteur"
+        "estimation_redacteur",
+        "conversion_mp07"
       ],
       "a_valider": true
     },
@@ -1913,6 +2015,14 @@
       "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
       "year": 2026,
       "note": "Toute valeur citant cette source est une estimation non validee."
+    },
+    {
+      "code": "conversion_mp07",
+      "kind": "autre",
+      "title": "Choix de conversion MP-PARC-07 : valeur absente du contenu, imposee ou derivee par la conversion (ni contenu ni expert)",
+      "publisher": "RecallFarm, moteurs-parametrage",
+      "year": 2026,
+      "note": "Chaque ecart au contenu est consigne dans docs/plan/questions.md (Q-PARC-MP07-01) ; a valider par un expert."
     }
   ],
   "override": {

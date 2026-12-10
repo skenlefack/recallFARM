@@ -32,7 +32,8 @@
       "max_shift_days": 8,
       "label_key": "jalon.saillie",
       "sources": [
-        "msd_vet_manual"
+        "msd_vet_manual",
+        "conversion_mp07"
       ],
       "a_valider": true
     },
@@ -43,7 +44,8 @@
       "label_key": "jalon.mise_bas",
       "sources": [
         "msd_vet_manual",
-        "pack_global_core"
+        "pack_global_core",
+        "conversion_mp07"
       ],
       "a_valider": true
     }
@@ -76,6 +78,11 @@
       "sources": [
         "msd_vet_manual"
       ],
+      "field_sources": {
+        "to_day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -88,6 +95,11 @@
         "msd_vet_manual",
         "pack_global_core"
       ],
+      "field_sources": {
+        "from_day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -190,7 +202,10 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
+        ],
+        "day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -368,6 +383,26 @@
       "a_valider": true
     },
     {
+      "code": "vermifuge_gestation",
+      "every_days": 1,
+      "from_day": 52,
+      "to_day": 77,
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "sanitary": true,
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.vermifuge_gestation",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "a_valider": true
+    },
+    {
       "code": "pesee_lice",
       "every_days": 14,
       "from_day": 13,
@@ -394,6 +429,12 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "from_day": [
+          "conversion_mp07"
+        ],
+        "to_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -758,7 +799,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -778,6 +819,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -795,27 +841,6 @@
       "label_key": "soin.vermifuge_lice_pre",
       "sources": [
         "estimation_redacteur"
-      ],
-      "field_sources": {
-        "window": [
-          "estimation_redacteur"
-        ]
-      },
-      "a_valider": true
-    },
-    {
-      "code": "vermifuge_gestation",
-      "disease": "vermifugation",
-      "offset_days": 52,
-      "window": {
-        "before_days": 2,
-        "after_days": 2
-      },
-      "route": "orale",
-      "stock_item": "vermifuge",
-      "label_key": "soin.vermifuge_gestation",
-      "sources": [
-        "esccap_gl01"
       ],
       "field_sources": {
         "window": [
@@ -1002,6 +1027,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1019,6 +1049,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1036,6 +1071,11 @@
       "sources": [
         "estimation_redacteur"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -1051,8 +1091,14 @@
       "adjustable": true,
       "label_key": "param.frais_portee",
       "sources": [
-        "estimation_redacteur"
+        "estimation_redacteur",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -1220,6 +1266,14 @@
       "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
       "year": 2026,
       "note": "Toute valeur citant cette source est une estimation non validee."
+    },
+    {
+      "code": "conversion_mp07",
+      "kind": "autre",
+      "title": "Choix de conversion MP-PARC-07 : valeur absente du contenu, imposee ou derivee par la conversion (ni contenu ni expert)",
+      "publisher": "RecallFarm, moteurs-parametrage",
+      "year": 2026,
+      "note": "Chaque ecart au contenu est consigne dans docs/plan/questions.md (Q-PARC-MP07-01) ; a valider par un expert."
     }
   ],
   "override": {
@@ -1335,6 +1389,7 @@
       "tache.saillie_2": "Deuxième saillie (48 h après)",
       "tache.echographie": "Échographie de gestation",
       "tache.augmentation_ration": "Augmenter la ration (aliment chiot ou gestation)",
+      "tache.vermifuge_gestation": "Donner le fenbendazole à la lice (chaque jour, jusqu’au 2e jour après la mise bas)",
       "tache.pesee_lice": "Peser la lice et noter son état corporel",
       "tache.radiographie": "Radiographie pour compter les chiots (option)",
       "tache.preparer_caisse": "Installer la caisse de mise bas et le chauffage",
@@ -1352,7 +1407,6 @@
       "tache.cession": "Remettre les chiots et transmettre les dates des prochains vaccins (rage non faite à 8 semaines)",
       "tache.bilan_portee": "Clôturer la portée : nés, sevrés, cédés, marge",
       "soin.vermifuge_lice_pre": "Vermifuger la lice avant les chaleurs",
-      "soin.vermifuge_gestation": "Débuter le fenbendazole quotidien de la lice (jusqu’au 2e jour après la mise bas)",
       "soin.vermifuge_lice_lactation_s2": "Vermifuger la lice avec les chiots (2 semaines)",
       "soin.vermifuge_lice_lactation_s4": "Vermifuger la lice avec les chiots (4 semaines)",
       "soin.vermifuge_lice_lactation_s6": "Vermifuger la lice avec les chiots (6 semaines)",

@@ -51,8 +51,17 @@
       "goal_key": "phase.primovaccination.but",
       "sources": [
         "wsava_2024",
-        "pack_pays_cm"
+        "pack_pays_cm",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "from_day": [
+          "conversion_mp07"
+        ],
+        "to_day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -62,8 +71,17 @@
       "label_key": "phase.jeune",
       "goal_key": "phase.jeune.but",
       "sources": [
-        "wsava_2024"
+        "wsava_2024",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "from_day": [
+          "conversion_mp07"
+        ],
+        "to_day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     },
     {
@@ -74,8 +92,17 @@
       "goal_key": "phase.junior.but",
       "sources": [
         "wsava_2024",
-        "pack_pays_cm"
+        "pack_pays_cm",
+        "conversion_mp07"
       ],
+      "field_sources": {
+        "from_day": [
+          "conversion_mp07"
+        ],
+        "to_day": [
+          "conversion_mp07"
+        ]
+      },
       "a_valider": true
     }
   ],
@@ -221,7 +248,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -243,7 +270,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -284,7 +311,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -305,7 +332,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -326,7 +353,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -470,6 +497,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "to_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -501,6 +531,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "from_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -555,6 +588,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "to_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -637,6 +673,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "from_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -667,6 +706,9 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
+        ],
+        "from_day": [
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -693,7 +735,7 @@
       ],
       "field_sources": {
         "window": [
-          "estimation_redacteur"
+          "conversion_mp07"
         ]
       },
       "a_valider": true
@@ -793,6 +835,14 @@
       "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
       "year": 2026,
       "note": "Toute valeur citant cette source est une estimation non validee."
+    },
+    {
+      "code": "conversion_mp07",
+      "kind": "autre",
+      "title": "Choix de conversion MP-PARC-07 : valeur absente du contenu, imposee ou derivee par la conversion (ni contenu ni expert)",
+      "publisher": "RecallFarm, moteurs-parametrage",
+      "year": 2026,
+      "note": "Chaque ecart au contenu est consigne dans docs/plan/questions.md (Q-PARC-MP07-01) ; a valider par un expert."
     }
   ],
   "override": {

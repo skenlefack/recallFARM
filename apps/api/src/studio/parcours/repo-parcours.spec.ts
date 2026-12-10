@@ -132,3 +132,42 @@ describe('budgets dores des contenus (tolerance 0,5 %)', () => {
     near(b.margin_minor, want.margin);
   });
 });
+
+/** Fidelite aux contenus (revue C3) : ecarts sources par `conversion_mp07`, points releves par la revue. */
+describe('fidelite des parcours aux contenus (revue C3)', () => {
+  const doc = (code: string): Obj => docs.find(([, d]) => d.code === code)![1];
+  const el = (d: Obj, list: string, code: string): Obj => (d[list] as Obj[]).find((x) => x.code === code)!;
+  const param = (d: Obj, code: string): Obj => el(d, 'params', code);
+
+  it.each(docs)('%s : source conversion_mp07 declaree et citee', (_f, d) => {
+    expect((d.sources as Obj[]).some((s) => s.code === 'conversion_mp07')).toBe(true);
+    expect(JSON.stringify({ ...d, sources: [] })).toContain('"conversion_mp07"');
+  });
+
+  it('poulet de chair : controle du delai d attente a vente - 3 (-2/+0), jeune a vente - 1 (sans tolerance), lavage -7/+3', () => {
+    const d = doc('volaille_chair_45j');
+    const sale = param(d, 'age_vente_j').default as number;
+    const ctrl = el(d, 'tasks', 'controle_delai_attente');
+    expect([ctrl.day, ctrl.window, ctrl.field_sources.day]).toEqual([sale - 3, { before_days: 2, after_days: 0 }, ['conversion_mp07']]);
+    const fast = el(d, 'tasks', 'jeune_avant_vente');
+    expect([fast.day, fast.window, fast.field_sources.day]).toEqual([sale - 1, undefined, ['conversion_mp07']]);
+    expect(el(d, 'tasks', 'lavage_desinfection').window).toEqual({ before_days: 7, after_days: 3 });
+    // Pertes prevues : hypothese du contenu (estimation), bornes de conversion.
+    expect([param(d, 'mortalite_cible_pct').sources, param(d, 'mortalite_cible_pct').field_sources]).toEqual([['estimation_redacteur'], { min: ['conversion_mp07'], max: ['conversion_mp07'] }]);
+    // Marek : non critique (option du couvoir), choix source.
+    expect([el(d, 'health_steps', 'marek_j0').critical, el(d, 'health_steps', 'marek_j0').field_sources.critical]).toEqual([false, ['conversion_mp07']]);
+  });
+
+  it('bornes de prix absentes des contenus : citees conversion_mp07', () => {
+    for (const [code, p] of [['volaille_chair_45j', 'prix_soins_sujet'], ['volaille_pondeuse_78s', 'amortissement_cycle'], ['chien_reproduction_portee', 'prix_puce']]) {
+      expect(param(doc(code), p).field_sources).toEqual({ by_currency: ['conversion_mp07'] });
+    }
+  });
+
+  it('reproduction canine : fenbendazole quotidien de S0 + 40 a M0 + 2 (tache recurrente sanitaire)', () => {
+    const d = doc('chien_reproduction_portee');
+    const t = el(d, 'tasks', 'vermifuge_gestation');
+    expect([t.every_days, t.from_day, t.to_day, t.sanitary]).toEqual([1, 52, 77, true]);
+    expect((d.health_steps as Obj[]).some((s) => s.code === 'vermifuge_gestation')).toBe(false);
+  });
+});
