@@ -3725,6 +3725,168 @@
    }
   },
   {
+   "name": "point 1 : tache recurrente sans phase ni from_day avec lead_days 2 : premier jour -2 (un defaut a 0 echoue)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-02-27",
+    "start_day": -2
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-02-27"
+   },
+   "patch": {
+    "lead_days": 2,
+    "phases": [
+     {
+      "code": "prep",
+      "from_day": -2,
+      "to_day": -1
+     },
+     {
+      "code": "a",
+      "from_day": 0,
+      "to_day": 3
+     },
+     {
+      "code": "b",
+      "from_day": 4,
+      "to_day": 9
+     }
+    ],
+    "tasks": [
+     {
+      "code": "t",
+      "every_days": 5,
+      "category": "hygiene"
+     }
+    ],
+    "health_steps": [],
+    "budget_lines": [],
+    "alerts": []
+   },
+   "expected": {
+    "day0_date": "2026-03-01",
+    "count": 3,
+    "order": [
+     "t#0",
+     "t#1",
+     "t#2"
+    ],
+    "by_key": {
+     "t#0": {
+      "day": -2,
+      "due_date": "2026-02-27",
+      "phase": "prep"
+     },
+     "t#1": {
+      "day": 3,
+      "due_date": "2026-03-04",
+      "phase": "a"
+     },
+     "t#2": {
+      "day": 8,
+      "due_date": "2026-03-09",
+      "phase": "b"
+     }
+    }
+   }
+  },
+  {
+   "name": "point 6 : realisation erronee d une tache critique retiree (motif) : redevient en cours, ce n est pas une annulation",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_crit#0",
+     "state": "retire",
+     "reason": "erreur_de_saisie",
+     "at": "2026-03-04T09:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [],
+    "by_key": {
+     "t_crit#0": {
+      "status": "en_cours",
+      "critical": true,
+      "realisation_retiree": true
+     }
+    }
+   }
+  },
+  {
+   "name": "point 6 : retrait sans motif ignore ; une realisation posterieure au retrait compte",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_crit#0",
+     "state": "retire",
+     "at": "2026-03-04T08:30:00Z"
+    },
+    {
+     "id": "e3",
+     "key": "t_crit#0",
+     "state": "retire",
+     "reason": "erreur_de_saisie",
+     "at": "2026-03-04T09:00:00Z"
+    },
+    {
+     "id": "e4",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T10:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [
+     {
+      "index": 1,
+      "reason": "motif_requis"
+     }
+    ],
+    "by_key": {
+     "t_crit#0": {
+      "status": "realisee_dans_les_delais",
+      "realisation_retiree": true
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
@@ -3992,7 +4154,7 @@
    }
   },
   {
-   "name": "point 4 : lot clos le 6 mars : aucun envoi apres la cloture",
+   "name": "point 4 : lot clos le 6 mars : aucun envoi apres la cloture, ni relance le jour meme (contre-relecture point 5)",
    "generation": {
     "enrollment": {
      "start_date": "2026-03-01",
@@ -4004,6 +4166,26 @@
     }
    },
    "closed_on": "2026-03-06",
+   "policy": "policy",
+   "today": "2026-03-06",
+   "expected": {
+    "ok": true,
+    "reminders": []
+   }
+  },
+  {
+   "name": "contre-relecture point 5 : lot clos le 7 mars, relance du 6 envoyee, escalade du 7 non",
+   "generation": {
+    "enrollment": {
+     "start_date": "2026-03-01",
+     "start_day": 0,
+     "closed_on": "2026-03-07"
+    },
+    "ctx": {
+     "today": "2026-03-06"
+    }
+   },
+   "closed_on": "2026-03-07",
    "policy": "policy",
    "today": "2026-03-06",
    "expected": {
