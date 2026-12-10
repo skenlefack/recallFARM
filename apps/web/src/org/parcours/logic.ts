@@ -12,7 +12,8 @@ export function orgRights(me: Me | undefined, membership: Membership | null) {
   const admin = role === 'admin';
   return {
     org: !!membership,
-    impact: admin || role === 'veterinaire',
+    impact: admin, // v4 : apport et execution reserves a l'administrateur de la Structure
+    execution: admin,
     adjustments: admin || role === 'agent',
     locks: admin,
     detail: !!me,
@@ -34,6 +35,8 @@ export function isPublished(c: OrgImpactCell): c is OrgImpactCell & { contributo
 }
 /** Taux autorises : entier de 0 a 10 000 bp au pas de 500 (x-impact.org_rate) ; tout autre nombre n'est pas montre. */
 export const isRate = (bp: number | null | undefined): bp is number => typeof bp === 'number' && Number.isInteger(bp) && bp >= 0 && bp <= 10_000 && bp % 500 === 0;
+/** Comptes arrondis au multiple de 5 inferieur (x-impact.org_counts) ; defense si le serveur envoyait un compte exact. */
+export const round5 = (n: number): number => Math.floor(n / 5) * 5;
 export const OBSERVANCE = ['forte', 'moyenne', 'faible'] as const;
 export function isAggregatePublished(a: OrgAdjustmentAggregate): a is OrgAdjustmentAggregate & { share_contributors: number } {
   return a.masked === false && typeof a.share_contributors === 'number' && a.share_contributors >= K_MIN;

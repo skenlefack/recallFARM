@@ -4,6 +4,7 @@ import { useAuth } from '../../admin/auth';
 import { usePageMeta } from '../../admin/hooks';
 import { t } from '../../lib/i18n';
 import AdjustmentsCard from './AdjustmentsCard';
+import ExecutionCard from './ExecutionCard';
 import ImpactCard from './ImpactCard';
 import LocksCard from './LocksCard';
 import MessagingCard from './MessagingCard';
@@ -39,6 +40,7 @@ export default function OrgParcours() {
       <div className="stack">
         <LocksCard orgId={orgId} enabled={rights.locks} />
         <ImpactCard orgId={orgId} period={period} enabled={rights.impact} />
+        <ExecutionCard orgId={orgId} period={period} enabled={rights.execution} />
         <AdjustmentsCard orgId={orgId} period={period} enabled={rights.adjustments} />
         <MessagingCard orgId={orgId} period={period} enabled={rights.locks} />
       </div>

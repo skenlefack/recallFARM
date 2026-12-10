@@ -118,6 +118,36 @@ export interface OrgImpactView {
   cells: OrgImpactCell[];
 }
 
+export interface ExecutionStats {
+  on_time_bp: number | null;
+  on_time_contributors: number | null;
+  late_mean_tenths: number | null;
+  late_contributors: number | null;
+  share_contributors: number | null;
+  critical_missed_bp: number | null;
+  grave_bp: number | null;
+  grave_contributors?: number | null;
+  adjusted_bp: number | null;
+  by_status_bp: Partial<Record<string, number>>;
+}
+
+export interface OrgExecutionRow {
+  period: string;
+  speculation: string;
+  parcours: string | null;
+  parcours_label?: string | null;
+  masked: boolean;
+  contributors: number | null;
+  stats: ExecutionStats | null;
+}
+
+export interface OrgExecutionView {
+  organisation_id: UUID;
+  k_min: 5;
+  generated_at: string;
+  rows: OrgExecutionRow[];
+}
+
 export interface OrgAdjustmentAggregate {
   param: string;
   param_label?: string | null;
@@ -248,6 +278,7 @@ export const parcoursConsole = {
   revoke: (id: UUID, dto: RevokeDto) => http.post<ExpertAttestationView>(`/admin/expert-attestations/${id}/revoke`, dto),
 
   orgImpact: (orgId: UUID, period: string, speculation?: string) => http.get<OrgImpactView>(`/organisations/${orgId}/parcours-impact`, { period, speculation }),
+  orgExecution: (orgId: UUID, period: string, speculation?: string) => http.get<OrgExecutionView>(`/organisations/${orgId}/parcours-execution`, { period, speculation }),
   orgAdjustments: (orgId: UUID, period: string, parcours?: string) => http.get<OrgAdjustmentsView>(`/organisations/${orgId}/parcours-adjustments`, { period, parcours }),
 
   messaging: (orgId: UUID, month?: string) => http.get<OrgMessagingView>(`/organisations/${orgId}/parcours-messaging`, { month }),

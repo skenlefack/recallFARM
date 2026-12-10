@@ -77,7 +77,7 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     expect(within(table).getAllByText('Parcours A')).toHaveLength(2);
     expect(within(table).getAllByText('forte').length).toBeGreaterThan(0);
     expect(within(table).getAllByText('moyenne').length).toBeGreaterThan(0);
-    expect(within(table).getByText('14')).toBeInTheDocument();
+    expect(within(table).getByText('10')).toBeInTheDocument(); // 14 proprietaires -> arrondi au multiple de 5 inferieur
     // montants en Money : devise du serveur, jamais ecrite en dur
     expect(norm(table.textContent)).toContain(norm(money(270, 'XAF')));
     // les deux cellules masquees (3 et 2 fermes) : lignes de texte fixe seulement
@@ -121,7 +121,7 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     const { container } = page();
     await screen.findByRole('table', { name: 'Apport agrégé par période et par parcours' });
     expect(container.querySelector('svg')).not.toBeNull();
-    expect(screen.getByText(/Parcours A, observance forte : 90 % des tâches à temps, 14 éleveurs/)).toBeInTheDocument();
+    expect(screen.getByText(/Parcours A, observance forte : 90 % des tâches à temps, 10 éleveurs/)).toBeInTheDocument();
   });
 
   it('isPublished : seuil et defense en profondeur', () => {
@@ -353,8 +353,8 @@ describe('Page : droits, a11y, i18n', () => {
     const me = { platform_roles: [] } as never;
     const m = (role: string) => ({ organisation_id: ORG_ID, organisation_name: 'x', role }) as never;
     expect(orgRights(me, m('admin'))).toMatchObject({ locks: true, impact: true, adjustments: true });
-    expect(orgRights(me, m('veterinaire'))).toMatchObject({ locks: false, impact: true, adjustments: false });
-    expect(orgRights(me, m('agent'))).toMatchObject({ locks: false, impact: false, adjustments: true });
+    expect(orgRights(me, m('veterinaire'))).toMatchObject({ locks: false, impact: false, execution: false, adjustments: false }); // v4 : le veterinaire ne voit plus l'apport
+    expect(orgRights(me, m('agent'))).toMatchObject({ locks: false, impact: false, execution: false, adjustments: true });
     expect(orgRights(me, m('membre'))).toMatchObject({ locks: false, impact: false, adjustments: false });
     expect(orgRights(me, null).org).toBe(false);
   });
@@ -375,8 +375,8 @@ describe('Page : droits, a11y, i18n', () => {
       }),
     );
     page();
-    expect((await screen.findAllByText('Cette section est réservée à un autre rôle de la Structure.')).length).toBe(4);
-    expect(calls.some((u) => /parcours-impact|parcours-adjustments|parcours-messaging|studio/.test(u))).toBe(false);
+    expect((await screen.findAllByText('Cette section est réservée à un autre rôle de la Structure.')).length).toBe(5);
+    expect(calls.some((u) => /parcours-impact|parcours-execution|parcours-adjustments|parcours-messaging|studio/.test(u))).toBe(false);
   });
 
   it('periodes : semestre courant puis les trois precedents', () => {
@@ -682,5 +682,41 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     expect(container.innerHTML).not.toContain('98765');
     expect(container.innerHTML).not.toContain('98 765');
     expect(await screen.findByText('15 %')).toBeInTheDocument(); // la part reste, la mediane est masquee
+  });
+
+  it('v4 execution : taux au pas de 500, parts sensibles masquees sous 20, ligne masquee sans nom', async () => {
+    login('u-aicha');
+    page();
+    const table = await screen.findByRole('table', { name: 'Exécution des tâches par parcours' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(3);
+    expect(norm(rows[0].textContent)).toContain('85 %');
+    expect(norm(rows[0].textContent)).toContain('10 %'); // tache indispensable non faite : base 25 >= 20
+    expect(norm(rows[1].textContent)).toContain('Parcours A');
+    expect(within(rows[1]).getAllByText('masqué').length).toBeGreaterThan(0); // retard grave : base 12 < 20
+    expect(rows[2].getAttribute('data-masked')).toBe('true');
+    expect(rows[2].textContent).not.toMatch(/Parcours|aviculture|\d\d? ?%/);
+  });
+
+  it('v4 execution, serveur hostile : sensible sous 20, taux hors pas, comptes exacts, ligne masquee avec stats', async () => {
+    login('u-aicha');
+    const st = (o: object) => ({ on_time_bp: 8500, on_time_contributors: 8, late_mean_tenths: 13, late_contributors: 8, share_contributors: 10, critical_missed_bp: 3500, grave_bp: 2500, adjusted_bp: 1234, by_status_bp: { non_realisee: 4321, realisee_dans_les_delais: 6000 }, ...o });
+    const view = {
+      organisation_id: ORG_ID,
+      k_min: 5,
+      generated_at: '2026-12-10T10:00:00Z',
+      rows: [
+        { period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours EX', masked: false, contributors: 13, stats: st({}) },
+        { period: '2026-S2', speculation: 'secret', parcours: 'NOM-EXEC-SECRET', parcours_label: 'LIBELLE-EXEC-SECRET', masked: true, contributors: 7, stats: st({ on_time_bp: 9500 }) },
+      ],
+    };
+    setTransport(override((_m, u) => (u.includes('/parcours-execution') ? json(view) : null)));
+    const { container } = page();
+    const table = await screen.findByRole('table', { name: 'Exécution des tâches par parcours' });
+    const html = norm(container.textContent);
+    expect(within(table).getByText('Parcours EX')).toBeInTheDocument();
+    for (const leak of ['35 %', '25 %', '12,34', '12 %', '43 %', '95 %', 'NOM-EXEC-SECRET', 'LIBELLE-EXEC-SECRET', 'secret']) expect(html, leak).not.toContain(leak);
+    expect(norm(table.textContent)).toContain('85 %'); // seul taux valide au pas de 500, >= 5 proprietaires
+    expect(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[1].textContent).toBe('10'); // 13 -> 10
   });
 });

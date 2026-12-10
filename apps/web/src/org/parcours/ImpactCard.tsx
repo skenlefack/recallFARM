@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgImpactCell, type OrgImpactView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { bpText, hasEnoughContributors, humanize, isPublished, isRate, OBSERVANCE, K_MIN, periodLabel, tOr, valueText } from './logic';
+import { bpText, hasEnoughContributors, humanize, isPublished, isRate, OBSERVANCE, round5, K_MIN, periodLabel, tOr, valueText } from './logic';
 import './i18n';
 
 const EVO_TONE = { amelioration: 'ok', stable: 'neutral', degradation: 'crit', inconnu: 'neutral' } as const;
@@ -43,7 +43,7 @@ function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { contributors
       )}
       <ul className="sr-only" aria-labelledby="porg-chart-title">
         {bars.map((c, i) => (
-          <li key={i}>{t('porg.chart.bar', { label: cellLabel(c), pct: bpText(c.on_time_bp as number), n: String(c.contributors) })}</li>
+          <li key={i}>{t('porg.chart.bar', { label: cellLabel(c), pct: bpText(c.on_time_bp as number), n: String(round5(c.contributors)) })}</li>
         ))}
       </ul>
       {hidden > 0 && <p className="small muted" style={{ margin: '6px 0 0' }}>{hidden === 1 ? t('porg.chart.hidden.one', { k: String(K_MIN) }) : t('porg.chart.hidden.many', { n: String(hidden), k: String(K_MIN) })}</p>}
@@ -78,7 +78,7 @@ export function ImpactTable({ view, period }: { view: OrgImpactView; period: str
                     {c.parcours_label ?? c.parcours ?? humanize(c.speculation)}
                   </td>
                   <td>{c.observance_class ? tOr(`porg.obs.${c.observance_class}`, c.observance_class) : '—'}</td>
-                  <td className="num">{c.contributors}</td>
+                  <td className="num">{round5(c.contributors)}</td>
                   <td>
                     <ul className="plain-list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                       {c.indicators.map((ind) =>
