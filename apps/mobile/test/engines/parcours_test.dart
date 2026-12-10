@@ -1,4 +1,4 @@
-// packages/params/vectors/parcours.json (version 1), every group: ENGINES.md §9, D-17 P-1 to P-12, ADR-023, RG-PAR-02.
+// packages/params/vectors/parcours.json (version 2), every group: ENGINES.md §9, D-17 P-1 to P-12, ADR-023, RG-PAR-02.
 // Same reading rules as the oracle runner (tests/contract/parcours/vectors.contract.test.mjs, field `note` of the
 // file) and as the TypeScript twin (apps/api/src/params/engine/parcours.spec.ts): a divergence fails one of them.
 // Plus: SEC-PARC-28, 38, 41 outside the vectors, a cross test against the architect's oracle on a generated corpus
@@ -55,8 +55,13 @@ void main() {
     final c = {...gDefault, ...spec};
     final doc = docOf(c['doc'] as String, c['patch']);
     final enr = Map<String, Object?>.from(c['enrollment'] as Map);
-    final adj = ParcoursEngine.applyFarmAdjustments(
-        doc, {'currency': 'XAF', 'start_date': enr['start_date'], 'start_day': enr['start_day']}, c['journal']);
+    final adj = ParcoursEngine.applyFarmAdjustments(doc, {
+      'currency': 'XAF',
+      'start_date': enr['start_date'],
+      'start_day': enr['start_day'],
+      'first_realisation_at': ParcoursEngine.firstRealisationAt(c['entries']),
+      'utc_offset_minutes': (c['ctx'] as Map?)?['utc_offset_minutes'],
+    }, c['journal']);
     final ok = adj['ok'] == true;
     final enr2 = {...enr, 'start_date': ok ? adj['start_date'] : enr['start_date']};
     return ParcoursEngine.generateTasks(doc, enr2, ok ? adj : null, c['entries'], c['ctx']);
@@ -64,11 +69,12 @@ void main() {
 
   J policyOf(J c) => {...(_clone(fixtures[c['policy']]) as J), ...((c['policy_patch'] as Map?) ?? const {})};
 
-  test('version 1, every group of the vector is read by this file, unique names', () {
-    expect(v['version'], 1);
+  test('version 2, every group of the vector is read by this file, unique names', () {
+    expect(v['version'], 2);
     const groups = [
       'structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', //
-      'resolution', 'degree_days', 'withdrawal', 'anchor', 'health',
+      'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation',
+      'remap',
     ];
     expect(v.keys.toSet(), {'version', 'note', 'fixtures', ...groups});
     for (final g in groups) {
@@ -102,6 +108,9 @@ void main() {
         final r = ParcoursEngine.applyFarmAdjustments(docOf(c['doc'] as String, c['patch']), c['ctx'], c['journal']);
         subset(r, c['expected'] ?? const {}, c['name'] as String);
         if (c['values'] != null) subset(r['values'], c['values'], '${c['name']} (values)');
+        if (c['personal_codes'] != null) {
+          expect([for (final t in r['personal_tasks'] as List) t['code']], c['personal_codes'], reason: '${c['name']} (personal tasks)');
+        }
       });
     }
   });
@@ -116,6 +125,8 @@ void main() {
         final occurrences = e.remove('occurrences') as List?;
         final byKey = e.remove('by_key') as Map?;
         final count = e.remove('count');
+        final order = e.remove('order');
+        if (order != null) expect([for (final o in r['occurrences'] as List) o['key']], order, reason: '$name : full order');
         subset(r, e, name);
         final occ = (r['occurrences'] as List?) ?? const [];
         if (occurrences != null) {
@@ -142,7 +153,7 @@ void main() {
     for (final c in cases('reminders')) {
       test(c['name'] as String, () {
         final g = generate(c['generation'] as Map);
-        final r = ParcoursEngine.taskReminders(g['occurrences'], policyOf(c), c['today']);
+        final r = ParcoursEngine.taskReminders(g['occurrences'], policyOf(c), c['today'], c['closed_on']);
         expect(r['ok'], true);
         final got = r['reminders'] as List;
         final want = (c['expected'] as Map)['reminders'] as List;
@@ -211,8 +222,15 @@ void main() {
     for (final c in cases('resolution')) {
       test(c['name'] as String, () {
         final name = c['name'] as String;
-        final r = ParcoursEngine.resolveParcours(docOf(c['global'] as String), c['overlay']);
+        final r = ParcoursEngine.resolveParcours(docOf(c['global'] as String, c['global_patch']), c['overlay']);
         final e = Map<String, dynamic>.from(c['expected'] as Map);
+        final crit = e.remove('critical_effective') as Map?;
+        crit?.forEach((path, want) {
+          final parts = (path as String).split('.');
+          final el = ((r['doc'] as Map)[parts[0]] as List).cast<Map>().firstWhere((x) => x['code'] == parts[1]);
+          expect(parts[0] == 'health_steps' ? el['critical'] != false : el['critical'] == true, want,
+              reason: '${c['name']} : effective criticality of $path');
+        });
         final codes = e.remove('task_codes');
         final task = e.remove('task') as Map?;
         final step = e.remove('step') as Map?;
@@ -255,6 +273,63 @@ void main() {
     }
   });
 
+  group('B4: deterministic id of the parcours_task_logs lines (UUID v5, checked on the RFC 4122 example)', () {
+    for (final c in cases('task_log_id')) {
+      test(c['name'] as String, () {
+        final got = c['namespace'] != null
+            ? parcoursUuidV5(c['namespace'] as String, c['name_input'] as String)
+            : ParcoursEngine.taskLogId(c['enrollment_id'] as String, c['log_date'] as String);
+        expect(got, c['expected']);
+      });
+    }
+    test('the namespace is the one of the contract (x-task-log)', () {
+      final f = jsonDecode(File('../../docs/contracts/parcours.openapi.json').readAsStringSync()) as Map;
+      expect((f['x-task-log'] as Map)['namespace'], kParcoursTaskLogNamespace);
+    });
+  });
+
+  test('B4: the most recent valid entry decides, whatever the order of the lines', () {
+    final a = generate(cases('generation').firstWhere((c) => (c['name'] as String).contains('ordre des lignes 1')));
+    final b = generate(cases('generation').firstWhere((c) => (c['name'] as String).contains('ordre des lignes 2')));
+    expect(jsonDecode(jsonEncode(a['occurrences'])), jsonDecode(jsonEncode(b['occurrences'])));
+  });
+
+  group('point 16: version switch, realisations attached by code and parcours day', () {
+    for (final c in cases('remap')) {
+      test(c['name'] as String, () {
+        final oldDoc = docOf(c['old'] as String, c['old_patch']);
+        final newDoc = docOf(c['new'] as String, c['new_patch']);
+        final enr = c['enrollment'] as Map;
+        final ctx = {'currency': 'XAF', 'start_date': enr['start_date'], 'start_day': enr['start_day']};
+        final r = ParcoursEngine.remapEntries(oldDoc, newDoc, enr, ParcoursEngine.applyFarmAdjustments(oldDoc, ctx, const []),
+            ParcoursEngine.applyFarmAdjustments(newDoc, ctx, const []), c['entries'], c['switched_at']);
+        final e = c['expected'] as Map;
+        expect(r['ok'], e['ok']);
+        expect(r['orphans'], e['orphans']);
+        final got = r['entries'] as List;
+        final want = e['entries'] as List;
+        expect(got.length, want.length);
+        for (var i = 0; i < want.length; i++) {
+          subset(got[i], want[i], '${c['name']} [$i]');
+        }
+      });
+    }
+  });
+
+  group('business date of an instant (country offset) and first realisation', () {
+    for (final c in cases('business_date')) {
+      test('business_date: ${c['name']}', () {
+        final d = ParcoursEngine.businessDate(c['at'], c['offset']);
+        expect(d == null ? null : parcoursDateOf(d), c['expected']);
+      });
+    }
+    for (final c in cases('first_realisation')) {
+      test('first_realisation: ${c['name']}', () {
+        expect(ParcoursEngine.firstRealisationAt(c['entries']), c['expected']);
+      });
+    }
+  });
+
   test('the runner sees a mutation: a modified expectation fails the comparison', () {
     // Guard against a test green by omission (same guard as the oracle runner).
     final c = _clone(cases('adjustments').firstWhere((x) => (x['name'] as String).startsWith('max + 1'))) as J;
@@ -269,7 +344,7 @@ void main() {
       const enr = {'start_date': '2026-03-01', 'start_day': 0};
       final tampered = [
         {'id': 'x1', 'type': 'param', 'code': 'p_day', 'value': 30},
-        {'id': 'x2', 'type': 'task_window', 'task': 't_j5', 'before_days': 40, 'after_days': 0},
+        {'id': 'x2', 'type': 'task_window', 'task': 't_j5', 'before_days': 40, 'after_days': 0, 'at': '2026-03-01T08:00:00Z'},
         {'id': 'x3', 'type': 'start_date', 'date': '2026-01-01', 'at': '2026-03-01T08:00:00Z'},
       ];
       final adj = ParcoursEngine.applyFarmAdjustments(doc, {'currency': 'XAF', ...enr}, tampered);
@@ -308,8 +383,8 @@ void main() {
     test('cancel of a critical task (parcours task and health step) is ignored; status stays computed', () {
       final doc = docOf('mini');
       final g = ParcoursEngine.generateTasks(doc, enr, null, [
-        {'key': 't_crit#0', 'state': 'annule', 'reason': 'autre', 'at': '2026-03-04T08:00:00Z'},
-        {'key': 's1#0', 'state': 'annule', 'reason': 'avis_veterinaire', 'at': '2026-03-04T08:00:00Z'},
+        {'id': 'e1', 'key': 't_crit#0', 'state': 'annule', 'reason': 'autre', 'at': '2026-03-04T08:00:00Z'},
+        {'id': 'e2', 'key': 's1#0', 'state': 'annule', 'reason': 'avis_veterinaire', 'at': '2026-03-04T08:00:00Z'},
       ], ctx);
       expect(g['ignored_entries'], [
         {'index': 0, 'reason': 'critique'},
@@ -329,13 +404,13 @@ void main() {
     test('postponing a critical task: inside the window accepted, outside refused', () {
       final doc = docOf('mini');
       final inside = ParcoursEngine.generateTasks(doc, enr, null, [
-        {'key': 't_crit#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-05', 'at': '2026-03-04T08:00:00Z'},
+        {'id': 'e3', 'key': 't_crit#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-05', 'at': '2026-03-04T08:00:00Z'},
       ], ctx);
       expect(inside['ignored_entries'], isEmpty);
       final o = (inside['occurrences'] as List).cast<Map>().singleWhere((o) => o['key'] == 't_crit#0');
       expect([o['reportee'], o['due_date'], o['window_end']], [true, '2026-03-05', '2026-03-06']);
       final outside = ParcoursEngine.generateTasks(doc, enr, null, [
-        {'key': 't_crit#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-03', 'at': '2026-03-04T08:00:00Z'},
+        {'id': 'e4', 'key': 't_crit#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-07', 'at': '2026-03-04T08:00:00Z'},
       ], ctx);
       expect(outside['ignored_entries'], [
         {'index': 0, 'reason': 'critique'},
@@ -361,8 +436,8 @@ void main() {
 
     test('a critical or sanitary window is not adjustable by the farm', () {
       final adj = ParcoursEngine.applyFarmAdjustments(docOf('mini'), {'currency': 'XAF', ...enr}, [
-        {'id': 'w1', 'type': 'task_window', 'task': 't_crit', 'before_days': 0, 'after_days': 1},
-        {'id': 'w2', 'type': 'task_window', 'task': 's1', 'before_days': 0, 'after_days': 1},
+        {'id': 'w1', 'type': 'task_window', 'task': 't_crit', 'before_days': 0, 'after_days': 1, 'at': '2026-03-01T08:00:00Z'},
+        {'id': 'w2', 'type': 'task_window', 'task': 's1', 'before_days': 0, 'after_days': 1, 'at': '2026-03-01T08:00:00Z'},
       ]);
       expect(adj['rejected'], [
         {'id': 'w1', 'reason': 'non_ajustable'},
@@ -447,7 +522,7 @@ void main() {
   });
 
   test('an occurrence behaves as a plain JSON object (read, write, remove, extra keys, encode, compare)', () {
-    final g = ParcoursEngine.generateTasks(docOf('mini'), {'start_date': '2026-03-01'}, null, const [], {'today': '2026-03-04'});
+    final g = ParcoursEngine.generateTasks(docOf('mini'), {'start_date': '2026-03-01'}, null, const [], {'today': '2026-02-27'});
     final o = (g['occurrences'] as List).first as Map<String, dynamic>;
     final plain = jsonDecode(jsonEncode(o)) as Map<String, dynamic>;
     expect(o, plain);
@@ -525,7 +600,7 @@ void main() {
 
     test('a postponement with an unreadable new date is ignored (date_invalide)', () {
       final g = ParcoursEngine.generateTasks(docOf('mini'), {'start_date': '2026-03-01'}, null, [
-        {'key': 't_j5#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-32', 'at': '2026-03-04T08:00:00Z'},
+        {'id': 'e5', 'key': 't_j5#0', 'state': 'reporte', 'reason': 'meteo', 'new_date': '2026-03-32', 'at': '2026-03-04T08:00:00Z'},
       ], {'today': '2026-03-04', 'optional_statuses': ['reportee']});
       expect(g['ignored_entries'], [
         {'index': 0, 'reason': 'date_invalide'},
@@ -673,11 +748,12 @@ const out = corpus.map((c) => {
     case 'phaseOn': result = O.phaseOn(a[0], a[1], a[2]); break;
     case 'pipeline': {
       const [doc, enr, journal, entries, ctx, policy, remToday] = a;
-      const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: enr.start_date, start_day: enr.start_day }, journal);
+      const first = O.firstRealisationAt(entries);
+      const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: enr.start_date, start_day: enr.start_day, first_realisation_at: first, utc_offset_minutes: ctx?.utc_offset_minutes }, journal);
       const e2 = { ...enr, start_date: adj.ok ? adj.start_date : enr.start_date };
       const g = O.generateTasks(doc, e2, adj.ok ? adj : null, entries, ctx);
-      result = { adj, g };
-      if (g.ok) { result.rem = O.taskReminders(g.occurrences, policy, remToday); result.rep = O.executionReport(g.occurrences, policy); }
+      result = { first, adj, g };
+      if (g.ok) { result.rem = O.taskReminders(g.occurrences, policy, remToday, a[7]); result.rep = O.executionReport(g.occurrences, policy); }
       break;
     }
     case 'budget': {
@@ -694,6 +770,14 @@ const out = corpus.map((c) => {
     case 'startFromTarget': result = O.startFromTarget(a[0], a[1]); break;
     case 'withdrawalUntil': result = O.withdrawalUntil(a[0], a[1], a[2]); break;
     case 'healthProtocol': result = O.healthProtocol(a[0], a[1]); break;
+    case 'remapEntries': {
+      const ctx = { currency: 'XAF', start_date: a[2].start_date, start_day: a[2].start_day };
+      const ao = O.applyFarmAdjustments(a[0], ctx, a[3]); const an = O.applyFarmAdjustments(a[1], ctx, a[4]);
+      result = O.remapEntries(a[0], a[1], a[2], ao.ok ? ao : null, an.ok ? an : null, a[5], a[6]);
+      break;
+    }
+    case 'businessDate': { const d = O.businessDate(a[0], a[1]); result = { v: d === null ? null : O.dateOf(d) }; break; }
+    case 'taskLogId': result = { v: O.taskLogId(a[0], a[1]) }; break;
     default: throw new Error('unknown fn ' + c.fn);
   } } catch (e) { return { throws: String(e && e.message) }; }
   return { result: JSON.parse(JSON.stringify(result)) };
@@ -714,15 +798,22 @@ Object? _runDart(Map c) {
       return ParcoursEngine.phaseOn(a[0], a[1], a[2]);
     case 'pipeline':
       final enr = a[1] as Map;
-      final adj = ParcoursEngine.applyFarmAdjustments(
-          a[0], {'currency': 'XAF', 'start_date': enr['start_date'], 'start_day': enr['start_day']}, a[2]);
+      final first = ParcoursEngine.firstRealisationAt(a[3]);
+      final adj = ParcoursEngine.applyFarmAdjustments(a[0], {
+        'currency': 'XAF',
+        'start_date': enr['start_date'],
+        'start_day': enr['start_day'],
+        'first_realisation_at': first,
+        'utc_offset_minutes': a[4] is Map ? (a[4] as Map)['utc_offset_minutes'] : null,
+      }, a[2]);
       final ok = adj['ok'] == true;
       final e2 = {...enr, 'start_date': ok ? adj['start_date'] : enr['start_date']};
       final g = ParcoursEngine.generateTasks(a[0], e2, ok ? adj : null, a[3], a[4]);
       return {
+        'first': first,
         'adj': adj,
         'g': g,
-        if (g['ok'] == true) 'rem': ParcoursEngine.taskReminders(g['occurrences'], a[5], a[6]),
+        if (g['ok'] == true) 'rem': ParcoursEngine.taskReminders(g['occurrences'], a[5], a[6], a[7]),
         if (g['ok'] == true) 'rep': ParcoursEngine.executionReport(g['occurrences'], a[5]),
       };
     case 'budget':
@@ -746,6 +837,17 @@ Object? _runDart(Map c) {
       return ParcoursEngine.withdrawalUntil(a[0], a[1], a[2]);
     case 'healthProtocol':
       return ParcoursEngine.healthProtocol(a[0], a[1]);
+    case 'remapEntries':
+      final enr = a[2] as Map;
+      final ctx = {'currency': 'XAF', 'start_date': enr['start_date'], 'start_day': enr['start_day']};
+      final ao = ParcoursEngine.applyFarmAdjustments(a[0], ctx, a[3]);
+      final an = ParcoursEngine.applyFarmAdjustments(a[1], ctx, a[4]);
+      return ParcoursEngine.remapEntries(a[0], a[1], enr, ao['ok'] == true ? ao : null, an['ok'] == true ? an : null, a[5], a[6]);
+    case 'businessDate':
+      final d = ParcoursEngine.businessDate(a[0], a[1]);
+      return {'v': d == null ? null : parcoursDateOf(d)};
+    case 'taskLogId':
+      return {'v': ParcoursEngine.taskLogId(a[0] as String, a[1] as String)};
   }
   throw StateError('unknown fn ${c['fn']}');
 }
@@ -867,7 +969,11 @@ class _Corpus {
     final id = r.nextInt(12) == 0 ? value(allowAbsent: true) : 'e$i';
     if (id is String) ids.add(id);
     final type = pick(['param', 'param', 'start_date', 'task_window', 'task_add', 'task_remove', 'reminder_off', 'reminder_on', 'milestone', 'revert', 'zz']);
-    final e = <String, Object?>{if (!identical(id, _absent)) 'id': id, 'type': type};
+    final e = <String, Object?>{
+      if (!identical(id, _absent)) 'id': id,
+      'type': type,
+      if (r.nextInt(10) > 0) 'at': r.nextInt(8) == 0 ? value() : '2026-03-0${1 + r.nextInt(9)}T${pick(['00', '08', '22', '23'])}:${pick(['00', '30'])}:00Z',
+    };
     switch (type) {
       case 'param':
         e['code'] = pick(['p_day', 'p_dec', 'p_ch', 'p_money', 'p_fixed', 'p_loss', 'zz']);
@@ -878,7 +984,6 @@ class _Corpus {
                 : value();
       case 'start_date':
         e['date'] = r.nextInt(6) == 0 ? value() : '2026-0${2 + r.nextInt(2)}-${(1 + r.nextInt(28)).toString().padLeft(2, '0')}';
-        e['at'] = r.nextInt(6) == 0 ? value() : '2026-03-0${1 + r.nextInt(5)}T0${r.nextInt(10)}:00:00Z';
       case 'task_window':
         e['task'] = pick(['t0', 't1', 't2', 't_j5', 't_crit', 's1', 's0', 'f_a', 'zz']);
         e['before_days'] = r.nextInt(5) == 0 ? value() : r.nextInt(5) - 1;
@@ -905,6 +1010,7 @@ class _Corpus {
         e['date'] = r.nextInt(6) == 0 ? value() : '2026-03-${(1 + r.nextInt(14)).toString().padLeft(2, '0')}';
       case 'revert':
         e['target'] = ids.isNotEmpty && r.nextInt(4) > 0 ? pick(ids) : value();
+        if (r.nextInt(6) == 0) e['type'] = pick(['_restore_personal', '_milestone_clear']);
     }
     return r.nextInt(25) == 0 ? value() : e;
   }
@@ -930,9 +1036,10 @@ class _Corpus {
         r.nextInt(20) == 0
             ? value()
             : {
+                if (r.nextInt(12) > 0) 'id': r.nextInt(10) == 0 ? value() : 'l${r.nextInt(4)}',
                 'key': r.nextInt(15) == 0 ? value() : '${pick(codes)}#${r.nextInt(5)}',
                 'state': pick(['fait', 'fait', 'annule', 'reporte', 'zz']),
-                'at': r.nextInt(10) == 0 ? value() : '2026-03-0${1 + r.nextInt(9)}T${pick(['08', '09'])}:00:0${r.nextInt(3)}${pick(['', '.5', '.123'])}Z',
+                'at': r.nextInt(10) == 0 ? value() : '2026-03-${(1 + r.nextInt(14)).toString().padLeft(2, '0')}T${pick(['08', '09', '23'])}:00:0${r.nextInt(3)}${pick(['', '.5', '.123'])}Z',
                 if (r.nextInt(8) > 0) 'done_date': r.nextInt(10) == 0 ? value() : date(-2, 16),
                 if (r.nextInt(3) > 0) 'reason': pick(['meteo', 'lot_vendu', 'autre', 'zz', '']),
                 if (r.nextBool()) 'new_date': r.nextInt(10) == 0 ? value() : date(-2, 16),
@@ -1081,10 +1188,24 @@ class _Corpus {
           'today': r.nextInt(30) == 0 ? value() : date(-3, 50),
           if (r.nextBool()) 'optional_statuses': pick([<Object?>['reportee'], <Object?>[], 'reportee']),
           if (r.nextInt(4) == 0) 'suspended': pick([true, false, 1]),
+          if (r.nextInt(3) == 0) 'utc_offset_minutes': pick([60, 0, -60, 120, 'x']),
+          if (r.nextInt(4) == 0) 'max_backdate_days': pick([0, 1, 7, 30, 'x']),
+          if (r.nextInt(4) == 0) 'mandatory_diseases': pick<Object?>([['d1'], ['d0', 3], 'd1', <Object?>[]]),
         },
         policy(),
         date(-3, 20),
+        r.nextInt(4) == 0 ? (r.nextInt(6) == 0 ? value() : date(0, 15)) : null,
       ]);
+    }
+    // version switch (remap), business dates, task log ids
+    for (var i = 0; i < 200; i++) {
+      final od = i.isEven ? mini() : randomDoc();
+      final nd = i % 3 == 0 ? randomDoc() : mini();
+      if (i % 4 == 0 && (nd['tasks'] as List).isNotEmpty) (nd['tasks'] as List).removeAt(0);
+      final enr = {'start_date': date(-1, 4), 'start_day': r.nextInt(4) == 0 ? r.nextInt(3) : 0};
+      add('remapEntries', [od, nd, enr, journal(), journal(), r.nextInt(20) == 0 ? value() : entries(od), r.nextInt(10) == 0 ? value() : '2026-03-0${1 + r.nextInt(9)}T09:00:00Z']);
+      add('businessDate', [r.nextInt(8) == 0 ? value() : '2026-${pick(['01', '03', '12'])}-${pick(['01', '28', '31'])}T${pick(['00', '12', '23'])}:${pick(['00', '59'])}:00${pick(['', '.5'])}Z', pick<Object?>([0, 60, -60, 1440, -1441, 2.5, null, 'x'])]);
+      add('taskLogId', ['${pick(['A1B2', 'c3d4', 'E5f6-77'])}-$i', date(0, 30)]);
     }
     // resolution
     for (var i = 0; i < 400; i++) {
