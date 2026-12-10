@@ -4761,6 +4761,249 @@
     }
    }
   },
+  "/v1/organisations/{orgId}/parcours-messaging": {
+   "get": {
+    "operationId": "OrgMessaging_get",
+    "summary": "Messages et quotas de la Structure (C10) : regles en vigueur, plafonds P-12, consommation et cout imputes",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgMessagingView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "put": {
+    "operationId": "OrgMessaging_put",
+    "summary": "Modifier les regles de rappel et les quotas de la Structure : ecrit l objet task_tracking_policy du BROUILLON du pack org (publication par le studio des packs, quatre yeux si review_required)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OrgMessagingDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "admin"
+    ],
+    "x-rules": [
+     "jamais au-dela des plafonds D-17 P-12 ni plus lache que la politique du pays (rappels critiques gardes, delais non espaces) : 422 PARC-QUOTA-PLAFOND (details.issues)",
+     "heures calmes dans le fuseau du pays, plage non vide",
+     "cout des messages externes impute au budget de la Structure ; budget epuise : envois externes refuses, notification a l administrateur (SEC-PARC-42)"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgMessagingView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Valeurs au-dela des plafonds ou plus laches que le pays",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-QUOTA-PLAFOND"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
   "/v1/organisations/{orgId}/parcours-adjustments": {
    "get": {
     "operationId": "Adjustments_org",
@@ -5950,6 +6193,296 @@
           "inconnu"
          ]
         }
+       }
+      }
+     }
+    }
+   },
+   "OrgMessagingDto": {
+    "type": "object",
+    "required": [
+     "reminders",
+     "limits"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "reminders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "before_open_days",
+       "at_close",
+       "after_close_days"
+      ],
+      "properties": {
+       "before_open_days": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 30
+       },
+       "at_close": {
+        "type": "boolean"
+       },
+       "after_close_days": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 30
+       },
+       "escalation": {
+        "oneOf": [
+         {
+          "type": "object",
+          "required": [
+           "after_close_days",
+           "to",
+           "critical_only"
+          ],
+          "additionalProperties": false,
+          "properties": {
+           "after_close_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+           },
+           "to": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+             "enum": [
+              "organisation",
+              "veterinaire"
+             ]
+            }
+           },
+           "critical_only": {
+            "type": "boolean"
+           }
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "external_per_farm_day",
+       "max_relances_per_task",
+       "quiet_hours"
+      ],
+      "properties": {
+       "external_per_farm_day": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2
+       },
+       "max_relances_per_task": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3
+       },
+       "quiet_hours": {
+        "type": "object",
+        "required": [
+         "from",
+         "to"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "from": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+         },
+         "to": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+         }
+        }
+       }
+      }
+     },
+     "monthly_budget": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Money"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Budget mensuel des messages externes (devise de la Structure) ; null = aucun envoi externe paye par la Structure."
+     }
+    }
+   },
+   "OrgMessagingView": {
+    "type": "object",
+    "required": [
+     "organisation_id",
+     "effective",
+     "ceilings",
+     "source",
+     "usage"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "effective": {
+      "$ref": "#/components/schemas/OrgMessagingDto"
+     },
+     "ceilings": {
+      "type": "object",
+      "required": [
+       "external_per_farm_day",
+       "max_relances_per_task",
+       "quiet_hours_default"
+      ],
+      "additionalProperties": false,
+      "description": "Plafonds D-17 P-12 (et politique du pays si plus stricte).",
+      "properties": {
+       "external_per_farm_day": {
+        "type": "integer"
+       },
+       "max_relances_per_task": {
+        "type": "integer"
+       },
+       "quiet_hours_default": {
+        "type": "object",
+        "properties": {
+         "from": {
+          "type": "string"
+         },
+         "to": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "type": "object",
+      "required": [
+       "level",
+       "pack_version",
+       "status"
+      ],
+      "additionalProperties": false,
+      "description": "D ou viennent les valeurs effectives : pays (aucune regle de Structure publiee) ou pack org (version publiee, ou brouillon en cours).",
+      "properties": {
+       "level": {
+        "enum": [
+         "pays",
+         "org"
+        ]
+       },
+       "pack_version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "status": {
+        "oneOf": [
+         {
+          "enum": [
+           "brouillon",
+           "en_revue",
+           "teste",
+           "publie"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "draft_version_id": {
+        "oneOf": [
+         {
+          "type": "string",
+          "format": "uuid"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "usage": {
+      "type": "object",
+      "required": [
+       "month",
+       "by_channel",
+       "total_cost",
+       "budget",
+       "budget_used_bp",
+       "refused"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "month": {
+        "type": "string"
+       },
+       "by_channel": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "channel",
+          "messages",
+          "cost"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "channel": {
+           "enum": [
+            "sms",
+            "whatsapp",
+            "voix",
+            "email"
+           ]
+          },
+          "messages": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "cost": {
+           "$ref": "#/components/schemas/Money"
+          }
+         }
+        }
+       },
+       "total_cost": {
+        "$ref": "#/components/schemas/Money"
+       },
+       "budget": {
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/Money"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "budget_used_bp": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "refused": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Envois refuses (quota, budget, heures calmes, consentement) dans le mois."
        }
       }
      }
@@ -8486,7 +9019,8 @@
   "PARC-AJUSTEMENT": 422,
   "PARC-REALISATION": 422,
   "PARC-ENTREE-CONFLIT": 409,
-  "PARC-ID-LIGNE": 422
+  "PARC-ID-LIGNE": 422,
+  "PARC-QUOTA-PLAFOND": 422
  },
  "x-display": {
   "note": "Libelles des statuts de tache (D-17 P-13). Ferme (mobile, web eleveur) : mots simples ; console : termes du dossier (statuts du moteur). Cles i18n task_status.<cle>, fr et en ; les statuts du moteur restent la liste fermee de TaskOccurrence.status.",

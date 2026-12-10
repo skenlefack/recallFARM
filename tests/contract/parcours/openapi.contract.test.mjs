@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 36 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 38 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 36);
+  assert.equal(OPS.length, 38);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -238,4 +238,17 @@ test('surcharge org : document stocke = surcharge seule, resolution calculee a l
   assert.match(r.description, /ne contient QUE la surcharge/);
   assert.deepEqual(r.required, ['base_version_id', 'base_stamp', 'base_incompatible', 'content', 'stamp', 'rejected']);
   assert.ok(F.components.schemas.ParcoursVersionView.properties.resolution);
+});
+
+test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adaptation d un parcours (surcharge ou copie)', () => {
+  const p = F.paths['/v1/organisations/{orgId}/parcours-messaging'];
+  assert.deepEqual(p.get['x-roles'], ['admin']);
+  assert.deepEqual(p.put['x-roles'], ['admin']);
+  const dto = F.components.schemas.OrgMessagingDto.properties.limits.properties;
+  assert.equal(dto.external_per_farm_day.maximum, 2);
+  assert.equal(dto.max_relances_per_task.maximum, 3);
+  const ok = { reminders: { before_open_days: 1, at_close: true, after_close_days: 1, escalation: null }, limits: { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours: { from: '20:00', to: '07:00' } }, monthly_budget: { amount_minor: 50000, currency: 'XAF' } };
+  assert.deepEqual(V.errors(ok, S('OrgMessagingDto')), []);
+  assert.ok(V.errors({ ...ok, limits: { ...ok.limits, external_per_farm_day: 5 } }, S('OrgMessagingDto')).length > 0, 'au-dela de P-12 refuse');
+  assert.deepEqual(F.components.schemas.CreateParcoursDto.properties.mode.enum, ['nouveau', 'surcharge', 'copie', 'duplication']);
 });
