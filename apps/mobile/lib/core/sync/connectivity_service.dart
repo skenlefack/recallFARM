@@ -22,12 +22,18 @@ class ConnectivityService extends ChangeNotifier {
   /// `wifi` | `mobile` | `ethernet` | ... (display only)
   String get kind => _kind;
 
+  bool _disposed = false;
+
   Future<void> start() async {
     try {
-      _apply(await _connectivity.checkConnectivity());
+      final results = await _connectivity.checkConnectivity();
+      if (_disposed) return;
+      _apply(results);
     } catch (_) {
       // plugin unavailable (tests): assume online
     }
+    // Disposed meanwhile (a failed startup releases it): never subscribe on a released service.
+    if (_disposed) return;
     _sub = _connectivity.onConnectivityChanged.listen(_apply, onError: (_) {});
   }
 
@@ -53,6 +59,7 @@ class ConnectivityService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _sub?.cancel();
     super.dispose();
   }

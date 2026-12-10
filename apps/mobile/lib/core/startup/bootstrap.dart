@@ -56,7 +56,7 @@ class AppServices {
       ];
 
   /// Work left for after the first screen of the app (offline first: the display never waits for the network).
-  void startBackgroundWork() => unawaited(sync.sync());
+  void startBackgroundWork() => sync.startDeferred();
 }
 
 /// Builds the socle with the shortest critical path (ENF cold start < 3 s), every step timed by [StartupTrace]:
@@ -72,10 +72,14 @@ class AppServices {
 Future<AppServices> bootstrap({
   FlutterSecureStorage storage = kSecureStorage,
   @visibleForTesting Future<LocalDb> Function(Map<String, String>? secrets)? openDb,
+  @visibleForTesting ConnectivityService? connectivityService,
 }) async {
+  LocalDb.trace = StartupTrace.step;
   final notifications = NotificationService();
-  final connectivity = ConnectivityService();
+  final connectivity = connectivityService ?? ConnectivityService();
   LocalDb? db;
+  // Work started before the database opens: always awaited before anything is released (see catch).
+  final started = <Future<void>>[];
   try {
     final secrets = StartupTrace.step('secure_snapshot', () => readSecureSnapshot(storage));
     final dates = StartupTrace.step('date_formatting', () async {
@@ -84,6 +88,7 @@ Future<AppServices> bootstrap({
     });
     final notificationsReady = StartupTrace.step('notifications_init', notifications.init);
     final connectivityReady = StartupTrace.step('connectivity_start', connectivity.start);
+    started.addAll([dates, notificationsReady, connectivityReady]);
 
     final snapshot = await secrets;
     final database = await StartupTrace.step(
@@ -142,6 +147,9 @@ Future<AppServices> bootstrap({
       sync: sync,
     );
   } catch (_) {
+    // Let what was started finish first (their own errors are secondary to the one rethrown): connectivity would
+    // otherwise subscribe after its release, and a date-symbol failure would surface as an unhandled async error.
+    await Future.wait(started.map((f) => f.catchError((Object _) {})));
     connectivity.dispose();
     await db?.close();
     rethrow;
