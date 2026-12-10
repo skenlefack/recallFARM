@@ -10,25 +10,20 @@
 library;
 
 import 'dart:collection';
-import 'dart:convert' show utf8;
 
-import 'package:crypto/crypto.dart' show sha1;
+import 'package:uuid/uuid.dart';
 
 import 'expr/dates.dart' show civilFromDays, daysFromCivil;
 
 /// Namespace of the `parcours_task_logs` line ids (contract `x-task-log`, B4).
-const String kParcoursTaskLogNamespace = '6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d';
+const String kTaskLogNamespace = '6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d';
 
-/// UUID v5 (RFC 4122, SHA-1) of [name] (UTF-8) in [namespace].
-String parcoursUuidV5(String namespace, String name) {
-  final hex = namespace.replaceAll('-', '');
-  final ns = [for (var i = 0; i < 32; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)];
-  final h = sha1.convert([...ns, ...utf8.encode(name)]).bytes.sublist(0, 16);
-  h[6] = (h[6] & 0x0f) | 0x50;
-  h[8] = (h[8] & 0x3f) | 0x80;
-  final x = h.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
-  return '${x.substring(0, 8)}-${x.substring(8, 12)}-${x.substring(12, 16)}-${x.substring(16, 20)}-${x.substring(20)}';
-}
+/// UUID v5 (RFC 4122, SHA-1 of the namespace bytes then the UTF-8 name) of [name] in [namespace] (package `uuid`).
+String uuidV5(String namespace, String name) => const Uuid().v5(namespace, name);
+
+/// Deterministic id of a `parcours_task_logs` line (contract `x-task-log`, B4): UUID v5 of
+/// `<enrollment id in lower case>/<log date>` in [kTaskLogNamespace].
+String taskLogId(String enrollmentId, String logDate) => uuidV5(kTaskLogNamespace, '${enrollmentId.toLowerCase()}/$logDate');
 
 /// Limits of ENGINES.md §9.15.
 const int kParcoursMaxOccurrences = 10000;
@@ -215,7 +210,7 @@ int? _mul(int a, int b) => a != 0 && b > (_maxSafe / a).floor() ? null : a * b;
 
 /// Day number (days from 1970-01-01) of a strict `YYYY-MM-DD`, or null. Read by hand (no regular expression: this is
 /// the hot path of generation, reminders and reports), same grammar as `^(\d{4})-(\d{2})-(\d{2})$`.
-int? parcoursDayNumber(Object? s) {
+int? parcoursDay(Object? s) {
   if (s is! String || s.length != 10) return null;
   int digit(int i) {
     final c = s.codeUnitAt(i) - 0x30;
@@ -241,13 +236,13 @@ int? parcoursDayNumber(Object? s) {
 }
 
 /// `YYYY-MM-DD` of a day number.
-String parcoursDateOf(int n) => civilFromDays(n);
+String parcoursDate(int n) => civilFromDays(n);
 
 /// Normalised UTC instant `YYYY-MM-DDTHH:MM:SS.fffZ` (comparable as text), or null.
 String? _instantKey(Object? s) {
   if (s is! String) return null;
   final m = _instantRe.firstMatch(s);
-  if (m == null || parcoursDayNumber(m[1]) == null) return null;
+  if (m == null || parcoursDay(m[1]) == null) return null;
   if (int.parse(m[2]!) > 23 || int.parse(m[3]!) > 59 || int.parse(m[4]!) > 59) return null;
   return '${m[1]}T${m[2]}:${m[3]}:${m[4]}.${(m[5] ?? '').padRight(3, '0')}Z';
 }
@@ -772,7 +767,7 @@ String? _checkValue(Object? pol, Object? nv, Object? ov, bool hasOld) {
 }
 
 /// npm semantics on strict MAJOR.MINOR.PATCH (`^`, `~`, `=` or bare).
-bool parcoursVersionSatisfies(Object? version, Object? range) {
+bool parcoursRangeSatisfied(Object? version, Object? range) {
   final m = _rangeRe.firstMatch(range == null ? '' : _str(range));
   final n = _versionRe.firstMatch(version == null ? '' : _str(version));
   if (m == null || n == null) return false;
@@ -882,7 +877,7 @@ class _Enrollment {
 
 Object _enrollment(Object? doc, Object? enr) {
   if (!_valid(doc)) return 'invalid_parcours';
-  final s = parcoursDayNumber(_v(enr, 'start_date'));
+  final s = parcoursDay(_v(enr, 'start_date'));
   if (s == null) return 'invalid_date';
   final Object sd = _v(enr, 'start_day') ?? 0;
   final d = doc as Map;
@@ -960,9 +955,9 @@ const Map<String, int> _occIndex = {
   'ecart_jours': 16, 'trop_tard': 17, 'reportee': 18, 'rattrapable': 19, 'realisation_retiree': 20,
 };
 
-/// One generated occurrence (§9.6): a JSON object like any other (read, written, encoded, compared as a `Map`), stored
-/// in fixed slots so that a lot of 7 000 occurrences costs one allocation each (ENGINES.md §9.15 budget). Keys outside
-/// the contract, if a caller adds some, go to a side map.
+/// One generated occurrence (§9.6): a JSON object like any other (read, written, encoded, compared as a
+/// `Map<String, dynamic>`), stored in fixed slots (the object and one slot list, no hash table) to keep a lot of 7 000
+/// occurrences within the ENGINES.md §9.15 budget. Keys outside the contract, if a caller adds some, go to a side map.
 final class ParcoursOccurrence extends MapBase<String, dynamic> {
   ParcoursOccurrence._(Object? key, Object? code, int n, String kind, int day, String due, String ws, String we, String? phase,
       bool critical, bool hasCategory, Object? category, String reminder, bool ajuste)
@@ -1064,7 +1059,7 @@ abstract final class ParcoursEngine {
     String stamp(Map d) => '${_str(_g(d, 'level'))}:${_str(_g(d, 'code'))}@${_str(_g(d, 'version'))}';
     if (overlay == null) return {'doc': out, 'stamp': stamp(g), 'rejected': rejected, 'base_incompatible': false};
     final base = _g(overlay, 'base');
-    if (base is! Map || !_same(_g(base, 'code'), _g(g, 'code')) || !parcoursVersionSatisfies(_v(g, 'version'), _v(base, 'version_range'))) {
+    if (base is! Map || !_same(_g(base, 'code'), _g(g, 'code')) || !parcoursRangeSatisfied(_v(g, 'version'), _v(base, 'version_range'))) {
       return {'doc': out, 'stamp': stamp(g), 'rejected': rejected, 'base_incompatible': true};
     }
     final o = overlay as Map;
@@ -1324,7 +1319,7 @@ abstract final class ParcoursEngine {
   static int? businessDate(Object? at, [Object? offsetMinutes = 0]) {
     final k = _instantKey(at);
     if (k == null || !_isInt(offsetMinutes)) return null;
-    final d = parcoursDayNumber(k.substring(0, 10))!;
+    final d = parcoursDay(k.substring(0, 10))!;
     final minutes = int.parse(k.substring(11, 13)) * 60 + int.parse(k.substring(14, 16)) + _int(offsetMinutes);
     return d + (minutes / 1440).floor();
   }
@@ -1336,7 +1331,7 @@ abstract final class ParcoursEngine {
     for (final e in entries is List ? entries : const []) {
       if (e is! Map || e['state'] != 'fait') continue;
       final id = e['id'];
-      if (id is! String || id.isEmpty || parcoursDayNumber(e['done_date']) == null) continue;
+      if (id is! String || id.isEmpty || parcoursDay(e['done_date']) == null) continue;
       final k = _instantKey(e['at']);
       if (k != null && (best == null || k.compareTo(best) < 0)) best = k;
     }
@@ -1351,7 +1346,7 @@ abstract final class ParcoursEngine {
     if (!_valid(doc)) return _fail('invalid_parcours');
     final cur = _v(ctx, 'currency');
     if (cur is! String || !_currencyRe.hasMatch(cur)) return _fail('invalid_currency');
-    final origin = parcoursDayNumber(_v(ctx, 'start_date'));
+    final origin = parcoursDay(_v(ctx, 'start_date'));
     if (origin == null) return _fail('invalid_date');
     final d = doc as Map;
     final c = ctx as Map;
@@ -1410,7 +1405,7 @@ abstract final class ParcoursEngine {
         case 'start_date':
           final sda = d['start_date_adjust'];
           if (sda is! Map) return 'non_ajustable';
-          final nd = parcoursDayNumber(x['date']);
+          final nd = parcoursDay(x['date']);
           final atD = businessDate(_v(x, 'at'), offset);
           if (nd == null || atD == null) return 'type';
           final k = _instantKey(x['at'])!;
@@ -1419,12 +1414,12 @@ abstract final class ParcoursEngine {
           if (close != null && atD > close) return 'fige';
           if (nd - origin < -_int(sda['max_days_before']) || nd - origin > _int(sda['max_days_after'])) return 'hors_bornes';
           for (final m in ((d['milestones'] as List?) ?? const []).cast<Map>()) {
-            final md = parcoursDayNumber(milestones[m['code']]);
+            final md = parcoursDay(milestones[m['code']]);
             if (md != null && (md - (nd - startDay + _int(m['day']))).abs() > _int(m['max_shift_days'])) return 'jalon';
           }
           final before = start;
           start = nd;
-          return {'type': 'start_date', 'date': parcoursDateOf(before)};
+          return {'type': 'start_date', 'date': parcoursDate(before)};
         case 'task_window':
           final code = x['task'];
           final t = taskOf(code);
@@ -1527,7 +1522,7 @@ abstract final class ParcoursEngine {
           if (x['type'] == '_milestone_clear') {
             milestones.remove(mcode);
           } else {
-            final md = parcoursDayNumber(x['date']);
+            final md = parcoursDay(x['date']);
             if (md == null) return 'type';
             if ((md - (start - startDay + _int(m['day']))).abs() > _int(m['max_shift_days'])) return 'hors_bornes';
             milestones[mcode] = x['date'];
@@ -1594,7 +1589,7 @@ abstract final class ParcoursEngine {
     return {
       'ok': true,
       'values': values,
-      'start_date': parcoursDateOf(start),
+      'start_date': parcoursDate(start),
       'windows': windows,
       'window_events': events,
       'milestones': milestones,
@@ -1618,7 +1613,7 @@ abstract final class ParcoursEngine {
     final b = _enrollment(doc, enrollment);
     if (b is String) return _fail(b);
     final e = b as _Enrollment;
-    final t = parcoursDayNumber(date);
+    final t = parcoursDay(date);
     if (t == null) return _fail('invalid_date');
     final d = doc as Map;
     final day = t - e.day0;
@@ -1627,7 +1622,7 @@ abstract final class ParcoursEngine {
     return {
       'ok': true,
       'day': day,
-      'day0_date': parcoursDateOf(e.day0),
+      'day0_date': parcoursDate(e.day0),
       'status': status,
       'phase': p?['code'],
       'phase_index': p == null ? null : (d['phases'] as List).indexOf(p),
@@ -1642,10 +1637,10 @@ abstract final class ParcoursEngine {
     final bx = _enrollment(doc, enrollment);
     if (bx is String) return _fail(bx);
     final b = bx as _Enrollment;
-    final today = parcoursDayNumber(_v(ctx, 'today'));
+    final today = parcoursDay(_v(ctx, 'today'));
     if (today == null) return _fail('invalid_date');
     final closedRaw = _v(enrollment, 'closed_on');
-    final closed = closedRaw == null ? null : parcoursDayNumber(closedRaw);
+    final closed = closedRaw == null ? null : parcoursDay(closedRaw);
     if (closedRaw != null && closed == null) return _fail('invalid_date');
     final d = doc as Map;
     final c = ctx as Map;
@@ -1671,7 +1666,7 @@ abstract final class ParcoursEngine {
     // Milestones (§9.6): from the planned day of an entered milestone, due dates follow its real date.
     final ms = <(int, int)>[];
     for (final m in (d['milestones'] as List?) ?? const []) {
-      final real = parcoursDayNumber(_v(aMilestones, m['code'] as String));
+      final real = parcoursDay(_v(aMilestones, m['code'] as String));
       if (real != null) ms.add((_int(m['day']), real));
     }
     int shift(int day) {
@@ -1824,7 +1819,7 @@ abstract final class ParcoursEngine {
       }
       final state = en['state'];
       if (state == 'fait') {
-        final dd = parcoursDayNumber(en['done_date']);
+        final dd = parcoursDay(en['done_date']);
         if (dd == null) {
           ig('date_invalide');
           continue;
@@ -1871,7 +1866,7 @@ abstract final class ParcoursEngine {
             ig('statut_inactif');
             continue;
           }
-          final nd = parcoursDayNumber(en['new_date']);
+          final nd = parcoursDay(en['new_date']);
           if (nd == null) {
             ig('date_invalide');
             continue;
@@ -1914,8 +1909,8 @@ abstract final class ParcoursEngine {
     }
 
     final dates = <int, String>{};
-    String dateOf(int n) => dates[n] ??= parcoursDateOf(n);
-    final out = <ParcoursOccurrence>[];
+    String dateOf(int n) => dates[n] ??= parcoursDate(n);
+    final out = <Map<String, dynamic>>[];
     for (final o in occ) {
       final x = o.extra;
       final r = ParcoursOccurrence._(o.key, o.code, o.n, o.kind, o.day, dateOf(o.due), dateOf(o.ws), dateOf(o.we), o.phase,
@@ -1926,10 +1921,10 @@ abstract final class ParcoursEngine {
       final state = en?['state'];
       if (state == 'fait') {
         final snap = en!['window_snapshot'];
-        final snapOk = snap is Map && parcoursDayNumber(snap['start']) != null && parcoursDayNumber(snap['end']) != null;
-        final ws = snapOk ? parcoursDayNumber(snap['start'])! : o.ws;
-        final we = snapOk ? parcoursDayNumber(snap['end'])! : o.we;
-        final dd = parcoursDayNumber(en['done_date'])!;
+        final snapOk = snap is Map && parcoursDay(snap['start']) != null && parcoursDay(snap['end']) != null;
+        final ws = snapOk ? parcoursDay(snap['start'])! : o.ws;
+        final we = snapOk ? parcoursDay(snap['end'])! : o.we;
+        final dd = parcoursDay(en['done_date'])!;
         r['done_date'] = en['done_date'];
         final ecart = dd < ws ? dd - ws : (dd > we ? dd - we : 0);
         r['ecart_jours'] = ecart;
@@ -1949,7 +1944,7 @@ abstract final class ParcoursEngine {
       var we = o.we;
       var reportee = false;
       if (state == 'reporte') {
-        final nd = parcoursDayNumber(en!['new_date'])!;
+        final nd = parcoursDay(en!['new_date'])!;
         ws = nd - o.before;
         we = nd + o.after;
         reportee = true;
@@ -2011,11 +2006,6 @@ abstract final class ParcoursEngine {
     return {'ok': true, 'entries': out, 'orphans': orphans};
   }
 
-  /// Deterministic id of a `parcours_task_logs` line (contract `x-task-log`, B4): UUID v5 (RFC 4122) of
-  /// `<enrollment id in lower case>/<log date>` in the namespace [kParcoursTaskLogNamespace].
-  static String taskLogId(String enrollmentId, String logDate) =>
-      parcoursUuidV5(kParcoursTaskLogNamespace, '${enrollmentId.toLowerCase()}/$logDate');
-
   /// §9.7 Health steps as a `vaccination_protocol` for the reminder engine (§2), reference = start date (day 0).
   static Map<String, dynamic> healthProtocol(Object? doc, Object? diseases) {
     if (!_valid(doc)) return _fail('invalid_parcours');
@@ -2054,10 +2044,10 @@ abstract final class ParcoursEngine {
 
   /// §9.8 Reminder dates of the task occurrences in `[today, today + 7]` (quotas and quiet hours: the scheduler).
   static Map<String, dynamic> taskReminders(Object? occurrences, Object? policy, Object? today, [Object? closedOn]) {
-    final t = parcoursDayNumber(today);
+    final t = parcoursDay(today);
     if (t == null) return _fail('invalid_date');
     // Point 4: closed lot -> nothing sent after the closing date (business date; missing or null = open lot).
-    final closed = closedOn == null ? null : parcoursDayNumber(closedOn);
+    final closed = closedOn == null ? null : parcoursDay(closedOn);
     if (closedOn != null && closed == null) return _fail('invalid_date');
     final r = _v(policy, 'reminders');
     final maxRel = _g(_v(policy, 'limits'), 'max_relances_per_task');
@@ -2083,8 +2073,8 @@ abstract final class ParcoursEngine {
       final st = o['status'];
       if (st != 'a_venir' && st != 'en_cours' && st != 'reportee' && st != 'non_realisee') continue;
       if (o['trop_tard'] == true) continue; // point 3: already done (too late), nothing left to remind
-      final ws = parcoursDayNumber(o['window_start']);
-      final we = parcoursDayNumber(o['window_end']);
+      final ws = parcoursDay(o['window_start']);
+      final we = parcoursDay(o['window_end']);
       if (ws == null || we == null) continue;
       taken.clear();
       void offer(String moment, int m, int day, Object? klass) {
@@ -2094,7 +2084,7 @@ abstract final class ParcoursEngine {
         if (closed != null && (day > closed || (day == closed && (m == 2 || m == 3)))) return;
         taken.add(day);
         out.add((
-          {'key': o['key'], 'moment': moment, 'send_date': dates[day] ??= parcoursDateOf(day), 'channel_class': klass, 'critical': o['critical']},
+          {'key': o['key'], 'moment': moment, 'send_date': dates[day] ??= parcoursDate(day), 'channel_class': klass, 'critical': o['critical']},
           idx,
           m,
           day,
@@ -2309,7 +2299,7 @@ abstract final class ParcoursEngine {
 
   /// §9.12 First date after [start] where the daily temperatures (tenths of a degree) reach [requiredDd].
   static Map<String, dynamic> degreeDaysEnd(Object? start, Object? requiredDd, Object? temps, Object? referenceC) {
-    final s = parcoursDayNumber(start);
+    final s = parcoursDay(start);
     if (s == null) return _fail('invalid_date');
     if (!_dec(requiredDd, 1) || (requiredDd as num) <= 0) return _fail('invalid_required');
     if (!_dec(referenceC, 1) || (referenceC as num) <= 0) return _fail('invalid_reference');
@@ -2317,11 +2307,11 @@ abstract final class ParcoursEngine {
     final ref = _jsRound(referenceC * 10);
     var sum = 0, estimated = 0;
     for (var day = s + 1; day <= s + 3650; day++) {
-      final v = temps is Map ? temps[parcoursDateOf(day)] : null;
+      final v = temps is Map ? temps[parcoursDate(day)] : null;
       final int? t = _dec(v, 1) && (v as num) > 0 && v < 50 ? _jsRound(v * 10) : null;
       if (t == null) estimated++;
       sum += t ?? ref;
-      if (sum >= need) return {'ok': true, 'end_date': parcoursDateOf(day), 'days': day - s, 'estimated_days': estimated};
+      if (sum >= need) return {'ok': true, 'end_date': parcoursDate(day), 'days': day - s, 'estimated_days': estimated};
     }
     return _fail('too_long');
   }
@@ -2331,19 +2321,19 @@ abstract final class ParcoursEngine {
     if (!_valid(doc)) return _fail('invalid_parcours');
     final an = (doc as Map)['anchor'];
     if (an is! Map || an['type'] != 'cible') return _fail('not_anchored');
-    final t = parcoursDayNumber(target);
+    final t = parcoursDay(target);
     if (t == null) return _fail('invalid_date');
-    return {'ok': true, 'start_date': parcoursDateOf(t - _int(an['target_day'])), 'start_day': 0};
+    return {'ok': true, 'start_date': parcoursDate(t - _int(an['target_day'])), 'start_day': 0};
   }
 
   /// §9.13 End of the withdrawal period: act + max(product notice, parcours floor); neither: null (RG-VEN-02).
   static Map<String, dynamic> withdrawalUntil(Object? act, Object? productDays, Object? floorDays) {
-    final d = parcoursDayNumber(act);
+    final d = parcoursDay(act);
     if (d == null) return _fail('invalid_date');
     bool ok(Object? v) => v == null || (_isInt(v) && (v as num) >= 0 && v <= 3650);
     if (!ok(productDays) || !ok(floorDays)) return _fail('invalid_days');
     final ds = [productDays, floorDays].where(_isInt).map(_int).toList();
-    return {'ok': true, 'until': ds.isEmpty ? null : parcoursDateOf(d + ds.reduce(_max))};
+    return {'ok': true, 'until': ds.isEmpty ? null : parcoursDate(d + ds.reduce(_max))};
   }
 }
 

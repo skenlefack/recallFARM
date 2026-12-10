@@ -277,14 +277,14 @@ void main() {
     for (final c in cases('task_log_id')) {
       test(c['name'] as String, () {
         final got = c['namespace'] != null
-            ? parcoursUuidV5(c['namespace'] as String, c['name_input'] as String)
-            : ParcoursEngine.taskLogId(c['enrollment_id'] as String, c['log_date'] as String);
+            ? uuidV5(c['namespace'] as String, c['name_input'] as String)
+            : taskLogId(c['enrollment_id'] as String, c['log_date'] as String);
         expect(got, c['expected']);
       });
     }
     test('the namespace is the one of the contract (x-task-log)', () {
-      final f = jsonDecode(File('../../docs/contracts/parcours.openapi.json').readAsStringSync()) as Map;
-      expect((f['x-task-log'] as Map)['namespace'], kParcoursTaskLogNamespace);
+      final f = jsonDecode(File('${_repoRoot().path}/docs/contracts/parcours.openapi.json').readAsStringSync()) as Map;
+      expect((f['x-task-log'] as Map)['namespace'], kTaskLogNamespace);
     });
   });
 
@@ -320,7 +320,7 @@ void main() {
     for (final c in cases('business_date')) {
       test('business_date: ${c['name']}', () {
         final d = ParcoursEngine.businessDate(c['at'], c['offset']);
-        expect(d == null ? null : parcoursDateOf(d), c['expected']);
+        expect(d == null ? null : parcoursDate(d), c['expected']);
       });
     }
     for (final c in cases('first_realisation')) {
@@ -367,10 +367,12 @@ void main() {
       final adj = ParcoursEngine.applyFarmAdjustments(docOf('mini'), {'currency': 'XAF', 'start_date': '2026-03-01'}, [
         {'id': 'm1', 'type': 'param', 'code': 'p_money', 'value': {'amount_minor': 10, 'currency': 'XAF'}},
         {'id': 'm2', 'type': 'param', 'code': 'p_money', 'value': {'amount_minor': 100.5, 'currency': 'XAF'}},
+        {'id': 'm3', 'type': 'param', 'code': 'p_money', 'value': {'amount_minor': 150, 'currency': 'EUR'}},
       ]);
       expect(adj['rejected'], [
         {'id': 'm1', 'reason': 'hors_bornes'},
         {'id': 'm2', 'reason': 'type'},
+        {'id': 'm3', 'reason': 'devise'},
       ]);
       expect((adj['values'] as Map)['p_money'], {'amount_minor': 100, 'currency': 'XAF'});
     });
@@ -634,8 +636,14 @@ void main() {
     try {
       final inFile = File('${dir.path}/corpus.json')..writeAsStringSync(jsonEncode(corpus));
       final outFile = File('${dir.path}/oracle.json');
-      final oracle = File('../../tests/contract/parcours/lib/parcours-oracle.mjs').absolute.uri.toString();
-      final run = Process.runSync('node', ['--input-type=module', '-e', _nodeDriver, oracle, inFile.path, outFile.path]);
+      final oracle = File('${_repoRoot().path}/tests/contract/parcours/lib/parcours-oracle.mjs').absolute.uri.toString();
+      final ProcessResult run;
+      try {
+        run = Process.runSync('node', ['--input-type=module', '-e', _nodeDriver, oracle, inFile.path, outFile.path]);
+      } on ProcessException catch (e) {
+        fail('node requis pour le test croise RG-PAR-02 (oracle tests/contract/parcours) : installer Node.js 22, '
+            'ou lancer avec --dart-define=PARCOURS_SKIP_ORACLE=true pour l ignorer explicitement. (${e.message})');
+      }
       expect(run.exitCode, 0, reason: 'node (oracle) failed: ${run.stderr}');
       final expected = jsonDecode(outFile.readAsStringSync()) as List;
       expect(expected.length, corpus.length);
@@ -662,7 +670,9 @@ void main() {
     } finally {
       dir.deleteSync(recursive: true);
     }
-  }, timeout: const Timeout(Duration(minutes: 3)));
+  },
+      timeout: const Timeout(Duration(minutes: 3)),
+      skip: _skipOracle ? 'PARCOURS_SKIP_ORACLE=true : test croise RG-PAR-02 ignore explicitement' : false);
 
   test('budget (§9.15): 365 days x 20 tasks, and 500 tasks, timed', () {
     final doc = benchDoc(tasks: 20, duration: 365);
@@ -727,6 +737,23 @@ Map<String, dynamic> benchDoc({required int tasks, required int duration, int ev
         {'code': 'm1', 'day': 100, 'max_shift_days': 10},
       ],
     };
+
+/// Explicit opt-out of the cross test (never the default): `flutter test --dart-define=PARCOURS_SKIP_ORACLE=true`.
+const bool _skipOracle = bool.fromEnvironment('PARCOURS_SKIP_ORACLE');
+
+/// Root of the repository, found upwards from the working directory (works from apps/mobile, the repository root or
+/// anywhere below it).
+Directory _repoRoot() {
+  var d = Directory.current.absolute;
+  while (true) {
+    if (File('${d.path}/tests/contract/parcours/lib/parcours-oracle.mjs').existsSync()) return d;
+    final parent = d.parent;
+    if (parent.path == d.path) {
+      throw StateError('repository root not found above ${Directory.current.absolute.path}');
+    }
+    d = parent;
+  }
+}
 
 // ---- Cross test ------------------------------------------------------------------------------------------------------
 
@@ -845,9 +872,9 @@ Object? _runDart(Map c) {
       return ParcoursEngine.remapEntries(a[0], a[1], enr, ao['ok'] == true ? ao : null, an['ok'] == true ? an : null, a[5], a[6]);
     case 'businessDate':
       final d = ParcoursEngine.businessDate(a[0], a[1]);
-      return {'v': d == null ? null : parcoursDateOf(d)};
+      return {'v': d == null ? null : parcoursDate(d)};
     case 'taskLogId':
-      return {'v': ParcoursEngine.taskLogId(a[0] as String, a[1] as String)};
+      return {'v': taskLogId(a[0] as String, a[1] as String)};
   }
   throw StateError('unknown fn ${c['fn']}');
 }
