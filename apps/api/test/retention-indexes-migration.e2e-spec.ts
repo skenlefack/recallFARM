@@ -55,12 +55,12 @@ describe('migration 033 RetentionIndexes', () => {
     const user = randomUUID();
     await db.query(`INSERT INTO users (id, phone, deleted_at) VALUES ($1, '+237690077001', now())`, [user]);
     for (let cycle = 1; cycle <= 2; cycle++) {
-      expect(await undoThrough(ds, NAME)).toEqual([NAME, 'Parcours1761500000034']);
+      expect(await undoThrough(ds, NAME)).toEqual([NAME, 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
       expect(await def(OUTBOUND_EMAIL_RETENTION_INDEX)).toBeUndefined();
       expect(await def(USERS_DELETED_INDEX)).toBeUndefined();
       expect((await db.query(`SELECT 1 FROM outbound_messages WHERE id = $1`, [mail])).rowCount).toBe(1);
       expect((await db.query(`SELECT 1 FROM users WHERE id = $1`, [user])).rowCount).toBe(1);
-      expect(await rerun()).toEqual([NAME, 'Parcours1761500000034']);
+      expect(await rerun()).toEqual([NAME, 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
       expect(await def(OUTBOUND_EMAIL_RETENTION_INDEX)).toBeDefined();
       expect(await def(USERS_DELETED_INDEX)).toBeDefined();
     }

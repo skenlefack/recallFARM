@@ -129,6 +129,8 @@ export class ParcoursImpactSnapshot {
   @Column('int', { nullable: true }) farms: number | null;
   @Column('jsonb', { nullable: true }) indicators: unknown[] | null;
   @Column('int', { nullable: true }) on_time_bp: number | null;
+  /** Distinct farms behind `on_time_bp` (F6): at least 5 whenever the rate is set. */
+  @Column('int', { nullable: true }) on_time_contributors: number | null;
   @Column('timestamptz', { default: () => 'now()' }) computed_at: Date;
 }
 
