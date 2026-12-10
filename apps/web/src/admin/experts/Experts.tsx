@@ -13,6 +13,18 @@ import './i18n';
 
 const STATUS_TONE: Record<AttestationStatus, 'ok' | 'warn' | 'crit' | 'neutral'> = { active: 'ok', expiree: 'warn', retiree: 'neutral' };
 const shortId = (id: string) => id.slice(0, 8);
+/** Motif du contrat (AccountHit.phone_masked) : tout autre texte est ignore plutot qu'affiche. */
+const PHONE_MASKED = /^\+\d{1,3} [0-9•][ •]*•[ •]*\d{2}$/;
+/** Empreinte courte (FNV-1a x2) : l'identifiant d'idempotence ne garde pas le contenu, justificatif compris. */
+function fingerprint(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 16777619);
+    b = Math.imul(b + text.charCodeAt(i), 2246822519);
+  }
+  return `${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}`;
+}
 
 function who(a: ExpertAttestationView): string {
   return a.user_name ?? t('pexp.unknown.person', { id: shortId(a.user_id) });
@@ -42,7 +54,7 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const [picked, setPicked] = useState<AccountHit | null>(null);
   const search = useMutation({ mutationFn: (term: string) => parcoursConsole.searchAccounts(term) });
   const runSearch = () => {
-    if (q.trim().length >= 2) search.mutate(q.trim());
+    if (q.trim().length >= 3) search.mutate(q.trim());
   };
   const pick = (h: AccountHit) => {
     setPicked(h);
@@ -62,7 +74,7 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
         expires_on: form.expires_on,
         display_consent: form.display_consent,
       };
-      const sig = JSON.stringify(dto);
+      const sig = fingerprint(JSON.stringify(dto));
       if (!idRef.current || idRef.current.sig !== sig) idRef.current = { sig, id: newPaymentId() };
       return parcoursConsole.attest({ id: idRef.current.id, ...dto });
     },
@@ -137,7 +149,7 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
               {...fieldProps('user_id', 'pexp-user-help')}
               data-autofocus
             />
-            <button type="button" className="btn btn-ghost" onClick={runSearch} disabled={search.isPending || q.trim().length < 2}>
+            <button type="button" className="btn btn-ghost" onClick={runSearch} disabled={search.isPending || q.trim().length < 3}>
               {search.isPending ? t('pexp.new.searching') : t('pexp.new.search')}
             </button>
           </span>
@@ -153,7 +165,7 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
                   <input type="radio" name="pexp-hit" checked={picked?.id === h.id} onChange={() => pick(h)} />
                   <span>
                     {h.display_name}
-                    <span className="cell-sub">{[h.country, h.phone_masked, h.has_attestation ? t('pexp.new.hit.has') : null].filter(Boolean).join(' · ')}</span>
+                    <span className="cell-sub">{[h.country, h.phone_masked && PHONE_MASKED.test(h.phone_masked) ? h.phone_masked : null, h.has_attestation ? t('pexp.new.hit.has') : null].filter(Boolean).join(' · ')}</span>
                   </span>
                 </label>
               ))}

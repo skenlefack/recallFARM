@@ -272,3 +272,35 @@ describe('Retirer avec motif et effets', () => {
     expect(await within(dlg).findByText('Élément introuvable.')).toBeInTheDocument();
   });
 });
+
+describe('Recherche de compte : 3 caracteres, numero masque conforme', () => {
+  it('R5 : le bouton Chercher exige 3 caracteres', async () => {
+    login('u-super');
+    openAdmin('/admin/experts');
+    await screen.findByText('Dr Aline Ngono');
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 'es');
+    expect(within(dlg).getByRole('button', { name: 'Chercher' })).toBeDisabled();
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 's');
+    expect(within(dlg).getByRole('button', { name: 'Chercher' })).toBeEnabled();
+  });
+
+  it('R2 : un phone_masked hors motif du contrat n\'est pas affiche', async () => {
+    login('u-super');
+    setTransport((m, u, i) =>
+      u.includes('/admin/accounts/search')
+        ? Promise.resolve(new Response(JSON.stringify({ data: [{ id: '88888888-8888-4888-8888-888888888888', display_name: 'Dr Test', phone_masked: '+237690000042', country: 'CM' }, { id: '99999999-9999-4999-8999-999999999999', display_name: 'Dr Conforme', phone_masked: '+237 6•• •• •• 42', country: 'CM' }] }), { status: 200 }))
+        : mockTransport(m, u, i),
+    );
+    openAdmin('/admin/experts');
+    await screen.findByText('Dr Aline Ngono');
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 'dr t');
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Chercher' }));
+    await within(dlg).findByRole('radio', { name: /Dr Test/ });
+    expect(dlg.textContent).not.toContain('+237690000042');
+    expect(dlg.textContent).toContain('+237 6•• •• •• 42');
+  });
+});

@@ -16,7 +16,7 @@ import OrgParcours from './OrgParcours';
 import { PORG_EN, PORG_FR } from './i18n';
 import { money } from '../../lib/format';
 import { validateMessaging } from './MessagingCard';
-import { boundsText, isAggregatePublished, isPublished, locksFrom, orgRights, parseNum, periods, rowsFrom, showsAdjustedValues, validateRows } from './logic';
+import { boundsText, fromMinor, minorDigits, toMinor, isAggregatePublished, isPublished, locksFrom, orgRights, parseNum, periods, rowsFrom, showsAdjustedValues, validateRows } from './logic';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -198,7 +198,7 @@ describe('Verrous pour les membres (resserrer seulement, SEC-PARC-41)', () => {
     login('u-aicha');
     page();
     const table = await screen.findByRole('table', { name: 'Verrous par réglage' });
-    expect(within(table).getByText('Âge de vente')).toBeInTheDocument();
+    expect(await within(table).findByText('Âge de vente')).toBeInTheDocument();
     expect(within(table).getByText('35 – 56 j')).toBeInTheDocument();
     expect(within(table).getByText('Densité en fin de bande')).toBeInTheDocument();
     expect(within(table).queryByText('Délai de retrait')).not.toBeInTheDocument(); // sanitaire : jamais verrouillable
@@ -450,13 +450,15 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     expect(container.innerHTML).not.toContain('424');
     expect(container.innerHTML).not.toContain('17 %');
     expect(showsAdjustedValues(6, 1667)).toBe(false);
-    expect(showsAdjustedValues(30, 1667)).toBe(true);
+    expect(showsAdjustedValues(30, 1667, 12)).toBe(true);
+    expect(showsAdjustedValues(30, 1667)).toBe(false); // contributors absent : masque (R1)
+    expect(showsAdjustedValues(30, 1667, null)).toBe(false);
     expect(showsAdjustedValues(6, null)).toBe(false);
   });
 
   it('libelles resolus du serveur ; une cellule masquee n\'en montre aucun meme si le serveur en envoie', async () => {
     login('u-aicha');
-    const v: OrgImpactView = { ...HOSTILE_IMPACT, cells: [{ ...HOSTILE_IMPACT.cells[0], parcours_label: 'LIBELLE-SECRET' }, { period: '2026-S2', speculation: 's', parcours: 'p_code', parcours_label: 'Libellé visible', masked: false, farms: 7, on_time_bp: 5000, indicators: [{ kpi: 'k_code', label: 'KPI lisible', kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'amelioration' }] }] };
+    const v: OrgImpactView = { ...HOSTILE_IMPACT, cells: [{ ...HOSTILE_IMPACT.cells[0], parcours_label: 'LIBELLE-SECRET' }, { period: '2026-S2', speculation: 's', parcours: 'p_code', parcours_label: 'Libellé visible', masked: false, farms: 7, on_time_bp: 5000, on_time_contributors: 7, indicators: [{ kpi: 'k_code', label: 'KPI lisible', contributors: 7, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'amelioration' }] }] };
     setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(v) : null)));
     const { container } = page();
     expect(await screen.findAllByText('Libellé visible')).not.toHaveLength(0);
@@ -555,10 +557,10 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
   it('validateMessaging : heures, plage vide, nombres entiers', () => {
     const ceil = { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours_default: {} };
     const ok = { before: '2', atClose: true, after: '3', perDay: '2', relances: '3', from: '20:00', to: '07:00', budget: '' };
-    expect(validateMessaging(ok, ceil)).toEqual({});
-    const e = validateMessaging({ ...ok, before: 'x', after: '31', perDay: '3', relances: '4', from: '25:00', to: '07:00', budget: '1,5' }, ceil);
+    expect(validateMessaging(ok, ceil, 'XAF')).toEqual({});
+    const e = validateMessaging({ ...ok, before: 'x', after: '31', perDay: '3', relances: '4', from: '25:00', to: '07:00', budget: '1,5' }, ceil, 'XAF');
     expect(Object.keys(e).sort()).toEqual(['after', 'before', 'budget', 'from', 'perDay', 'relances']);
-    expect(validateMessaging({ ...ok, from: '07:00', to: '07:00' }, ceil).from).toBeTruthy();
+    expect(validateMessaging({ ...ok, from: '07:00', to: '07:00' }, ceil, 'XAF').from).toBeTruthy();
   });
 
   it('detail par ferme : un reglage masque n\'y reapparait pas', async () => {
@@ -582,5 +584,79 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     const html = container.innerHTML;
     for (const leak of ['LIBELLE-RARE', 'k_rare', '6161', '6262', '74 %', '7373', '5151', '90 %']) expect(html, leak).not.toContain(leak);
     expect(container.querySelector('svg')).toBeNull();
+  });
+
+  it('R1 : sans contributors (absent ou null), ni valeur ni libelle ; avec un nombre >= 5, la valeur', async () => {
+    login('u-aicha');
+    const impact: OrgImpactView = {
+      ...HOSTILE_IMPACT,
+      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours R1', masked: false, farms: 9, on_time_bp: 7373, indicators: [{ kpi: 'k_none', label: 'LIBELLE-SANS', kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'stable' }, { kpi: 'k_null', label: 'LIBELLE-NULL', contributors: null, kind: 'nombre', direction: 'max', before: 4141, now: 4242, evolution: 'stable' }, { kpi: 'k_ok', label: 'KPI affiche', contributors: 5, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
+    };
+    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_x', param_label: 'Réglage sans compteur', farms: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
+    setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(impact) : u.includes('/parcours-adjustments') ? json(adj) : null)));
+    const { container } = page();
+    await screen.findByText(/KPI affiche/);
+    const html = container.innerHTML;
+    for (const leak of ['LIBELLE-SANS', 'LIBELLE-NULL', '6161', '6262', '4141', '4242', '7373', '74 %', '5151', '90 %']) expect(html, leak).not.toContain(leak);
+  });
+
+  it('R6 : un reglage masque n\'apparait pas dans le detail par ferme (by_farm le cite)', async () => {
+    login('u-aicha');
+    const adj: OrgAdjustmentsView = {
+      organisation_id: ORG_ID,
+      k_min: 5,
+      aggregate: [
+        { param: 'age_vente_j', param_label: 'Âge de vente', contributors: 8, farms: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
+        { param: 'densite_finale', param_label: null, contributors: 2, farms: null, masked: true, median: null, share_adjusted_bp: null },
+      ],
+      by_farm: [{ farm_id: 'c1c1c1c1-0001-4000-8000-000000000001', adjusted_params: ['age_vente_j', 'densite_finale'] }],
+    };
+    setTransport(override((_m, u) => (u.includes('/parcours-adjustments') ? json(adj) : null)));
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir le détail par ferme' }));
+    const detail = await screen.findByRole('table', { name: 'Réglages ajustés par ferme' });
+    expect(detail.textContent).toContain('age vente j');
+    expect(detail.textContent).not.toContain('densite');
+  });
+
+  it('R3 : pas de repli silencieux : si la version de base est illisible, l\'erreur s\'affiche', async () => {
+    login('u-aicha');
+    setTransport(override((m, u) => (m === 'GET' && /parcours-versions\/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1$/.test(u) ? json({ error: { code: 'NOT_FOUND', message: 'Élément introuvable.' } }, 404) : null)));
+    page();
+    expect((await screen.findAllByText('Élément introuvable.')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('table', { name: 'Verrous par réglage' })).not.toBeInTheDocument();
+  });
+
+  it('R4 : budget en unite de la devise (decimales d\'Intl) dans les deux sens', async () => {
+    expect(minorDigits('XAF')).toBe(0);
+    expect(minorDigits('EUR')).toBe(2);
+    expect(toMinor('12,34', 'EUR')).toBe(1234);
+    expect(toMinor('12.5', 'EUR')).toBe(1250);
+    expect(toMinor('12,345', 'EUR')).toBeNull();
+    expect(toMinor('12,5', 'XAF')).toBeNull();
+    expect(toMinor('500', 'XAF')).toBe(500);
+    expect(fromMinor(1250, 'EUR')).toBe('12,5');
+    expect(fromMinor(500, 'XAF')).toBe('500');
+    login('u-aicha');
+    const puts: { monthly_budget: { amount_minor: number; currency: string } }[] = [];
+    setTransport(
+      override((m, u, i) => {
+        if (m === 'GET' && u.includes('/parcours-messaging')) {
+          return mockTransport(m, u, i).then(async (r) => {
+            const j = await r.json();
+            const eur = { amount_minor: 12345, currency: 'EUR' };
+            return json({ ...j, effective: { ...j.effective, monthly_budget: eur }, usage: { ...j.usage, total_cost: { amount_minor: 100, currency: 'EUR' }, budget: eur } });
+          });
+        }
+        if (m === 'PUT' && typeof i.body === 'string') return (puts.push(JSON.parse(i.body)), json({ error: { code: 'X', message: 'stop' } }, 500));
+        return null;
+      }),
+    );
+    page();
+    const budget = (await screen.findByLabelText(/Budget mensuel des messages/)) as HTMLInputElement;
+    expect(budget.value).toBe('123,45');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les règles' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].monthly_budget).toEqual({ amount_minor: 12345, currency: 'EUR' });
   });
 });

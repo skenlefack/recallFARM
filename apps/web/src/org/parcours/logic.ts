@@ -116,12 +116,32 @@ export function adjustersCount(farms: number, shareBp: number | null): number | 
 }
 /** Appuye sur `contributors` (fermes distinctes ayant fourni la valeur) quand le serveur le donne ; sinon sur farms x part (defense). */
 export const showsAdjustedValues = (farms: number, shareBp: number | null, contributors?: number | null): boolean => {
-  if (typeof contributors === 'number') return contributors >= K_MIN;
+  // absent ou null : on ne sait pas combien de fermes ont fourni la valeur -> masque (R1)
+  if (typeof contributors !== 'number' || contributors < K_MIN) return false;
   const n = adjustersCount(farms, shareBp);
-  return n !== null && n >= K_MIN;
+  return n === null || n >= K_MIN;
 };
 /** Une valeur d'indicateur ou la part « a temps » se montre si assez de fermes distinctes l'ont fournie (F6). */
-export const hasEnoughContributors = (n: number | null | undefined): boolean => typeof n !== 'number' || n >= K_MIN;
+export const hasEnoughContributors = (n: number | null | undefined): boolean => typeof n === 'number' && n >= K_MIN;
+
+/** Decimales de la devise (Intl, comme money()) : 0 ou 2 selon la devise */
+export function minorDigits(currency: string): number {
+  try {
+    return new Intl.NumberFormat('fr', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 0;
+  } catch {
+    return 0;
+  }
+}
+/** Saisie en unite de la devise -> entier mineur ; null si le nombre a plus de decimales que la devise n'en porte. */
+export function toMinor(raw: string, currency: string): number | null {
+  const v = parseNum(raw);
+  if (v === null || v < 0) return null;
+  const d = minorDigits(currency);
+  const frac = raw.trim().split(/[.,]/)[1] ?? '';
+  if (frac.length > d) return null;
+  return Math.round(v * 10 ** d);
+}
+export const fromMinor = (minor: number, currency: string): string => String(minor / 10 ** minorDigits(currency)).replace('.', ',');
 
 export function rowsFrom(params: ParamBounds[], locks: ParamLock[] | undefined): LockRow[] {
   return params.map((p) => {

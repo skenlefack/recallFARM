@@ -5,7 +5,7 @@ import { parcoursConsole, type OrgMessagingDto, type OrgMessagingView } from '..
 import { Card, ErrorState, FieldErrors, SkeletonRows, useToast } from '../../components/ui';
 import { money } from '../../lib/format';
 import { t } from '../../lib/i18n';
-import { bpText, tOr } from './logic';
+import { bpText, fromMinor, tOr, toMinor } from './logic';
 import './i18n';
 
 interface Form {
@@ -21,7 +21,7 @@ interface Form {
 type Errs = Partial<Record<keyof Form, string>>;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const formOf = (d: OrgMessagingDto): Form => ({
+const formOf = (d: OrgMessagingDto, currency: string): Form => ({
   before: String(d.reminders.before_open_days),
   atClose: d.reminders.at_close,
   after: String(d.reminders.after_close_days),
@@ -29,11 +29,11 @@ const formOf = (d: OrgMessagingDto): Form => ({
   relances: String(d.limits.max_relances_per_task),
   from: d.limits.quiet_hours.from,
   to: d.limits.quiet_hours.to,
-  budget: d.monthly_budget ? String(d.monthly_budget.amount_minor) : '',
+  budget: d.monthly_budget ? fromMinor(d.monthly_budget.amount_minor, d.monthly_budget.currency || currency) : '',
 });
 
 /** Controles locaux : le plafond vient du serveur (ceilings) ; le serveur revalide toujours (PARC-QUOTA-PLAFOND). */
-export function validateMessaging(f: Form, ceilings: OrgMessagingView['ceilings']): Errs {
+export function validateMessaging(f: Form, ceilings: OrgMessagingView['ceilings'], currency: string): Errs {
   const e: Errs = {};
   const int = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s) : null);
   for (const k of ['before', 'after'] as const) {
@@ -50,32 +50,31 @@ export function validateMessaging(f: Form, ceilings: OrgMessagingView['ceilings'
   if (!TIME.test(f.from)) e.from = t('porg.msg.err.time');
   if (!TIME.test(f.to)) e.to = t('porg.msg.err.time');
   if (!e.from && !e.to && f.from === f.to) e.from = t('porg.msg.err.quiet');
-  if (f.budget.trim() !== '' && int(f.budget) === null) e.budget = t('porg.msg.err.number');
+  if (f.budget.trim() !== '' && toMinor(f.budget, currency) === null) e.budget = t('porg.msg.err.amount');
   return e;
 }
 
 function Editor({ orgId, view }: { orgId: string; view: OrgMessagingView }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [f, setF] = useState<Form>(() => formOf(view.effective));
+  const [f, setF] = useState<Form>(() => formOf(view.effective, view.usage.total_cost.currency));
   const [shown, setShown] = useState(false);
-  useEffect(() => setF(formOf(view.effective)), [view]);
-  const errs = validateMessaging(f, view.ceilings);
+  useEffect(() => setF(formOf(view.effective, view.usage.total_cost.currency)), [view]);
   const currency = view.usage.total_cost.currency;
+  const errs = validateMessaging(f, view.ceilings, currency);
   const save = useMutation({
     mutationFn: () => {
       const base = view.effective;
       const dto: OrgMessagingDto = {
         reminders: { ...base.reminders, before_open_days: Number(f.before), at_close: f.atClose, after_close_days: Number(f.after) },
         limits: { external_per_farm_day: Number(f.perDay), max_relances_per_task: Number(f.relances), quiet_hours: { from: f.from, to: f.to } },
-        monthly_budget: f.budget.trim() === '' ? null : { amount_minor: Number(f.budget), currency },
+        monthly_budget: f.budget.trim() === '' ? null : { amount_minor: toMinor(f.budget, currency) as number, currency },
       };
       return parcoursConsole.putMessaging(orgId, dto);
     },
     onSuccess: (v) => {
       toast(t('porg.msg.saved'));
-      qc.setQueryData(['porg-messaging', orgId, v.usage.month], v);
-      qc.invalidateQueries({ queryKey: ['porg-messaging', orgId] });
+      qc.setQueryData(['porg-messaging', orgId], v);
     },
   });
   const issues = save.error instanceof ApiError && save.error.code === 'PARC-QUOTA-PLAFOND' ? ((save.error.details?.issues as { path: string; message: string }[] | undefined) ?? []) : null;
@@ -98,7 +97,7 @@ function Editor({ orgId, view }: { orgId: string; view: OrgMessagingView }) {
         aria-invalid={shown && !!errs[k]}
         aria-describedby={shown && errs[k] ? `msg-${k}-err` : undefined}
       />
-      {shown && errs[k] && <span id={`msg-${k}-err`} className="field-err" role="alert">{errs[k]}</span>}
+      {shown && errs[k] && <span id={`msg-${k}-err`} className="field-err">{errs[k]}</span>}
     </div>
   );
   const u = view.usage;
@@ -129,6 +128,7 @@ function Editor({ orgId, view }: { orgId: string; view: OrgMessagingView }) {
           {field('budget', t('porg.msg.budget', { cur: currency }), { width: 160, mono: true })}
           <span className="cell-sub">{t('porg.msg.budget.help')}</span>
         </fieldset>
+        {shown && Object.keys(errs).length > 0 && <p className="form-error" role="alert">{t('porg.msg.errors', { n: String(Object.keys(errs).length) })}</p>}
         {issues ? (
           <div className="form-error" role="alert">
             <p>{t('porg.msg.ceiling')}</p>

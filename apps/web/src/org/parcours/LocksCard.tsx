@@ -17,8 +17,8 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
   // Decision de l'architecte : le document stocke ne contient que la surcharge ; les bornes du parent se lisent sur la version de base.
   const baseId = version.data?.resolution?.base_version_id ?? undefined;
   const baseQ = useQuery({ queryKey: ['porg-base', baseId], queryFn: () => parcoursConsole.version(baseId as string), enabled: !!baseId });
-  // Bornes de la plateforme : version de base si lisible, sinon bornes effectives de la resolution (le serveur refuse tout desserrement).
-  const baseDoc = baseQ.data?.content ?? version.data?.resolution?.content;
+  // Bornes de la plateforme : version de base uniquement (pas de repli silencieux sur la resolution, qui porte deja les verrous).
+  const baseDoc = baseQ.data?.content;
   const params = useMemo(() => lockableParams(baseDoc), [baseDoc]);
 
   const [rows, setRows] = useState<LockRow[]>([]);
@@ -49,8 +49,8 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
   if (parcours.mode !== 'surcharge') return <p className="muted">{t('porg.locks.copy')}</p>;
   if (!versionId) return <EmptyState title={t('porg.locks.empty.title')}>{t('porg.locks.empty.body')}</EmptyState>;
   if (version.isLoading || (baseQ.isLoading && !!baseId)) return <SkeletonRows rows={4} cols={4} />;
-  const failed = version.error;
-  if (failed) return <ErrorState error={failed} onRetry={() => version.refetch()} />;
+  const failed = version.error ?? baseQ.error;
+  if (failed) return <ErrorState error={failed} onRetry={() => (version.refetch(), baseQ.refetch())} />;
   if (!baseDoc) return <EmptyState title={t('porg.locks.nobase.title')}>{t('porg.locks.nobase.body')}</EmptyState>;
 
   const editable = version.data?.status === 'brouillon';

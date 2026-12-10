@@ -174,7 +174,7 @@ function rejects(locks: Lock[]): { property: string; reason: string }[] {
   return out;
 }
 function withResolution(v: VersionLite): VersionLite {
-  return { ...v, resolution: { base_version_id: ids.versionGlobal, base_stamp: 'global:poulet_chair_45j@1.0.0', base_incompatible: false, content: GLOBAL_DOC as unknown as VersionLite['content'], stamp: 'global:poulet_chair_45j@1.0.0+org:poulet_chair_45j@1.0.0', rejected: rejects(v.content.param_locks ?? []) } };
+  return { ...v, resolution: { base_version_id: ids.versionGlobal, base_stamp: 'global:poulet_chair_45j@1.0.0', base_incompatible: false, content: { ...(GLOBAL_DOC as unknown as VersionLite['content']), param_locks: v.content.param_locks ?? [] }, stamp: 'global:poulet_chair_45j@1.0.0+org:poulet_chair_45j@1.0.0', rejected: rejects(v.content.param_locks ?? []) } };
 }
 
 export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platformRole: (u: MockUser | null, ...roles: string[]) => MockUser): void {
@@ -240,7 +240,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platfor
   on('GET', '/admin/accounts/search', ({ user, query }) => {
     platformRole(user, 'platform_admin');
     const q = (query.get('q') ?? '').trim().toLowerCase();
-    if (q.length < 2) throw new HttpError(422, 'VALIDATION_ERROR', 'Entrée invalide.', { q: '2 caractères au moins' });
+    if (q.length < 3) throw new HttpError(422, 'VALIDATION_ERROR', 'Entrée invalide.', { q: '3 caractères au moins' });
     return { data: ACCOUNTS.filter((a) => a.display_name.toLowerCase().includes(q)).slice(0, 10) };
   });
   on('GET', '/admin/expert-attestations/:id/revoke-preview', ({ user, query }, p) => {
