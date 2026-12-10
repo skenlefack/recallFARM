@@ -184,6 +184,7 @@ class _CompleteState extends ConsumerState<CompleteTaskScreen> {
               const SizedBox(height: RfSpace.gap),
               TextField(
                 controller: _measure,
+                onChanged: (_) => setState(() {}),
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
                 style: RfType.body(size: 16, color: RfColors.text),

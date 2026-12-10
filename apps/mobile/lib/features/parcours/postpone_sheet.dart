@@ -89,8 +89,6 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
     final noDate = t.critical && dates.isEmpty;
     final canSubmit = !_busy && _reason != null && (_cancelTab || _date != null);
     return Semantics(
-      scopesRoute: true,
-      namesRoute: true,
       label: t.title,
       child: SafeArea(
         child: ConstrainedBox(
