@@ -76,7 +76,7 @@ void main() {
     const groups = [
       'structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', //
       'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation',
-      'remap', 'start_preview',
+      'remap', 'start_preview', 'journal_order',
     ];
     expect(v.keys.toSet(), {'version', 'note', 'fixtures', ...groups});
     for (final g in groups) {
@@ -343,6 +343,27 @@ void main() {
     expect(plain['ok'], true);
     expect(odd, plain);
     expect(ParcoursEngine.previewStartDate(docOf('mini'), ctx, const [], 'x')['reason'], 'type');
+  });
+
+  group('Q-PARC-MS01-02: canonical order of the journal (at then id), same on server, mobile and engine', () {
+    for (final c in cases('journal_order')) {
+      test(c['name'] as String, () {
+        final entries = c['entries'] as List;
+        final sorted = ParcoursEngine.canonicalJournal(entries);
+        expect([for (final e in sorted) (e as Map)['id']], c['expected_ids']);
+        bool keep(Object? x) => !(x as String).startsWith('x');
+        expect([for (final e in ParcoursEngine.canonicalJournal(entries.reversed.toList())) (e as Map)['id']].where(keep),
+            (c['expected_ids'] as List).where(keep), reason: 'independent of the arrival order');
+        if (c['values'] != null) {
+          subset(ParcoursEngine.applyFarmAdjustments(docOf(c['doc'] as String), c['ctx'], sorted)['values'], c['values'], 'values');
+        }
+      });
+    }
+    test('40 entries with equal instants and ids: original order kept (explicit tie-break, not a stable sort)', () {
+      final entries = [for (var i = 0; i < 40; i++) {'id': 'same', 'n': i, 'at': '2026-03-01T08:00:00Z'}];
+      expect([for (final e in ParcoursEngine.canonicalJournal(entries)) (e as Map)['n']], [for (var i = 0; i < 40; i++) i]);
+      expect(ParcoursEngine.canonicalJournal('x'), isEmpty);
+    });
   });
 
   group('business date of an instant (country offset) and first realisation', () {
