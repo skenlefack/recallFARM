@@ -11,6 +11,8 @@ const MAX_SAFE = 9007199254740991;
 const STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', 'sans_objet'];
 const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre'];
 const MAX_OCCURRENCES = 10000;
+// Departage de deux evenements de meme date d'effet et meme rang (adj forge) : date de demarrage, puis jalon, puis fenetre.
+const KIND_ORDER = { s: 0, m: 1, w: 2 };
 
 // ---- Identifiant deterministe d'une ligne parcours_task_logs (x-task-log du contrat, B4) : UUID v5 RFC 4122 --------------
 import { createHash } from 'node:crypto';
@@ -446,7 +448,12 @@ export function firstRealisationAt(entries) {
   let best = null;
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!isObj(e) || e.state !== 'fait' || !isStr(e.id) || e.id.length === 0 || dayNumber(e.done_date) === null) continue;
-    const k = instantKey(e.at); if (k !== null && (best === null || k < best)) best = k;
+    // Contre-relecture du moteur Dart (2) : min(at, received_at) ; received_at est pose par le serveur (non forgeable) : une
+    // realisation datee dans le futur par le client ne retarde pas le figement de la date de demarrage.
+    const at = instantKey(e.at); if (at === null) continue;
+    const rc = instantKey(e.received_at);
+    const k = rc !== null && rc < at ? rc : at;
+    if (best === null || k < best) best = k;
   }
   return best;
 }
@@ -477,7 +484,7 @@ export function applyFarmAdjustments(doc, ctx, journal) {
   const defaults = {}; for (const p of doc.params ?? []) defaults[p.code] = defaultValue(p, currency);
   const values = clone(defaults);
   let start = origin; const events = {}; const milestones = {}; const personal = []; const off = new Set();
-  const removedPersonal = new Map(); const removedEvents = {}; const startEvents = [];
+  const removedPersonal = new Map(); const removedEvents = {}; const startEvents = []; const milestoneEvents = [];
   const accepted = []; const rejected = [];
   const entries = Array.isArray(journal) ? journal : [];
   const inverse = new Map(); // id d'entree acceptee -> entree inverse (revert)
@@ -575,15 +582,22 @@ export function applyFarmAdjustments(doc, ctx, journal) {
         return { inverse: { type: was ? 'reminder_off' : 'reminder_on', task: x.task } };
       }
       case 'milestone': case '_milestone_clear': {
+        // Revue du moteur J1 : un jalon est un evenement date (instant d'effet max(at, received_at), antidatage controle)
+        // applique seulement aux occurrences encore ouvertes a sa date d'effet ; sa date ne peut pas etre future.
         const m = (doc.milestones ?? []).find((y) => y.code === x.code);
         if (!m) return 'inconnu';
+        const ef = effective(x); if (ef === null) return 'type';
+        if (ef.back) return 'antidate';
+        const effD = businessDate(ef.eff, offset);
         const before = milestones[m.code];
         if (x.type === '_milestone_clear') { delete milestones[m.code]; }
         else {
           const d = dayNumber(x.date); if (d === null) return 'type';
+          if (d > effD) return 'date_future';
           if (Math.abs(d - (start - startDay + m.day)) > m.max_shift_days) return 'hors_bornes';
           milestones[m.code] = x.date;
         }
+        milestoneEvents.push({ date: dateOf(effD), code: m.code, value: x.type === '_milestone_clear' ? null : x.date, seq: x._seq ?? 0 });
         return { inverse: before === undefined ? { type: '_milestone_clear', code: m.code } : { type: 'milestone', code: m.code, date: before } };
       }
       default: return 'type_inconnu';
@@ -616,7 +630,7 @@ export function applyFarmAdjustments(doc, ctx, journal) {
   const isAdj = (c) => (events[c] && events[c].length && canon(windows[c]) !== canon(baseWindow(c))) || off.has(c);
   const adjustedTasks = [...(doc.tasks ?? []).map((t) => t.code), ...personal.map((t) => t.code)].filter(isAdj);
   return {
-    ok: true, values, start_date: dateOf(start), start_origin: dateOf(origin), start_events: startEvents, windows, window_events: events, milestones, personal_tasks: personal, reminders_off: [...off],
+    ok: true, values, start_date: dateOf(start), start_origin: dateOf(origin), start_events: startEvents, milestone_events: milestoneEvents, windows, window_events: events, milestones, personal_tasks: personal, reminders_off: [...off],
     accepted, rejected,
     adjusted: { params: (doc.params ?? []).map((p) => p.code).filter((c) => canon(values[c]) !== canon(defaults[c])), tasks: adjustedTasks, start_date: start !== origin },
   };
@@ -677,21 +691,25 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       const evs = [
         ...arr(a.window_events[src.code]).filter((ev) => isObj(ev) && isInt(ev.date) && okW(ev.window)).map((ev) => ({ k: 'w', date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, window: ev.window })),
         ...(originDay0 === null ? [] : startEvs.map((ev) => ({ k: 's', date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, day0: ev.day0 }))),
-      ].sort((x, y) => x.date - y.date || x.seq - y.seq);
-      let frozen = false;
+        ...msEvs.map((ev) => ({ k: 'm', date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, code: ev.code, value: ev.value })),
+      ].sort((x, y) => x.date - y.date || x.seq - y.seq || KIND_ORDER[x.k] - KIND_ORDER[y.k]);
+      let frozen = false; const msNow = {};
       for (let i = 0; i < evs.length; i++) {
         const ev = evs[i];
-        if (d0 + d + shift(d, d0) + w.after_days < ev.date) { frozen = evs.slice(i).some((e) => e.k === 's' && e.day0 !== d0); break; }
-        if (ev.k === 'w') w = ev.window; else d0 = ev.day0;
+        if (d0 + d + shift(d, d0, msNow) + w.after_days < ev.date) { frozen = evs.slice(i).some((e) => e.k === 's' && e.day0 !== d0); break; }
+        if (ev.k === 'w') w = ev.window; else if (ev.k === 's') d0 = ev.day0; else if (ev.value === null) delete msNow[ev.code]; else msNow[ev.code] = ev.value;
       }
-      const due = d0 + d + shift(d, d0);
+      const due = d0 + d + shift(d, d0, msNow);
       occ.push({ key: `${src.code}#${n}`, code: src.code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(doc, d)?.code ?? null, ...(frozen ? { start_frozen: true } : {}), ...extra });
     });
     if (occ.length > MAX_OCCURRENCES) throw new Error('too_many');
   };
   // Jalons (§9.6) : a partir du jour prevu d'un jalon saisi, les echeances suivent sa date reelle.
-  const ms = (doc.milestones ?? []).filter((m) => dayNumber(a.milestones?.[m.code]) !== null);
-  const shift = (d, d0 = b.day0) => { let k = 0; for (const m of ms) if (m.day <= d) k = dayNumber(a.milestones[m.code]) - (d0 + m.day); return k; };
+  // Jalons : uniquement par evenements dates (milestone_events, revue du moteur J1) ; une table de jalons sans evenements
+  // (adj forge ou ancien) est ignoree. Le decalage se calcule avec le jour 0 et les jalons connus de l'occurrence.
+  const msEvs = arr(a0.milestone_events).filter((e) => isObj(e) && dayNumber(e.date) !== null && isStr(e.code) && (e.value === null || dayNumber(e.value) !== null))
+    .map((e) => ({ date: dayNumber(e.date), code: e.code, value: e.value === null ? null : dayNumber(e.value), seq: e.seq }));
+  const shift = (d, d0, msNow) => { let k = 0; for (const m of doc.milestones ?? []) if (m.day <= d && isInt(msNow?.[m.code])) k = msNow[m.code] - (d0 + m.day); return k; };
   // Revue des moteurs (a) : generation DEFENSIVE face a un `adj` forge (base locale modifiee, SEC-PARC-28) : une periode
   // hors 1..365 ou des bornes non entieres ne generent rien (jamais de boucle infinie).
   const range = (from, to, every) => { const r = []; if (!isInt(from) || !isInt(to) || !isInt(every) || every < 1 || every > 365) return r; for (let d = from; d <= to; d += every) r.push(d); return r; };
@@ -1028,7 +1046,10 @@ export function withdrawalUntil(actDate, productDays, floorDays) {
 export function previewStartDate(doc, ctx, journal, candidate) {
   const j = Array.isArray(journal) ? journal : [];
   const a1 = applyFarmAdjustments(doc, ctx, j); if (!a1.ok) return a1;
-  const entry = { ...(isObj(candidate) ? candidate : {}), id: '__apercu', type: 'start_date' };
+  // Candidat : { date, at, received_at? } (deplacement) ou { revert: <id d'une entree start_date>, at, received_at? } (retour
+  // arriere d'un deplacement, qui peut aussi fermer des fenetres : contre-relecture du moteur Dart (3)).
+  const c = isObj(candidate) ? candidate : {};
+  const entry = isStr(c.revert) ? { id: '__apercu', type: 'revert', target: c.revert, at: c.at, received_at: c.received_at } : { ...c, id: '__apercu', type: 'start_date' };
   const a2 = applyFarmAdjustments(doc, ctx, [...j, entry]);
   const rej = a2.rejected.find((r) => r.id === '__apercu');
   if (rej) return { ok: true, accepted: false, reason: rej.reason, closing: [] };
@@ -1043,4 +1064,19 @@ export function previewStartDate(doc, ctx, journal, candidate) {
   const closing = g2.occurrences.filter((o) => o.status === 'non_realisee' && before.get(o.key) && before.get(o.key).status !== 'non_realisee')
     .map((o) => ({ key: o.key, due_date_before: before.get(o.key).due_date, due_date_after: o.due_date, critical: o.critical }));
   return { ok: true, accepted: true, closing };
+}
+
+// ---- §9.4 ter Ordre canonique du journal (Q-PARC-MS01-02) ---------------------------------------------------------------
+// Le moteur rejoue le journal dans l ordre recu ; serveur et mobile le lui passent dans CET ordre : instant at normalise a la
+// milliseconde, puis id (ordre des unites de code) ; une entree dont at est illisible vient apres, dans son ordre d origine.
+// Tri stable ecrit explicitement (jamais un tri suppose stable).
+export function canonicalJournal(entries) {
+  const list = (Array.isArray(entries) ? entries : []).map((e, i) => ({ e, i, at: isObj(e) ? instantKey(e.at) : null, id: isObj(e) && isStr(e.id) ? e.id : '' }));
+  list.sort((x, y) => {
+    if ((x.at === null) !== (y.at === null)) return x.at === null ? 1 : -1;
+    if (x.at !== null && x.at !== y.at) return x.at < y.at ? -1 : 1;
+    if (x.at !== null && x.id !== y.id) return x.id < y.id ? -1 : 1;
+    return x.i - y.i;
+  });
+  return list.map((x) => x.e);
 }

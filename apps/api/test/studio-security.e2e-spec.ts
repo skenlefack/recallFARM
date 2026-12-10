@@ -116,6 +116,7 @@ describe('M5 — routes du studio reservees aux roles du studio, avec leur porte
     await http.post(`/v1/studio/versions/${draft.body.id}/validate`).set(author.auth).expect(200);
   });
 
+  // Q-PARC-SEC-12 (MP-PARC-05): another Structure gets the 404 of an unknown resource, no longer a 403.
   it('an organisation pack is accessible to that organisation only (and to the platform studio roles)', async () => {
     const orgA = randomUUID();
     const orgB = randomUUID();
@@ -130,9 +131,9 @@ describe('M5 — routes du studio reservees aux roles du studio, avec leur porte
     const reviewer = await account(['param_reviewer']);
     await http.get(`/v1/studio/versions/${v.id}`).set(managerA.auth).expect(200);
     await http.get('/v1/studio/packs/org.sec-a/versions').set(managerA.auth).expect(200);
-    await http.get(`/v1/studio/versions/${v.id}`).set(managerB.auth).expect(403);
-    await http.get('/v1/studio/packs/org.sec-a/versions').set(managerB.auth).expect(403);
-    await http.post(`/v1/studio/versions/${v.id}/validate`).set(managerB.auth).expect(403);
+    await http.get(`/v1/studio/versions/${v.id}`).set(managerB.auth).expect(404);
+    await http.get('/v1/studio/packs/org.sec-a/versions').set(managerB.auth).expect(404);
+    await http.post(`/v1/studio/versions/${v.id}/validate`).set(managerB.auth).expect(404);
     await http.get(`/v1/studio/versions/${v.id}`).set(reviewer.auth).expect(200);
     // An organisation manager reads the packs of the base (stack of its organisation), as GET /studio/packs lists them.
     const draft = await http.post('/v1/studio/packs/pays.CM/versions').set((await account(['param_author'])).auth).send({}).expect(201);

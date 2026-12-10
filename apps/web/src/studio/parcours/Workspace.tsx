@@ -12,6 +12,7 @@ import { useDocumentTitle } from '../../pages/public/SiteChrome';
 import { StudioShell } from '../StudioShell';
 import { canEditVersion, labelOf, sectionCounts, SECTIONS, type SectionKey } from './model';
 import { DraftProvider, useDraft, useEditor } from './useDraft';
+import { copyOrDownload } from './download';
 import { StatusBadge, ToValidate } from './parts';
 import General from './sections/General';
 import Phases from './sections/Phases';
@@ -112,7 +113,7 @@ function SaveStatus() {
         type="button"
         className="btn btn-ghost btn-sm"
         onClick={() => {
-          void navigator.clipboard?.writeText(localCopy()).then(() => toast(t('parc.ed.reload.copied')));
+          void copyOrDownload(localCopy(), 'brouillon.json', (ok) => toast(t(ok ? 'parc.ed.reload.copied' : 'parc.copy.downloaded'), ok ? 'ok' : 'err'));
         }}
       >
         {t('parc.ed.reload.copy')}

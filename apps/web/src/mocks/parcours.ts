@@ -299,7 +299,8 @@ const orgAdmin = (u: MockUser) => u.memberships.some((m) => m.organisation_id ==
 const platformReader = (u: MockUser) => isAuthor(u) || isExpert(u) || has(u, 'platform_admin');
 
 function visible(r: Rec, u: MockUser): boolean {
-  if (r.summary.level === 'org') return r.summary.organisation_id === ORG_ID && (orgAdmin(u) || u.memberships.some((m) => m.organisation_id === ORG_ID));
+  // surcharge org : membres de la Structure, et l'expert attesté qui la valide (hypothese de demonstration : param_reviewer)
+  if (r.summary.level === 'org') return r.summary.organisation_id === ORG_ID && (isExpert(u) || u.memberships.some((m) => m.organisation_id === ORG_ID));
   if (platformReader(u)) return true;
   return orgAdmin(u) && r.summary.published_version !== null;
 }
@@ -311,11 +312,13 @@ function actions(v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursAction[
   const out: ParcoursAction[] = [];
   if (v.status === 'brouillon' && writer) out.push('soumettre');
   if (v.status === 'en_revision') {
-    if (isExpert(u) && !editor && !org) out.push('valider');
-    if ((isExpert(u) || isPublisher(u)) && !org) out.push('refuser');
+    // valider : un expert non editeur, a tout niveau (SEC-PARC-10, 12) ; l'administrateur de Structure ne valide jamais
+    if (isExpert(u) && !editor) out.push('valider');
+    if (isExpert(u) || isPublisher(u)) out.push('refuser');
   }
   if (v.status === 'valide') {
-    if (isPublisher(u) && !editor && !org) out.push('publier');
+    // publier : au niveau global jamais un editeur ; au niveau org l'administrateur auteur PEUT publier (Q-MP04-03)
+    if (org ? orgAdmin(u) : isPublisher(u) && !editor) out.push('publier');
     if (isExpert(u) || isPublisher(u)) out.push('renvoyer');
   }
   if (v.status === 'publie' && isPublisher(u)) out.push('archiver', v.suspended ? 'lever_suspension' : 'suspendre');
@@ -644,7 +647,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     const dto = body as TransitionDto;
     if (!actions(v, r, u).includes(dto.action)) {
       const editor = v.editors.includes(u.id) || v.author_id === u.id;
-      if ((dto.action === 'valider' || dto.action === 'publier') && editor) throw E(422, 'PARC-QUATRE-YEUX', 'L’auteur ne peut pas valider ni publier sa propre version.', { rule: 'quatre_yeux' });
+      if ((dto.action === 'valider' || (dto.action === 'publier' && r.summary.level === 'global')) && editor) throw E(422, 'PARC-QUATRE-YEUX', 'L’auteur ne peut pas valider ni publier sa propre version.', { rule: 'quatre_yeux' });
       if (dto.action === 'valider') throw E(422, 'PARC-EXPERT-REQUIS', 'Une attestation d’expert active est requise.', { rule: 'expert_requis' });
       if (!['soumettre', 'valider', 'refuser', 'renvoyer', 'publier', 'archiver', 'suspendre', 'lever_suspension', 'retour_arriere'].includes(dto.action)) throw E(422, 'VALIDATION_ERROR', 'Action inconnue.');
       throw E(403, 'PARC-ROLE', 'Action non permise dans cet état.');

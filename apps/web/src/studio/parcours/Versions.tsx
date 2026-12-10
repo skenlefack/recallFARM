@@ -7,6 +7,7 @@ import { parcoursApi, type DiffOperation, type ParcoursAction, type ParcoursVers
 import { Dialog, EmptyState, ErrorState, SkeletonRows, useToast } from '../../components/ui';
 import { t } from '../../lib/i18n';
 import { dateTime } from '../../lib/format';
+import { copyOrDownload } from './download';
 import { StatusBadge } from './parts';
 import { useEditor } from './useDraft';
 
@@ -103,7 +104,7 @@ function Diff({ parcoursId, versions }: { parcoursId: string; versions: Parcours
                   type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(JSON.stringify(ops, null, 2)).then(() => toast(t('parc.ver.copied')));
+                    void copyOrDownload(JSON.stringify(ops, null, 2), 'diff.json', (ok) => toast(t(ok ? 'parc.ver.copied' : 'parc.copy.downloaded'), ok ? 'ok' : 'err'));
                   }}
                 >
                   {t('parc.ver.copy')}

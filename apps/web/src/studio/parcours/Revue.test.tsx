@@ -401,3 +401,84 @@ describe('suggestions', () => {
     expect(ver('pv-chair-110').content.tasks![0].sources).toEqual(['estimation_marche']);
   });
 });
+
+describe('Q-MP04-03 · quatre yeux selon le niveau', () => {
+  it('org : l administrateur auteur PEUT publier apres validation par un expert non editeur ; global : un editeur ne publie jamais', async () => {
+    setTransport(mockTransport);
+    // surcharge org : validee par un expert (u-mbarga, non editeur), auteur = administrateur de Structure
+    const o = ver(PARCOURS_MOCK_IDS.versionOrg);
+    o.editors = ['u-aicha'];
+    o.author_id = 'u-aicha';
+    o.status = 'en_revision';
+    as('u-aicha');
+    const asAdmin = await parcoursApi.version(o.id);
+    expect(asAdmin.allowed_actions).not.toContain('valider'); // l'auteur ne valide jamais
+    session.clear();
+    as('u-mbarga');
+    const asExpert = await parcoursApi.version(o.id);
+    expect(asExpert.allowed_actions).toContain('valider');
+    const validated = await parcoursApi.transition(o.id, { action: 'valider', content_hash: asExpert.content_hash, acknowledged_markers: 'tous' });
+    expect(validated.status).toBe('valide');
+    session.clear();
+    as('u-aicha');
+    const toPublish = await parcoursApi.version(o.id);
+    expect(toPublish.allowed_actions).toContain('publier');
+    const published = await parcoursApi.transition(o.id, { action: 'publier', content_hash: toPublish.content_hash, upgrade: 'nouveaux_lots' });
+    expect(published.status).toBe('publie');
+    // global : l'editeur publieur est refuse (quatre yeux), meme avec le role publieur
+    const g = ver('pv-local-100');
+    g.editors = ['u-mbarga'];
+    session.clear();
+    as('u-mbarga');
+    await expect(parcoursApi.transition(g.id, { action: 'publier', content_hash: g.content_hash, upgrade: 'nouveaux_lots' })).rejects.toMatchObject({ code: 'PARC-QUATRE-YEUX' });
+    // et valider reste refuse a l'editeur, a tout niveau
+    o.status = 'en_revision';
+    o.editors = ['u-mbarga'];
+    await expect(parcoursApi.transition(o.id, { action: 'valider', content_hash: o.content_hash, acknowledged_markers: 'tous' })).rejects.toMatchObject({ code: 'PARC-QUATRE-YEUX' });
+  });
+});
+
+describe('suggestions : presse-papiers et reprise de l enregistrement', () => {
+  it('presse-papiers refuse : message et repli par telechargement JSON', async () => {
+    const clip = { writeText: vi.fn().mockRejectedValue(new Error('denied')) };
+    Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true });
+    const create = vi.fn(() => 'blob:x');
+    (URL as unknown as { createObjectURL: unknown }).createObjectURL = create;
+    (URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    open('u-jeanmarc', '/v/pv-chair-110/taches');
+    await screen.findByRole('table', { name: 'Modèles de tâches' });
+    const v = ver('pv-chair-110');
+    v.content_hash = 'f'.repeat(64);
+    await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir les changements' }, { timeout: 5000 }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Copier mon brouillon (JSON)' }));
+    expect(await screen.findByText('Copie impossible : le contenu a été téléchargé en fichier JSON.')).toBeInTheDocument();
+    expect(create).toHaveBeenCalled();
+    expect(click).toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it('flush : retente une fois si l utilisateur a tape pendant l enregistrement', async () => {
+    let patches = 0;
+    const t: Transport = async (m, u, i) => {
+      if (m === 'PATCH') {
+        patches++;
+        if (patches === 1) await new Promise((r) => setTimeout(r, 400)); // l'utilisateur tape pendant cette requete
+      }
+      return mockTransport(m, u, i);
+    };
+    ver('pv-chair-110').content.params!.find((p) => p.code === 'densite_finale')!.default = 12;
+    ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.max = 44;
+    ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.default = 44;
+    ver('pv-chair-110').content_hash = 'a'.repeat(64);
+    open('u-jeanmarc', '/v/pv-chair-110/taches', t);
+    await screen.findByRole('table', { name: 'Modèles de tâches' });
+    await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
+    // lance la soumission (flush) puis tape encore pendant la premiere requete
+    await userEvent.click(screen.getByRole('button', { name: 'Soumettre à la relecture' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
+    await waitFor(() => expect(ver('pv-chair-110').status).toBe('en_revision'), { timeout: 8000 });
+    expect(patches).toBeGreaterThanOrEqual(2);
+  });
+});

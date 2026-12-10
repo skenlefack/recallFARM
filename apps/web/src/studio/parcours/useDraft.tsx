@@ -119,7 +119,13 @@ export function useDraft(versionId: string, canEdit: (v: ParcoursVersionView) =>
     if (timer.current) clearTimeout(timer.current);
     if (inflight.current) await inflight.current.catch(() => null);
     if (dirty.current) {
-      const v = await doSave();
+      // l'utilisateur peut avoir tape pendant l'enregistrement : une seconde passe, pas plus
+      let v: ParcoursVersionView | null = null;
+      for (let pass = 0; pass < 2 && dirty.current; pass++) {
+        if (timer.current) clearTimeout(timer.current);
+        v = await doSave();
+        if (!v) break;
+      }
       if (!v || dirty.current) throw new Error('flush');
       return v;
     }

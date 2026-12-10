@@ -191,9 +191,9 @@ export function registerOrgParcoursRoutes(on: On, HttpError: HttpErrorCtor, plat
     return a;
   });
 
-  on('GET', '/admin/accounts/search', ({ user, query }) => {
+  on('POST', '/admin/accounts/search', ({ user, body }) => {
     platformRole(user, 'platform_admin');
-    const q = (query.get('q') ?? '').trim().toLowerCase();
+    const q = String((body as { q?: unknown } | null)?.q ?? '').trim().toLowerCase();
     if (q.length < 3) throw new HttpError(422, 'VALIDATION_ERROR', 'Entrée invalide.', { q: '3 caractères au moins' });
     return { data: ACCOUNTS.filter((a) => a.display_name.toLowerCase().includes(q)).slice(0, 10) };
   });

@@ -308,3 +308,13 @@ test('marques a_valider : format { list, code } (document : null, null), compte 
   assert.match(M.actor_definitions.expert_plateforme, /attestation/);
   assert.match(M.referent_sanitaire, /n est pas un acteur/);
 });
+
+test('Q-MP04-03 : publication org par son auteur admise (expert non editeur), global jamais par un editeur ; transitions et matrice alignees', () => {
+  const pub = F['x-transitions'].find((t) => t.action === 'publier');
+  assert.ok(pub.checks.some((c) => /global : publieur .* hors des editeurs/.test(c) && /org : l administrateur de la Structure peut publier une version qu il a ecrite/.test(c)));
+  assert.ok(F['x-transitions'].find((t) => t.action === 'valider').checks.some((c) => /validateur hors des editeurs/.test(c)), 'la separation reste tenue par l expert');
+  const M = F['x-role-matrix'].matrix;
+  assert.equal(M.global.publier.param_publisher, 'autorise_si_non_editeur');
+  assert.equal(M.org_propre.publier.admin_structure, 'autorise');
+  assert.match(F['x-role-matrix'].publication_org, /Q-MP04-03/);
+});

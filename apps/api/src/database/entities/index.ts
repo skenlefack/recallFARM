@@ -12,7 +12,12 @@ export * from './accounts';
 export * from './economy';
 export * from './farming';
 export * from './payment-aggregator';
+export * from './parcours';
 export * from './signup-trial';
+import {
+  ExpertAttestation, FarmBaseline, Parcours, ParcoursAdjustment, ParcoursEnrollment, ParcoursExecutionStat, ParcoursImpactSnapshot, ParcoursReview,
+  ParcoursTaskLog, ParcoursTransition, ParcoursVersion,
+} from './parcours';
 import { AccountPurgeItem, AccountPurgeRun, OutboundEmail, SignupRequest, TrialGrant } from './signup-trial';
 
 export const ENTITIES = [
@@ -22,4 +27,6 @@ export const ENTITIES = [
   OutboundMessage, Lead, FeatureFlag, ImportJob, ExportJob, ParamPack, ParamPackVersion, ParamReview, ParamTestRun, ParamPublication,
   PaymentAggregator, PaymentAggregatorVersion, PaymentAggregatorSecret, PaymentRoute, PaymentRoutingSettings, PaymentAggregatorTest, PaymentConfigState,
   TrialGrant, SignupRequest, OutboundEmail, AccountPurgeRun, AccountPurgeItem,
+  Parcours, ParcoursVersion, ParcoursTransition, ParcoursReview, ExpertAttestation, ParcoursImpactSnapshot, ParcoursExecutionStat,
+  ParcoursEnrollment, ParcoursAdjustment, ParcoursTaskLog, FarmBaseline,
 ];
