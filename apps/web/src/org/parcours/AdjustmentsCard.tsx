@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgAdjustmentsView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { bpText, humanize, isAggregatePublished, K_MIN, showsAdjustedValues, valueText } from './logic';
+import { bpText, humanize, isAggregatePublished, K_MIN, isRate, showsMedian, valueText } from './logic';
 import './i18n';
 
 const shortId = (id: string) => id.slice(0, 8);
@@ -11,7 +11,7 @@ const shortId = (id: string) => id.slice(0, 8);
 export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView; canDetail: boolean }) {
   const [detail, setDetail] = useState(false);
   // un reglage masque ne reapparait pas dans le detail par ferme
-  const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a) || !showsAdjustedValues(a.farms, a.share_adjusted_bp, a.contributors)).map((a) => a.param));
+  const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a)).map((a) => a.param));
   return (
     <>
       <div className="table-wrap">
@@ -33,18 +33,18 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
                     {a.param_label ?? humanize(a.param)}
                     <span className="cell-sub mono">{a.param}</span>
                   </td>
-                  <td className="num">{a.farms}</td>
-                  {showsAdjustedValues(a.farms, a.share_adjusted_bp, a.contributors) ? (
-                    <>
-                      <td className="num">{bpText(a.share_adjusted_bp as number)}</td>
-                      <td className="num">{valueText(a.median)}</td>
-                    </>
-                  ) : (
-                    // moins de K_MIN fermes ont ajuste : la mediane serait la valeur exacte d'une ferme (C2)
-                    <td colSpan={2}>
-                      <Pill tone="neutral">{t('porg.masked')}</Pill> <span className="muted">{t('porg.masked.long', { k: String(K_MIN) })}</span>
-                    </td>
-                  )}
+                  <td className="num">{a.share_contributors}</td>
+                  <td className="num">{isRate(a.share_adjusted_bp) ? bpText(a.share_adjusted_bp) : '—'}</td>
+                  <td className="num">
+                    {showsMedian(a.contributors) ? (
+                      valueText(a.median)
+                    ) : (
+                      // moins de K_MIN proprietaires ont ajuste : la mediane serait la valeur exacte de l'un d'eux
+                      <>
+                        <Pill tone="neutral">{t('porg.masked')}</Pill>
+                      </>
+                    )}
+                  </td>
                 </tr>
               ) : (
                 // Masque : ni le reglage, ni le nombre de fermes, ni la mediane ne sont rendus.

@@ -2,20 +2,20 @@ import { useQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgImpactCell, type OrgImpactView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { bpText, hasEnoughContributors, humanize, isPublished, K_MIN, periodLabel, tOr, valueText } from './logic';
+import { bpText, hasEnoughContributors, humanize, isPublished, isRate, OBSERVANCE, round5, K_MIN, periodLabel, tOr, valueText } from './logic';
 import './i18n';
 
 const EVO_TONE = { amelioration: 'ok', stable: 'neutral', degradation: 'crit', inconnu: 'neutral' } as const;
 const EVO_MARK = { amelioration: '▲', stable: '=', degradation: '▼', inconnu: '?' } as const;
 
-function cellLabel(c: OrgImpactCell & { farms: number }): string {
+function cellLabel(c: OrgImpactCell & { contributors: number }): string {
   const parcours = c.parcours_label ?? c.parcours ?? humanize(c.speculation);
   return c.observance_class ? t('porg.chart.label', { parcours, obs: tOr(`porg.obs.${c.observance_class}`, c.observance_class) }) : t('porg.chart.label.plain', { parcours });
 }
 
 /** Barres SVG faites main : une par cellule publiee, valeur ecrite et aria-label ; aucune barre ni nom pour une cellule masquee. */
-function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { farms: number })[]; hidden: number }) {
-  const bars = cells.filter((c) => typeof c.on_time_bp === 'number' && hasEnoughContributors(c.on_time_contributors));
+function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { contributors: number })[]; hidden: number }) {
+  const bars = cells.filter((c) => isRate(c.on_time_bp) && hasEnoughContributors(c.on_time_contributors));
   if (bars.length === 0 && hidden === 0) return null;
   const W = 520;
   const rowH = 30;
@@ -43,7 +43,7 @@ function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { farms: numbe
       )}
       <ul className="sr-only" aria-labelledby="porg-chart-title">
         {bars.map((c, i) => (
-          <li key={i}>{t('porg.chart.bar', { label: cellLabel(c), pct: bpText(c.on_time_bp as number), n: String(c.farms) })}</li>
+          <li key={i}>{t('porg.chart.bar', { label: cellLabel(c), pct: bpText(c.on_time_bp as number), n: String(round5(c.contributors)) })}</li>
         ))}
       </ul>
       {hidden > 0 && <p className="small muted" style={{ margin: '6px 0 0' }}>{hidden === 1 ? t('porg.chart.hidden.one', { k: String(K_MIN) }) : t('porg.chart.hidden.many', { n: String(hidden), k: String(K_MIN) })}</p>}
@@ -78,7 +78,7 @@ export function ImpactTable({ view, period }: { view: OrgImpactView; period: str
                     {c.parcours_label ?? c.parcours ?? humanize(c.speculation)}
                   </td>
                   <td>{c.observance_class ? tOr(`porg.obs.${c.observance_class}`, c.observance_class) : '—'}</td>
-                  <td className="num">{c.farms}</td>
+                  <td className="num">{round5(c.contributors)}</td>
                   <td>
                     <ul className="plain-list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                       {c.indicators.map((ind) =>
@@ -100,13 +100,15 @@ export function ImpactTable({ view, period }: { view: OrgImpactView; period: str
                       )}
                     </ul>
                   </td>
-                  <td className="num">{typeof c.on_time_bp === 'number' && hasEnoughContributors(c.on_time_contributors) ? bpText(c.on_time_bp) : '—'}</td>
+                  <td className="num">{isRate(c.on_time_bp) && hasEnoughContributors(c.on_time_contributors) ? bpText(c.on_time_bp) : '—'}</td>
                 </tr>
               ) : (
                 // Masquee : le texte fixe ci-dessous est tout ce qui est rendu (ni parcours, ni classe, ni fermes, ni valeurs).
                 <tr key={i} data-masked="true">
                   <td className="mono">{period}</td>
-                  <td colSpan={5}>
+                  <td>{t('porg.masked')}</td>
+                  <td>{(OBSERVANCE as readonly string[]).includes(c.observance_class) ? tOr(`porg.obs.${c.observance_class}`, '') : '—'}</td>
+                  <td colSpan={3}>
                     <Pill tone="neutral">{t('porg.masked')}</Pill> <span className="muted">{t('porg.masked.row', { k: String(K_MIN) })}</span>
                   </td>
                 </tr>

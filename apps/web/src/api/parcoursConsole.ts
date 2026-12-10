@@ -101,9 +101,11 @@ export interface OrgImpactCell {
   speculation: string;
   parcours: string | null;
   parcours_label?: string | null;
-  observance_class?: 'faible' | 'moyenne' | 'forte';
+  /** Toujours present : les 3 classes sont rendues pour chaque parcours, masquees au besoin (DI-PARC-02). */
+  observance_class: 'faible' | 'moyenne' | 'forte';
   masked: boolean;
-  farms: number | null;
+  /** Proprietaires distincts consentants (pas des fermes, pas une somme de lots) ; null si masquee. */
+  contributors: number | null;
   indicators: ImpactIndicator[] | null;
   on_time_bp: number | null;
   on_time_contributors?: number | null;
@@ -116,12 +118,43 @@ export interface OrgImpactView {
   cells: OrgImpactCell[];
 }
 
+export interface ExecutionStats {
+  on_time_bp: number | null;
+  on_time_contributors: number | null;
+  late_mean_tenths: number | null;
+  late_contributors: number | null;
+  share_contributors: number | null;
+  critical_missed_bp: number | null;
+  grave_bp: number | null;
+  grave_contributors?: number | null;
+  adjusted_bp: number | null;
+  by_status_bp: Partial<Record<string, number>>;
+}
+
+export interface OrgExecutionRow {
+  period: string;
+  speculation: string;
+  parcours: string | null;
+  parcours_label?: string | null;
+  masked: boolean;
+  contributors: number | null;
+  stats: ExecutionStats | null;
+}
+
+export interface OrgExecutionView {
+  organisation_id: UUID;
+  k_min: 5;
+  generated_at: string;
+  rows: OrgExecutionRow[];
+}
+
 export interface OrgAdjustmentAggregate {
   param: string;
   param_label?: string | null;
   /** Fermes distinctes qui ont ajuste ce parametre (base de la mediane) ; sous 5, mediane nulle. */
   contributors?: number | null;
-  farms: number | null;
+  /** Proprietaires distincts inscrits au parcours sur la periode (base du taux) ; null si masque. */
+  share_contributors: number | null;
   masked: boolean;
   median: number | Money | null;
   share_adjusted_bp: number | null;
@@ -212,6 +245,8 @@ export interface OverlayResolution {
 }
 
 export interface VersionLite {
+  /** Noms des vues studio (minimisation F6) : absents -> on affiche la qualite ou le role, jamais l'identifiant. */
+  author_name?: string | null;
   resolution?: OverlayResolution | null;
   id: UUID;
   parcours_id: UUID;
@@ -243,6 +278,7 @@ export const parcoursConsole = {
   revoke: (id: UUID, dto: RevokeDto) => http.post<ExpertAttestationView>(`/admin/expert-attestations/${id}/revoke`, dto),
 
   orgImpact: (orgId: UUID, period: string, speculation?: string) => http.get<OrgImpactView>(`/organisations/${orgId}/parcours-impact`, { period, speculation }),
+  orgExecution: (orgId: UUID, period: string, speculation?: string) => http.get<OrgExecutionView>(`/organisations/${orgId}/parcours-execution`, { period, speculation }),
   orgAdjustments: (orgId: UUID, period: string, parcours?: string) => http.get<OrgAdjustmentsView>(`/organisations/${orgId}/parcours-adjustments`, { period, parcours }),
 
   messaging: (orgId: UUID, month?: string) => http.get<OrgMessagingView>(`/organisations/${orgId}/parcours-messaging`, { month }),

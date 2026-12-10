@@ -12,7 +12,8 @@ export function orgRights(me: Me | undefined, membership: Membership | null) {
   const admin = role === 'admin';
   return {
     org: !!membership,
-    impact: admin || role === 'veterinaire',
+    impact: admin, // v4 : apport et execution reserves a l'administrateur de la Structure
+    execution: admin,
     adjustments: admin || role === 'agent',
     locks: admin,
     detail: !!me,
@@ -29,11 +30,16 @@ export const tOr = (key: string, fallback: string, vars?: Record<string, string>
  * Une cellule d'apport n'est montree que si elle est publiee ET porte au moins k fermes. Defense en profondeur : meme si le
  * serveur envoyait des valeurs avec `masked: true` (ou moins de k fermes), rien n'en est rendu (SEC-PARC-31, 32).
  */
-export function isPublished(c: OrgImpactCell): c is OrgImpactCell & { farms: number; indicators: ImpactIndicator[] } {
-  return c.masked === false && typeof c.farms === 'number' && c.farms >= K_MIN && Array.isArray(c.indicators);
+export function isPublished(c: OrgImpactCell): c is OrgImpactCell & { contributors: number; indicators: ImpactIndicator[] } {
+  return c.masked === false && typeof c.contributors === 'number' && c.contributors >= K_MIN && Array.isArray(c.indicators);
 }
-export function isAggregatePublished(a: OrgAdjustmentAggregate): a is OrgAdjustmentAggregate & { farms: number } {
-  return a.masked === false && typeof a.farms === 'number' && a.farms >= K_MIN;
+/** Taux autorises : entier de 0 a 10 000 bp au pas de 500 (x-impact.org_rate) ; tout autre nombre n'est pas montre. */
+export const isRate = (bp: number | null | undefined): bp is number => typeof bp === 'number' && Number.isInteger(bp) && bp >= 0 && bp <= 10_000 && bp % 500 === 0;
+/** Comptes arrondis au multiple de 5 inferieur (x-impact.org_counts) ; defense si le serveur envoyait un compte exact. */
+export const round5 = (n: number): number => Math.floor(n / 5) * 5;
+export const OBSERVANCE = ['forte', 'moyenne', 'faible'] as const;
+export function isAggregatePublished(a: OrgAdjustmentAggregate): a is OrgAdjustmentAggregate & { share_contributors: number } {
+  return a.masked === false && typeof a.share_contributors === 'number' && a.share_contributors >= K_MIN;
 }
 
 export const isMoney = (v: unknown): v is Money => typeof v === 'object' && v !== null && 'amount_minor' in v && 'currency' in v;
@@ -110,17 +116,8 @@ export function parseNum(raw: string): number | null {
   return Number(v.replace(',', '.'));
 }
 
-/** Une mediane ou une part ne se montre que si au moins K_MIN fermes ont ajuste : farms x part / 10000 (C2). */
-export function adjustersCount(farms: number, shareBp: number | null): number | null {
-  return shareBp === null ? null : (farms * shareBp) / 10_000;
-}
-/** Appuye sur `contributors` (fermes distinctes ayant fourni la valeur) quand le serveur le donne ; sinon sur farms x part (defense). */
-export const showsAdjustedValues = (farms: number, shareBp: number | null, contributors?: number | null): boolean => {
-  // absent ou null : on ne sait pas combien de fermes ont fourni la valeur -> masque (R1)
-  if (typeof contributors !== 'number' || contributors < K_MIN) return false;
-  const n = adjustersCount(farms, shareBp);
-  return n === null || n >= K_MIN;
-};
+/** La mediane ne se montre que si au moins K_MIN proprietaires distincts ont ajuste (`contributors`, absent ou null -> masquee). */
+export const showsMedian = (contributors: number | null | undefined): boolean => typeof contributors === 'number' && contributors >= K_MIN;
 /** Une valeur d'indicateur ou la part « a temps » se montre si assez de fermes distinctes l'ont fournie (F6). */
 export const hasEnoughContributors = (n: number | null | undefined): boolean => typeof n === 'number' && n >= K_MIN;
 
