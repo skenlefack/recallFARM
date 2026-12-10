@@ -1675,6 +1675,23 @@ abstract final class ParcoursEngine {
     };
   }
 
+  /// §9.4 ter Canonical order of the journal (Q-PARC-MS01-02): the engine replays the journal in the order received;
+  /// server and mobile pass it in THIS order: `at` normalised to the millisecond, then id (code unit order); an entry
+  /// whose `at` is unreadable comes after, in its original order. Explicit tie-break (Dart's List.sort is not stable).
+  static List<Object?> canonicalJournal(Object? entries) {
+    final list = [
+      for (final (i, e) in (entries is List ? entries : const []).indexed)
+        (e: e, i: i, at: e is Map ? _instantKey(e['at']) : null, id: e is Map && e['id'] is String ? e['id'] as String : ''),
+    ];
+    list.sort((x, y) {
+      if ((x.at == null) != (y.at == null)) return x.at == null ? 1 : -1;
+      if (x.at != null && x.at != y.at) return x.at!.compareTo(y.at!);
+      if (x.at != null && x.id != y.id) return x.id.compareTo(y.id);
+      return x.i.compareTo(y.i);
+    });
+    return [for (final x in list) x.e];
+  }
+
   /// §9.5 Phase of a business date for an enrollment.
   static Map<String, dynamic> phaseOn(Object? doc, Object? enrollment, Object? date) {
     final b = _enrollment(doc, enrollment);

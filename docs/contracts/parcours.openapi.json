@@ -9472,9 +9472,10 @@
      "received_at"
     ],
     "indexes": [
-     "(enrollment_id, at)",
+     "(enrollment_id, at, id)",
      "(farm_id, sync_version)"
-    ]
+    ],
+    "order": "canonicalJournal : at normalise puis id (ENGINES.md §9.4, Q-PARC-MS01-02)"
    },
    "parcours_task_logs": {
     "schema": "TaskLogRow",

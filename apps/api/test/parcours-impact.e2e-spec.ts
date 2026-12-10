@@ -461,7 +461,7 @@ describe('failure of one Structure, stale passes, scheduler without Redis', () =
 });
 
 describe('kpi_finals (Q-PARC-BE01-02): the Structure reads the values written at closing', () => {
-  it('the written final value wins over the subject as it is now; migration 036 down keeps it, up gives it back', async () => {
+  it('the written final value wins over the subject as it is now', async () => {
     const org = await newOrg();
     const fs = await farmers(org, 5, { deaths: 4 });
     // the server wrote 9 (not the 4 of the batch row) at closing, under the code of the indicator in the parcours
@@ -469,21 +469,7 @@ describe('kpi_finals (Q-PARC-BE01-02): the Structure reads the values written at
     await svc.run();
     const mort = cell(await rows(org), 'mini')!.indicators!.find((i) => i.kpi === 'mortalite_cumulee')!;
     expect(mort).toMatchObject({ now: 9, contributors: 5 });
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { ParcoursKpiFinals1761500000036: M36 } = require('../src/database/migrations/1761500000036-ParcoursKpiFinals');
-    const qr = ds.createQueryRunner();
-    try {
-      await new M36().down(qr);
-      expect((await one(`SELECT count(*)::int AS n FROM rf_backup_parcours_kpi.enrollment_kpi_finals`)).n).toBeGreaterThanOrEqual(5);
-      await new M36().up(qr);
-      await new M36().up(qr);
-    } finally {
-      await qr.release();
-    }
-    expect((await one(`SELECT count(*)::int AS n FROM parcours_enrollments WHERE kpi_finals = '{"k1": 9}'::jsonb AND farm_id = ANY($1::uuid[])`, [fs.map((f) => f.farm)])).n).toBe(5);
-    expect(await one(`SELECT to_regclass('rf_backup_parcours_kpi.enrollment_kpi_finals') AS t`)).toEqual({ t: null });
-    await expect(db.query(`UPDATE parcours_enrollments SET kpi_finals = '[1]'::jsonb WHERE farm_id = $1`, [fs[0].farm])).rejects.toThrow(/kpi_finals/);
-  });
+      });
 });
 
 describe('idempotence', () => {

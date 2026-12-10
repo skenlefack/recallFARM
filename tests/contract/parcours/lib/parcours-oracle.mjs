@@ -1065,3 +1065,18 @@ export function previewStartDate(doc, ctx, journal, candidate) {
     .map((o) => ({ key: o.key, due_date_before: before.get(o.key).due_date, due_date_after: o.due_date, critical: o.critical }));
   return { ok: true, accepted: true, closing };
 }
+
+// ---- §9.4 ter Ordre canonique du journal (Q-PARC-MS01-02) ---------------------------------------------------------------
+// Le moteur rejoue le journal dans l ordre recu ; serveur et mobile le lui passent dans CET ordre : instant at normalise a la
+// milliseconde, puis id (ordre des unites de code) ; une entree dont at est illisible vient apres, dans son ordre d origine.
+// Tri stable ecrit explicitement (jamais un tri suppose stable).
+export function canonicalJournal(entries) {
+  const list = (Array.isArray(entries) ? entries : []).map((e, i) => ({ e, i, at: isObj(e) ? instantKey(e.at) : null, id: isObj(e) && isStr(e.id) ? e.id : '' }));
+  list.sort((x, y) => {
+    if ((x.at === null) !== (y.at === null)) return x.at === null ? 1 : -1;
+    if (x.at !== null && x.at !== y.at) return x.at < y.at ? -1 : 1;
+    if (x.at !== null && x.id !== y.id) return x.id < y.id ? -1 : 1;
+    return x.i - y.i;
+  });
+  return list.map((x) => x.e);
+}
