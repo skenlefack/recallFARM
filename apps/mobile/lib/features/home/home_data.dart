@@ -4,7 +4,7 @@ import '../../core/data/models.dart';
 import '../../core/data/providers.dart';
 import '../../core/params/resolution.dart';
 import '../../core/util/dates.dart';
-import '../species_ui.dart' show validityDisease;
+import '../species_ui.dart' show farmHasEntity, validityDisease;
 
 class HomeKpi {
   const HomeKpi({required this.labelKey, required this.value, this.unit, this.trend = const [], this.footer});
@@ -105,6 +105,7 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
   final from = Dates.addDays(today, -6);
   final logs = await repo.dailyLogs(farmId, from: from);
   HomeKpi kpi;
+  final dogs = await repo.dogs(farmId);
   final ponteIds = batches.where((b) => b.productionType == 'ponte').map((b) => b.id).toSet();
   if (ponteIds.isNotEmpty) {
     final trend = <double>[];
@@ -131,8 +132,11 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
       value: heads == 0 ? null : dead / heads * 100,
       unit: '%',
     );
+  } else if (!farmHasEntity(species, 'dog') && dogs.isEmpty) {
+    // No lot yet, no dog entity and no dog (or entities not known yet): the poultry KPI, empty ("—"); never a
+    // dog KPI for a farm that cannot have dogs.
+    kpi = const HomeKpi(labelKey: 'kpi_mortality_7d', value: null, unit: '%');
   } else {
-    final dogs = await repo.dogs(farmId);
     // Disease of the dog entity's validity rule (pack), not a constant.
     final validityOf = validityDisease(species, 'dog');
     final overdueRabies = reminders
