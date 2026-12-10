@@ -1107,6 +1107,15 @@ moment correspondant est ignore, jamais calcule avec `NaN` ni avec 0 implicite (
 meme de `closed_on` pour `retard` et `escalade` (contre-relecture v2 point 5), sont rendues (une par
 date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
 `reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
+**Deux reglages de messages dans un pack pays** (ex. `pays.CM` : `reminder_plan` `plan_rappels_cm`, heures calmes
+21:00-07:00, `max_sms_per_day` 3 ; `task_tracking_policy`, heures calmes 20:00-07:00, `external_per_farm_day` 2, qui pointe
+vers ce plan). Regle (D-17 P-12, architecte 2026-12-10) : pour les **rappels de taches de parcours**, la **politique de
+suivi prevaut** : ses moments, ses delais, ses heures calmes et ses quotas (`external_per_farm_day`,
+`max_relances_per_task`) ; du `reminder_plan` reference, l'ordonnanceur ne lit que les canaux (`channels`,
+`channel_priority`, regle 6 du §2), jamais `offsets_days`. Le `reminder_plan` reste la regle des rappels de protocole
+(§2) et un **plafond commun** : par ferme et par jour, rappels de protocole et de taches confondus, au plus
+`max_sms_per_day` messages externes ; les heures calmes appliquees a un rappel de tache sont l'**union** des deux plages
+(la plus large interdit le plus ; ici 20:00-07:00). Aucun reglage de Structure ne desserre le pays (SEC-PARC-37).
 
 ### 9.9 `executionReport(occurrences, policy)`
 `{ total, by_status (les 8 statuts, zeros compris), on_time_bp, late_mean_tenths, critical_missed, grave, adjusted,
