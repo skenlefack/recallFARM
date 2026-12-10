@@ -6,7 +6,7 @@
 import { readFileSync } from 'fs';
 import { PackDoc } from '../../params/engine/types';
 import { unsupportedKeywords } from './json-schema';
-import { parcoursLimitIssues, parcoursMarkers, removedMarkers, parcoursSchemaPath, PARCOURS_LIMITS, ParcoursStack, validateParcours, ParcoursValidationInput } from './parcours-validation';
+import { looksLikeEmail, looksLikePhone, parcoursLimitIssues, parcoursMarkers, removedMarkers, parcoursSchemaPath, PARCOURS_LIMITS, ParcoursStack, validateParcours, ParcoursValidationInput } from './parcours-validation';
 import { canonicalJson } from '../../common/keys.service';
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- documents mutated by the tests
@@ -117,24 +117,35 @@ describe('SEC-PARC-20 : limites aux bornes n et n + 1', () => {
     expect(run(key).errors.map((e) => [e.path, e.code])).toEqual([['override', 'texte_trop_long']]);
   });
 
-  it('ReDoS (revue B1) : texte de 250 000 caracteres termine par @ refuse en moins de 200 ms', () => {
+  it('ReDoS (revue B1) : texte de 250 000 caracteres termine par @ refuse en moins de 500 ms (seuil large : le texte est refuse avant toute expression reguliere)', () => {
     for (const where of ['i18n', 'source'] as const) {
       const d = withDoc((x) => (where === 'i18n' ? (x.i18n.fr['p.t1'] = `${'a'.repeat(250_000)}@`) : (x.sources[0].note = `${'a'.repeat(250_000)}@`)));
       const t0 = process.hrtime.bigint();
       const r = run(d);
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       expect(r.errors.map((e) => e.code)).toEqual(['texte_trop_long']);
-      expect(ms).toBeLessThan(200);
+      expect(ms).toBeLessThan(500);
     }
   });
 
-  it('recherche de donnees personnelles lineaire : 2 000 caracteres hostiles en moins de 50 ms', () => {
-    for (const text of [`${'a'.repeat(1999)}@`, `${'a@'.repeat(1000)}`, `${'1 '.repeat(1000)}`, `${'a.'.repeat(1000)}`]) {
-      const d = withDoc((x) => (x.i18n.fr['p.t1'] = text));
-      const t0 = process.hrtime.bigint();
-      run(d);
-      expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
-    }
+  it('recherche de donnees personnelles lineaire : 10 fois plus de texte, au plus ~10 fois plus de temps (pas quadratique)', () => {
+    // Mesure directe des deux fonctions (sans le reste de la validation), meilleure de 5 executions, textes hostiles.
+    const hostile = (n: number) => [`${'a'.repeat(n - 1)}@`, 'a@'.repeat(n / 2), '1 '.repeat(n / 2), 'a.'.repeat(n / 2), `${'a@b.'.repeat(n / 4)}`];
+    const best = (n: number) => {
+      const texts = hostile(n);
+      let min = Number.POSITIVE_INFINITY;
+      for (let k = 0; k < 5; k++) {
+        const t0 = process.hrtime.bigint();
+        for (let r = 0; r < 20; r++) for (const t of texts) looksLikeEmail(t) || looksLikePhone(t);
+        min = Math.min(min, Number(process.hrtime.bigint() - t0));
+      }
+      return min;
+    };
+    best(2000); // chauffe
+    const ratio = best(20_000) / best(2000);
+    // Lineaire : ~10 ; quadratique : ~100. Seuil large contre le bruit de la machine.
+    expect(ratio).toBeLessThan(30);
+    expect([looksLikeEmail('ecrire a eleveur@exemple.cm.'), looksLikePhone('appeler le 6 90 00 00 01'), looksLikeEmail('a@b'), looksLikePhone('2001/006')]).toEqual([true, true, false, false]);
   });
 
   const nest = (depth: number): Obj => {

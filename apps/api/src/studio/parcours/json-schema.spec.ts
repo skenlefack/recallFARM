@@ -29,7 +29,11 @@ describe('SchemaValidator : schemas refuses au constructeur', () => {
   });
 
   it('cycle par applicateur sans lecture de la valeur : erreur, jamais une boucle infinie', () => {
-    const v = new SchemaValidator({ $defs: { a: { allOf: [{ $ref: '#/$defs/a' }] } }, $ref: '#/$defs/a' });
+    // Detecte des le constructeur (essai a vide).
+    expect(() => new SchemaValidator({ $defs: { a: { allOf: [{ $ref: '#/$defs/a' }] } }, $ref: '#/$defs/a' })).toThrow(/cyclique/);
+    // Cycle qui n'apparait que pour certaines valeurs : erreur a l'execution, jamais une boucle infinie.
+    const v = new SchemaValidator({ $defs: { a: { if: { type: 'integer' }, then: { allOf: [{ $ref: '#/$defs/a' }] } } }, $ref: '#/$defs/a' });
+    expect(v.errors('x')).toEqual([]);
     expect(() => v.errors(1)).toThrow(/cyclique/);
   });
 

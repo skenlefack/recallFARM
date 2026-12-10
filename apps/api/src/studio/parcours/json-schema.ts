@@ -81,7 +81,8 @@ export class SchemaValidator {
 
   /**
    * Throws on a schema it cannot apply faithfully: unknown keyword, malformed sub-schema, invalid `pattern` (all patterns are
-   * compiled here, once), unresolved `$ref`, or a `$ref` cycle that reads nothing (detected by MAX_REF_HOPS).
+   * compiled here, once), unresolved `$ref`, or a cycle that reads nothing (`$ref` chain beyond MAX_REF_HOPS, applicators
+   * looping on the dry run).
    */
   constructor(private readonly root: Obj) {
     const unknown = unsupportedKeywords(root);
@@ -103,6 +104,10 @@ export class SchemaValidator {
       }
     };
     walk(root);
+    // Dry run on an empty object and on null: an applicator cycle that reads nothing (allOf -> $ref -> allOf...) throws at
+    // start-up rather than on the first document.
+    this.errors({});
+    this.errors(null);
   }
 
   /** Issues of [value] against the root schema (or [schema]); empty = valid. Never throws on a value. */

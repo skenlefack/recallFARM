@@ -471,7 +471,7 @@ const EMAIL_TOKEN = /^[^\s@]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a
 const TOKEN_MAX = 254;
 const PHONE_DIGITS = 8;
 
-function looksLikeEmail(text: string): boolean {
+export function looksLikeEmail(text: string): boolean {
   if (!text.includes('@')) return false;
   for (const raw of text.split(/\s+/u)) {
     if (raw.length > TOKEN_MAX + 8 || !raw.includes('@')) continue;
@@ -481,7 +481,7 @@ function looksLikeEmail(text: string): boolean {
   return false;
 }
 
-function looksLikePhone(text: string): boolean {
+export function looksLikePhone(text: string): boolean {
   let digits = 0;
   let afterSeparator = false;
   for (const ch of text) {
