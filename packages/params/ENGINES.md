@@ -1086,7 +1086,10 @@ Pour les occurrences dont `reminder` vaut `app` ou `externe`, dont le statut est
 `fermeture` (fin de fenetre, si `at_close` et fenetre de plus d'un jour), `retard` (fin + `after_close_days` si > 0),
 `escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, jamais pour une tache personnelle (`kind: perso`, D-17 P-12, point 5), classe
 `externe`) ; `retard` et
-`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), ni le jour
+`escalade` comptent dans `max_relances_per_task`. **Cle absente ou invalide** de la politique (revue des moteurs (b)) : le
+moment correspondant est ignore, jamais calcule avec `NaN` ni avec 0 implicite (`before_open_days` -> pas d'`ouverture` ;
+`at_close` autre que `true` -> pas de `fermeture` ; `after_close_days` -> pas de `retard` ; `escalation` ou
+`escalation.after_close_days` -> pas d'`escalade` ; `max_relances_per_task` -> aucune relance ni escalade). Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), ni le jour
 meme de `closed_on` pour `retard` et `escalade` (contre-relecture v2 point 5), sont rendues (une par
 date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
 `reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
@@ -1095,7 +1098,8 @@ date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notifica
 `{ total, by_status (les 8 statuts, zeros compris), on_time_bp, late_mean_tenths, critical_missed, grave, adjusted,
 by_phase, by_category }` ; `on_time_bp` = arrondi(10000 x dans_les_delais / (dans + hors + non_realisee)), `null` si le
 denominateur est nul ; `late_mean_tenths` = arrondi(10 x somme des ecarts positifs / nombre), `null` sans retard ;
-`grave` = non realisees + hors delais d'au moins `grave_delay_days` ; groupes tries par code (phase nulle : `_`).
+`grave` = non realisees + hors delais d'au moins `grave_delay_days`, ou `null` si `grave_delay_days` est absent ou
+invalide (pas de comptage, revue des moteurs (b)) ; groupes tries par code (phase nulle : `_`).
 
 ### 9.10 `budget(doc, values, count, currency)`
 Pertes : `final = count - arrondi(count x round(pertes x 100) / 10000)`. Ligne : `q` = `quantity` si present et non `null`, sinon

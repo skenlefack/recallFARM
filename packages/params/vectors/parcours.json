@@ -4733,6 +4733,99 @@
    }
   },
   {
+   "name": "moteurs (b) : before_open_days et escalation.after_close_days absents -> ni ouverture ni escalade (jamais NaN ni 0 implicite)",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-03"
+    }
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "reminders": {
+     "at_close": true,
+     "after_close_days": 1,
+     "critical_reminders": true,
+     "escalation": {
+      "to": [
+       "organisation"
+      ],
+      "critical_only": true
+     }
+    }
+   },
+   "today": "2026-03-03",
+   "expected": {
+    "ok": true,
+    "reminders": [
+     {
+      "key": "t_crit#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-05"
+     },
+     {
+      "key": "t_crit#0",
+      "moment": "retard",
+      "send_date": "2026-03-06"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-08"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "retard",
+      "send_date": "2026-03-09"
+     }
+    ]
+   }
+  },
+  {
+   "name": "moteurs (b) : max_relances_per_task absent -> aucune relance ni escalade",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-03"
+    }
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "limits": {
+     "max_personal_tasks": 20,
+     "external_per_farm_day": 2,
+     "quiet_hours": {
+      "from": "20:00",
+      "to": "07:00"
+     }
+    }
+   },
+   "today": "2026-03-03",
+   "expected": {
+    "ok": true,
+    "reminders": [
+     {
+      "key": "t_crit#0",
+      "moment": "ouverture",
+      "send_date": "2026-03-03"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "ouverture",
+      "send_date": "2026-03-04"
+     },
+     {
+      "key": "t_crit#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-05"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-08"
+     }
+    ]
+   }
+  },
+  {
    "name": "point 3 : faite trop tard (non_realisee, trop_tard) : plus aucune relance",
    "generation": {
     "ctx": {
@@ -5068,6 +5161,33 @@
       }
      }
     }
+   }
+  },
+  {
+   "name": "moteurs (b) : grave_delay_days absent -> retards graves non comptes (null)",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-07"
+    },
+    "entries": [
+     {
+      "id": "e1",
+      "key": "t_rec#0",
+      "state": "fait",
+      "done_date": "2026-03-06",
+      "at": "2026-03-06T08:00:00.000Z"
+     }
+    ]
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "grave_delay_days": null
+   },
+   "expected": {
+    "ok": true,
+    "grave": null,
+    "critical_missed": 2,
+    "late_mean_tenths": 20
    }
   },
   {

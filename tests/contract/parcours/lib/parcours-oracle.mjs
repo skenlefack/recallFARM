@@ -846,18 +846,23 @@ export function taskReminders(occurrences, policy, today, closedOn) {
   // Point 4 : lot clos -> aucun envoi apres la date de cloture (closedOn, date metier ; absent ou null = lot ouvert).
   const closed = closedOn === undefined || closedOn === null ? null : dayNumber(closedOn);
   if (closedOn !== undefined && closedOn !== null && closed === null) return { ok: false, error: 'invalid_date' };
-  const r = policy.reminders; const maxRel = policy.limits.max_relances_per_task;
+  // Revue des moteurs (b) : cle absente ou invalide de la politique -> moment ignore (jamais NaN ni 0 implicite) ;
+  // max_relances_per_task absent -> aucune relance.
+  const r = isObj(policy?.reminders) ? policy.reminders : {};
+  const nat = (v) => isInt(v) && v >= 0 && v <= 30;
+  const maxRel = isInt(policy?.limits?.max_relances_per_task) && policy.limits.max_relances_per_task >= 0 ? policy.limits.max_relances_per_task : 0;
   const out = [];
   occurrences.forEach((o, idx) => {
     if (!['app', 'externe'].includes(o.reminder) || !['a_venir', 'en_cours', 'reportee', 'non_realisee'].includes(o.status)) return;
     if (o.trop_tard === true) return; // point 3 : deja faite (trop tard), plus rien a rappeler
     const ws = dayNumber(o.window_start); const we = dayNumber(o.window_end);
-    const cand = [['ouverture', ws - r.before_open_days, o.reminder]];
-    if (r.at_close && we > ws) cand.push(['fermeture', we, o.reminder]);
+    const cand = [];
+    if (nat(r.before_open_days)) cand.push(['ouverture', ws - r.before_open_days, o.reminder]);
+    if (r.at_close === true && we > ws) cand.push(['fermeture', we, o.reminder]);
     let rel = 0;
-    if (r.after_close_days > 0 && rel < maxRel) { cand.push(['retard', we + r.after_close_days, o.reminder]); rel++; }
+    if (nat(r.after_close_days) && r.after_close_days > 0 && rel < maxRel) { cand.push(['retard', we + r.after_close_days, o.reminder]); rel++; }
     const esc = r.escalation;
-    if (esc && o.kind !== 'perso' && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
+    if (isObj(esc) && nat(esc.after_close_days) && o.kind !== 'perso' && (o.critical || esc.critical_only !== true) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
     const seen = new Set();
     for (const [moment, d, cls] of cand) {
       // Lot clos : aucun envoi apres closed_on ; ni relance ni escalade le jour meme (contre-relecture v2 point 5).
@@ -876,16 +881,17 @@ function metrics(list, grave) {
   let lateSum = 0; let lateN = 0; let crit = 0; let g = 0; let adj = 0;
   for (const o of list) {
     by[o.status]++;
-    if (o.status === 'realisee_hors_delais' && o.ecart_jours > 0) { lateSum += o.ecart_jours; lateN++; if (o.ecart_jours >= grave) g++; }
+    if (o.status === 'realisee_hors_delais' && o.ecart_jours > 0) { lateSum += o.ecart_jours; lateN++; if (grave !== null && o.ecart_jours >= grave) g++; }
     if (o.status === 'non_realisee') { g++; if (o.critical) crit++; }
     if (o.ajuste) adj++;
   }
   const den = by.realisee_dans_les_delais + by.realisee_hors_delais + by.non_realisee;
   return { total: list.length, by_status: by, on_time_bp: den ? roundDiv(10000 * by.realisee_dans_les_delais, den) : null,
-    late_mean_tenths: lateN ? roundDiv(10 * lateSum, lateN) : null, critical_missed: crit, grave: g, adjusted: adj };
+    late_mean_tenths: lateN ? roundDiv(10 * lateSum, lateN) : null, critical_missed: crit, grave: grave === null ? null : g, adjusted: adj };
 }
 export function executionReport(occurrences, policy) {
-  const grave = policy.grave_delay_days;
+  // Revue des moteurs (b) : grave_delay_days absent ou invalide -> aucun comptage des retards graves (`grave: null`).
+  const grave = isInt(policy?.grave_delay_days) && policy.grave_delay_days >= 1 ? policy.grave_delay_days : null;
   const group = (f) => {
     const m = new Map();
     for (const o of occurrences) { const k = f(o) ?? '_'; if (!m.has(k)) m.set(k, []); m.get(k).push(o); }

@@ -224,6 +224,14 @@ V.reminders = [
     { key: 't_j5#0', moment: 'fermeture', send_date: '2026-03-08' }, { key: 't_j5#0', moment: 'retard', send_date: '2026-03-09' },
   ] } },
   { name: 'tache faite : plus de rappel ; rappel coupe par la ferme : aucun', generation: { ctx: { today: '2026-03-03' }, journal: [{ id: 'a1', type: 'reminder_off', task: 't_j5' }], entries: [fait('t_crit#0', '2026-03-03', at(3))] }, policy: 'policy', today: '2026-03-03', expected: { ok: true, reminders: [] } },
+  { name: 'moteurs (b) : before_open_days et escalation.after_close_days absents -> ni ouverture ni escalade (jamais NaN ni 0 implicite)', generation: { ctx: { today: '2026-03-03' } }, policy: 'policy', policy_patch: { reminders: { at_close: true, after_close_days: 1, critical_reminders: true, escalation: { to: ['organisation'], critical_only: true } } }, today: '2026-03-03', expected: { ok: true, reminders: [
+    { key: 't_crit#0', moment: 'fermeture', send_date: '2026-03-05' }, { key: 't_crit#0', moment: 'retard', send_date: '2026-03-06' },
+    { key: 't_j5#0', moment: 'fermeture', send_date: '2026-03-08' }, { key: 't_j5#0', moment: 'retard', send_date: '2026-03-09' },
+  ] } },
+  { name: 'moteurs (b) : max_relances_per_task absent -> aucune relance ni escalade', generation: { ctx: { today: '2026-03-03' } }, policy: 'policy', policy_patch: { limits: { max_personal_tasks: 20, external_per_farm_day: 2, quiet_hours: { from: '20:00', to: '07:00' } } }, today: '2026-03-03', expected: { ok: true, reminders: [
+    { key: 't_crit#0', moment: 'ouverture', send_date: '2026-03-03' }, { key: 't_j5#0', moment: 'ouverture', send_date: '2026-03-04' },
+    { key: 't_crit#0', moment: 'fermeture', send_date: '2026-03-05' }, { key: 't_j5#0', moment: 'fermeture', send_date: '2026-03-08' },
+  ] } },
   { name: 'point 3 : faite trop tard (non_realisee, trop_tard) : plus aucune relance', generation: { ctx: { today: '2026-03-09' }, patch: { tasks: mini.tasks.map((t) => (t.code === 't_j5' ? { ...t, late_limit_days: 0 } : t)) }, entries: [fait('t_j5#0', '2026-03-09', at(9))] }, policy: 'policy', today: '2026-03-09', expected: { ok: true, reminders: [] } },
   { name: 'point 4 : lot clos le 6 mars : aucun envoi apres la cloture, ni relance le jour meme (contre-relecture point 5)', generation: { enrollment: { start_date: '2026-03-01', start_day: 0, closed_on: '2026-03-06' }, ctx: { today: '2026-03-06' } }, closed_on: '2026-03-06', policy: 'policy', today: '2026-03-06', expected: { ok: true, reminders: [] } },
   { name: 'contre-relecture point 5 : lot clos le 7 mars, relance du 6 envoyee, escalade du 7 non', generation: { enrollment: { start_date: '2026-03-01', start_day: 0, closed_on: '2026-03-07' }, ctx: { today: '2026-03-06' } }, closed_on: '2026-03-07', policy: 'policy', today: '2026-03-06', expected: { ok: true, reminders: [
@@ -250,6 +258,7 @@ V.report = [
       b: { total: 5, on_time_bp: 0, late_mean_tenths: null, critical_missed: 1, grave: 1, adjusted: 0, by_status: { a_venir: 2, en_cours: 1, reportee: 0, realisee_dans_les_delais: 0, realisee_hors_delais: 0, non_realisee: 1, annulee: 1, sans_objet: 0 } },
     },
   } },
+  { name: 'moteurs (b) : grave_delay_days absent -> retards graves non comptes (null)', generation: { ctx: { today: '2026-03-07' }, entries: [fait('t_rec#0', '2026-03-06', at(6))] }, policy: 'policy', policy_patch: { grave_delay_days: null }, expected: { ok: true, grave: null, critical_missed: 2, late_mean_tenths: 20 } },
   { name: 'aucune tache close : taux nul (null), pas de division par zero', generation: { ctx: { today: '2026-02-20' } }, policy: 'policy', expected: { ok: true, total: 11, on_time_bp: null, late_mean_tenths: null, critical_missed: 0, grave: 0 } },
 ];
 
