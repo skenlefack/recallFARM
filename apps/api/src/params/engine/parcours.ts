@@ -1683,6 +1683,11 @@ export interface RemapResult {
  * Realisations entered BEFORE the switch (`at < switched_at`) carry keys of the old version: each is attached to the
  * occurrence of the new version with the SAME code and SAME day of the path (new `key`, `previous_key` kept), otherwise it
  * becomes an orphan (kept, never deleted, never attached elsewhere). Later entries are kept as they are (ENGINES.md §9.6 bis).
+ *
+ * Output (same as the oracle and the Dart twin): `entries` = the entries to replay on the new version (attached ones with
+ * their new key, later and unreadable ones unchanged) ; an orphaned entry is NOT in `entries`, only its old key is listed
+ * once in `orphans`. The caller keeps the orphaned rows as they are in `parcours_task_logs` (append only, never deleted,
+ * review S3): they stay readable in the history and are never counted on the new version.
  */
 export function remapEntries(
   oldDoc: unknown,
