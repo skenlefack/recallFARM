@@ -4,6 +4,7 @@ import { parseDateMs, zoneStartUtc } from '../../common/dates';
 import { resolveParcours, type ParcoursDoc } from '../../params/engine/parcours';
 import { objectsOfKind } from '../../params/engine/resolution';
 import type { ParamsService } from '../../params/params.service';
+import { flattenEntries, journalEntry, orderJournal } from '../../livestock/parcours/parcours-rules';
 import type { CycleInput, FarmInput, JournalRow, SpeculationCatalog } from './types';
 
 interface FarmRow {
@@ -64,15 +65,19 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
     [farmIds, opts.from],
   );
   const ids = enrollments.map((e) => e.id);
-  const journal: Array<JournalRow & { enrollment_id: string }> = ids.length
+  // The accepted journal as the farm view replays it (BE-PARC-01): the payload UNFOLDED next to id, type and at, with the reception instant.
+  // Passing the raw row ({payload: {...}}) made every parameter adjustment invisible to the engine (R-BB01-02).
+  const journalRows: Array<{ enrollment_id: string; id: string; type: string; at: Date; received_at: Date; payload: Record<string, unknown> }> = ids.length
     ? await ds.query(
-        `SELECT id, enrollment_id, type, payload, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at, outcome
-           FROM parcours_adjustments WHERE enrollment_id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY at, id`,
+        `SELECT enrollment_id, id, type, at, received_at, payload FROM parcours_adjustments
+          WHERE enrollment_id = ANY($1::uuid[]) AND outcome = 'accepte' AND deleted_at IS NULL ORDER BY at, id`,
         [ids],
       )
     : [];
-  const logs: Array<{ enrollment_id: string; entries: Record<string, unknown> }> = ids.length
-    ? await ds.query(`SELECT enrollment_id, entries FROM parcours_task_logs WHERE enrollment_id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY log_date, id`, [ids])
+  const journals = new Map<string, JournalRow[]>();
+  for (const r of journalRows) journals.set(r.enrollment_id, [...(journals.get(r.enrollment_id) ?? []), journalEntry(r) as JournalRow]);
+  const logs: Array<{ enrollment_id: string; log_date: string; entries: Record<string, unknown> }> = ids.length
+    ? await ds.query(`SELECT enrollment_id, log_date::text AS log_date, entries FROM parcours_task_logs WHERE enrollment_id = ANY($1::uuid[]) AND deleted_at IS NULL`, [ids])
     : [];
   const subjectIds = [...new Set(enrollments.map((e) => e.subject_id))];
   const facts = new Map<string, { facts: Record<string, unknown>; count: number }>();
@@ -143,8 +148,8 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
         status: e.status,
         closed_on: e.closed_on,
         kpi_finals: e.kpi_finals,
-        journal: journal.filter((j) => j.enrollment_id === e.id),
-        entries: logs.filter((l) => l.enrollment_id === e.id).flatMap((l) => Object.values(l.entries ?? {})),
+        journal: orderJournal(journals.get(e.id) ?? []),
+        entries: flattenEntries(logs.filter((l) => l.enrollment_id === e.id)),
         facts: subject?.facts ?? null,
         net_minor: net.has(e.subject_id) ? (net.get(e.subject_id) as number) : null,
         count: subject?.count ?? 1,
