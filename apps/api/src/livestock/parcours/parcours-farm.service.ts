@@ -390,7 +390,8 @@ export class ParcoursFarmService {
     const now = opts.now ?? new Date();
     const today = todayIn(c.tz, now);
     const entries = [...c.entries, ...(opts.extraEntries ?? [])];
-    const journal = opts.journal ?? c.journal;
+    // canonicalJournal before every call to the engine (at to the millisecond, then id).
+    const journal = orderJournal(opts.journal ?? c.journal);
     const adj = applyFarmAdjustments(c.d.doc, this.adjustCtx(c, entries, now, opts.receivedAt), journal);
     if (!adj.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${adj.error})`);
     const gen = generateTasks(c.d.doc, { start_date: adj.start_date, start_day: c.enr.start_day, closed_on: c.enr.closed_on ?? null }, adj, entries, {
@@ -639,7 +640,7 @@ export class ParcoursFarmService {
   private async switchTo(actor: AuthUser | null, farm: Farm, enr: Row, c: EnrollmentCtx, next: VersionRow): Promise<{ id: string; reason: string }[]> {
     const keepOverlay = c.d.overlay && resolvedDoc(next.content, c.d.overlay.content)?.base_incompatible === false ? c.d.overlay.id : null;
     const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
-    const replay = applyFarmAdjustments(target.doc, this.adjustCtx(c, c.entries, new Date()), c.journal);
+    const replay = applyFarmAdjustments(target.doc, this.adjustCtx(c, c.entries, new Date()), orderJournal(c.journal));
     const rejected = replay.ok ? replay.rejected : [{ id: '*', reason: replay.error }];
     await this.db.query(
       `UPDATE parcours_enrollments SET version_id = $2, org_version_id = $3, stamp = $4, updated_by = $5, updated_at = now(),
@@ -707,7 +708,7 @@ export class ParcoursFarmService {
     const c = await this.loadCtx(enr, farm);
     const now = new Date();
     const at = body.at ?? now.toISOString();
-    const p = previewStartDate(c.d.doc, this.adjustCtx(c, c.entries, now, now.toISOString()), c.journal, { date: body.date, at });
+    const p = previewStartDate(c.d.doc, this.adjustCtx(c, c.entries, now, now.toISOString()), orderJournal(c.journal), { date: body.date, at });
     if (!p.ok) throw reject('PARC-INVALIDE', `Apercu non calculable (${p.error})`);
     return p.accepted ? { accepted: true, reason: null, closing: p.closing } : { accepted: false, reason: p.reason, closing: [] };
   }
@@ -752,8 +753,6 @@ export class ParcoursFarmService {
    */
   async appendAdjustment(user: AuthUser, enrollmentId: string, dto: AdjustmentDto, opts: { deviceId?: string; clientRev?: number } = {}) {
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
-    // Milestones become dated events (spec correction in progress): not exposed until the corrected engine is merged.
-    if (dto.type === 'milestone') throw reject('PARC-AJUSTEMENT', 'La saisie des jalons arrive bientôt', { reason: 'jalon_indisponible', current_value: null });
     const payload = adjustmentPayload(dto as unknown as Row);
     return this.locked(enrollmentId, async () => {
       const existing: Row[] = await this.db.query(`SELECT * FROM parcours_adjustments WHERE id = $1`, [dto.id]);

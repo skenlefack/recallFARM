@@ -44,6 +44,8 @@ export function zetaPath(over: Record<string, unknown> = {}): Record<string, unk
       { code: 'prix_vente', type: 'money', by_currency: { XAF: { default: 2000, min: 500, max: 9000 } }, adjustable: true },
     ],
     kpis: [{ code: 'mort', kpi: 'mortalite_cumulee', direction: 'max', target: 5, tolerance_pct: 20 }],
+    // A milestone dated by the farm (event dated at its effective date, engine review J1): from day 15, due dates follow it.
+    milestones: [{ code: 'm_fin', day: 15, max_shift_days: 10, label_key: 'jalon.m_fin' }],
     budget_loss_param: 'pertes_pct',
     budget_lines: [
       { code: 'achat', kind: 'cout', basis: 'sujet_initial', quantity: 1, price_param: 'prix_sujet' },

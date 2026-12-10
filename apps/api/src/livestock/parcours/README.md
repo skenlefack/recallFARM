@@ -28,7 +28,7 @@ Regles a retenir
   d entrees immuables) ; `last_device_id` suit la plus haute revision ; cle inconnue gardee en orpheline ; entree datee > reception
   + 10 min non stockee ; aucune ligne vide ; un audit par ligne. Le veterinaire ne recoit ni la situation de depart ni le journal.
 - Bascule de version (`/upgrade`, `imposeSanitaryUpgrade`) et `kpi_finals` : actifs quand DI-PARC-01 a ajoute les colonnes
-  (`switched_*`, `kpi_finals`), 409 `PARC-BASCULE-INDISPONIBLE` sinon. Jalons : 422 `jalon_indisponible` (temporaire).
+  (`switched_*`, `kpi_finals`), 409 `PARC-BASCULE-INDISPONIBLE` sinon. Jalons : evenements dates a leur date d effet (moteur J1), `at` obligatoire, refus `date_future` / `antidate` du moteur ; une occurrence close n est jamais deplacee. Journal trie par `canonicalJournal` avant chaque appel au moteur.
 - Questions ouvertes : `docs/plan/questions.md` Q-PARC-BE01-01 a 10.
 
 Tests : `parcours-rules.spec.ts` (unitaires), `test/parcours-farm.e2e-spec.ts` (chaque route : nominal, autorisation refusee,

@@ -305,8 +305,10 @@ describe('adjustments (ENGINES.md §9.4, SEC-PARC-29)', () => {
       { id: 'a', at: '2026-12-02T00:00:00.000Z' },
       { id: 'c', at: '2026-12-01T00:00:00.000Z' },
       { id: 'd', at: null },
+      { id: 'e', at: '2026-12-01T00:00:00Z' },
     ]);
-    expect(j.map((x) => x.id)).toEqual(['d', 'c', 'a', 'b']);
+    // canonicalJournal: instant at the millisecond (`...00Z` = `...00.000Z`), then id; unreadable instants last.
+    expect(j.map((x) => x.id)).toEqual(['c', 'e', 'a', 'b', 'd']);
     expect(orderJournal([{ id: 'a', at: null }, { id: 'a', at: null }]).length).toBe(2);
   });
 

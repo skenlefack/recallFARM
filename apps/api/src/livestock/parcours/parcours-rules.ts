@@ -7,6 +7,7 @@
 import { canonicalJson } from '../../common/keys.service';
 import {
   businessDate,
+  canonicalJournal,
   executionReport,
   Occurrence,
   ParcoursDoc,
@@ -387,9 +388,12 @@ export function journalEntry(row: { id: string; type: string; at: Date | string;
   return { ...row.payload, id: row.id, type: row.type, at: iso(row.at), ...(row.received_at ? { received_at: iso(row.received_at) } : {}) };
 }
 
-/** Replay order of the journal (ENGINES.md §9.4): instant, then id (independent of the arrival order). */
+/**
+ * Replay order of the journal: the engine's `canonicalJournal` (instant normalised to the millisecond, then id; unreadable
+ * instants last), applied before every call to the engine so that the server and the phone replay the same order.
+ */
 export function orderJournal<T extends { at: string | null; id: string }>(entries: T[]): T[] {
-  return [...entries].sort((a, b) => ((a.at ?? '') < (b.at ?? '') ? -1 : (a.at ?? '') > (b.at ?? '') ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return canonicalJournal<T>(entries);
 }
 
 /** Value in force for the farm before a refused entry (`details.current_value`, contract Adjustments_create). */

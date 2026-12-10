@@ -909,12 +909,19 @@ describe('review: synchronisation rules (points 1, 2, 4, 5, 6, 8, 11)', () => {
     expect(await sql(`SELECT 1 FROM parcours_adjustments WHERE id = $1`, [adj.id])).toHaveLength(1);
   });
 
-  it('milestones are not exposed until the corrected engine: 422 jalon_indisponible, nothing stored', async () => {
-    const e = await enroll(W.stranger, W.S);
-    const id = randomUUID();
-    const r = await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id, type: 'milestone', code: 'm', date: today, at: nowIso() }).expect(422);
-    expect(err(r).details).toMatchObject({ rule: 'PARC-AJUSTEMENT', reason: 'jalon_indisponible' });
-    expect(await sql(`SELECT 1 FROM parcours_adjustments WHERE id = $1`, [id])).toHaveLength(0);
+  it('J1: a milestone entered after a window closed never moves it (non_realisee unchanged); future, antidated, unknown or without at -> refused', async () => {
+    const e = await enroll(W.stranger, W.S, { start_date: addDays(today, -25) });
+    const before = (await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200)).body.occurrences.find((o: any) => o.key === 'pesee#0');
+    expect(before.status).toBe('non_realisee');
+    // Planned on day 15 (today - 10); entered now as today - 4: shift + 6 would bring pesee#0 (day 20) to tomorrow.
+    await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'milestone', code: 'm_fin', date: addDays(today, -4), at: nowIso() }).expect(201);
+    const after = (await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200)).body.occurrences.find((o: any) => o.key === 'pesee#0');
+    expect(after).toMatchObject({ status: 'non_realisee', due_date: before.due_date, window_end: before.window_end });
+    const post = (body: Record<string, unknown>) => http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'milestone', code: 'm_fin', ...body });
+    expect(err(await post({ date: addDays(today, 2), at: nowIso() }).expect(422)).details).toMatchObject({ reason: 'date_future' });
+    expect(err(await post({ date: addDays(today, -12), at: new Date(Date.now() - 10 * 86400000).toISOString() }).expect(422)).details).toMatchObject({ reason: 'antidate' });
+    expect(err(await post({ code: 'inconnu', date: addDays(today, -4), at: nowIso() }).expect(422)).details).toMatchObject({ reason: 'inconnu' });
+    expect(err(await post({ date: addDays(today, -4) }).expect(422)).code).toBe('VALIDATION_ERROR');
   });
 
   it('point 11: a stale version_id from a device is ignored (server master); subject or start date change -> 422', async () => {
