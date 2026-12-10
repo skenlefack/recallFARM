@@ -7,7 +7,7 @@ D-17 P-6, P-8, P-11.4, P-12 ; SEC-PARC-31, 32, 37, 42, 43.
 |---|---|---|
 | `GET /v1/organisations/{orgId}/parcours-impact?period&speculation` | admin (2e revue de securite : plus le veterinaire) | `parcours_impact_snapshots` seulement (instantanes DI-PARC-02), lignes de classe d un parcours seulement (jamais les lignes englobantes, x-impact.org_rollups), jamais de calcul en direct |
 | `GET /v1/organisations/{orgId}/parcours-execution?period&speculation` | admin | `parcours_execution_stats` servi tel que stocke (taux au pas de 500, bases de 5 proprietaires et plus), aucune somme absolue |
-| `GET /v1/organisations/{orgId}/parcours-adjustments?period&parcours` | admin, agent (`farmer_scope`) | `aggregate` : instantane (absent : `[]`, R-BB01-01) ; `by_farm` : fermes consentantes, rejeu du journal par le moteur |
+| `GET /v1/organisations/{orgId}/parcours-adjustments?period&parcours&cursor` | admin, agent (`farmer_scope`) | `aggregate` : instantane (absent : `[]` jusqu a DI-PARC-03 ; jamais pour un agent, revue F1) ; `by_farm` : fermes consentantes, rejeu du journal par le moteur, 500 fermes par page (en-tete `X-Next-Cursor`, revue M1), une ligne `audit_log` `access` par requete (revue F5) |
 | `GET /v1/organisations/{orgId}/parcours-messaging?month` | admin | politique resolue, plafonds P-12, consommation du mois (`outbound_messages` de la Structure) |
 | `PUT /v1/organisations/{orgId}/parcours-messaging` | admin | `task_tracking_policy` dans le BROUILLON du pack org via `StudioService` ; budget dans `organisations.settings` |
 
@@ -19,7 +19,9 @@ Regles tenues par le code :
   (`contributors`, ou `farms` avant la mise a jour de DI) ; une valeur qu avec ses propres `contributors` >= 5 (F6) ; taux arrondis au pas
   de 500 bp ; cellule masquee = dimensions et classe seulement, aucun libelle ; les 3 classes d observance toujours rendues ; aucune somme
   absolue.
-- **Libelles** (`parcours-labels.ts`) : Accept-Language (premiere langue, repli fr), `x-labels` ; sinon le code.
+- **Libelles** (`parcours-labels.ts`) : Accept-Language (premiere langue, repli fr), `x-labels`, lus dans une version PUBLIEE seulement (revue F3) ; sinon le code.
+- **Comptes** : tout compte de proprietaires servi est ramene au multiple de 5 inferieur (nul sous 5), meme si l instantane l a deja fait (revue M3) ; `critical_missed_bp` et `grave_bp` nuls sous 20 proprietaires.
+- **PUT atomique par compensation** (revue F4) : le studio ecrit le brouillon dans ses propres transactions ; le budget est ecrit d abord puis remis a sa valeur precedente (avec sa ligne d audit) si le brouillon echoue.
 - **Ajustements par ferme** (`parcours-adjustments-view.ts`) : codes de parametres ajustes, nombre de rappels coupes et de taches
   personnelles ; jamais un motif ni un libelle de tache personnelle.
 - **Messages** (`parcours-messaging-policy.ts`) : plafonds P-12 (2 externes par ferme et par jour, 3 relances, heures calmes 20 h - 7 h,

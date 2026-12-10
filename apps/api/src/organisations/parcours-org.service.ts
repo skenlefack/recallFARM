@@ -25,6 +25,19 @@ import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, re
 /** Key of `organisations.settings` holding the monthly budget of the external messages (Money), Q-PARC-BB01-02. */
 export const BUDGET_SETTING = 'parcours_messaging_budget';
 const OPEN_STATUSES = ['brouillon', 'en_revue', 'teste'];
+/** Farms of `by_farm` per request (security review M1): a page, then `cursor` (header X-Next-Cursor). */
+export const BY_FARM_PAGE = 500;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function groupBy<T>(list: readonly T[], key: (t: T) => string): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const x of list) {
+    const k = key(x);
+    const l = m.get(k);
+    if (l) l.push(x);
+    else m.set(k, [x]);
+  }
+  return m;
+}
 
 export interface OrgImpactView {
   organisation_id: string;
@@ -115,13 +128,13 @@ export class ParcoursOrgService {
     return typeof tz === 'string' ? tz : undefined;
   }
 
-  /** Latest document of each parcours code visible to the organisation (its own level first, published first): labels only. */
+  /** Published document of each parcours code visible to the organisation (its own level first): labels only, never a draft (review F3). */
   private async labelDocs(orgId: string, codes: string[]): Promise<Map<string, LabelDoc>> {
     if (!codes.length) return new Map();
     const rows: Array<{ code: string; content: LabelDoc }> = await this.db.query(
       `SELECT DISTINCT ON (p.code) p.code, v.content FROM parcours p JOIN parcours_versions v ON v.parcours_id = p.id
-        WHERE p.code = ANY($1::text[]) AND (p.level = 'global' OR p.organisation_id = $2)
-        ORDER BY p.code, (p.level = 'org') DESC, (v.status = 'publie') DESC, v.created_at DESC, v.id`,
+        WHERE p.code = ANY($1::text[]) AND (p.level = 'global' OR p.organisation_id = $2) AND v.status = 'publie'
+        ORDER BY p.code, (p.level = 'org') DESC, v.published_at DESC NULLS LAST, v.id`,
       [codes, orgId],
     );
     return new Map(rows.map((r) => [r.code, r.content]));
@@ -181,16 +194,26 @@ export class ParcoursOrgService {
 
   // ---- Adjustments ----------------------------------------------------------------------------------------------------
 
-  async adjustments(user: AuthUser, orgId: string, period: string, parcours: string | undefined, lang: string): Promise<OrgAdjustmentsView> {
+  /**
+   * Members' adjustments (SEC-PARC-43). `by_farm`: consenting farms only (the consent read now), inside the farmer_scope of an agent, at most
+   * BY_FARM_PAGE farms per request in the order of their id (`cursor` = last farm id of the previous page, `nextCursor` = the one of this page
+   * when more remain). `aggregate`: snapshot only (none yet, DI-PARC-03), never for an agent: the difference aggregate - by_farm would
+   * describe the farms outside his scope (security review F1). One line of audit_log per request, not per farm (F5).
+   */
+  async adjustments(user: AuthUser, orgId: string, period: string, parcours: string | undefined, lang: string, cursor?: string): Promise<OrgAdjustmentsView & { nextCursor: string | null }> {
     const { org, membership } = await this.gate(user, orgId, ['admin', 'agent']);
-    const scope = membership.role === 'agent' ? (membership.farmer_scope ?? []).filter((id) => /^[0-9a-f-]{36}$/i.test(id)) : null;
+    const agent = membership.role === 'agent';
+    const scope = agent ? (Array.isArray(membership.farmer_scope) ? membership.farmer_scope : []).filter((id) => typeof id === 'string' && UUID.test(id)) : null;
     const { start, end } = periodBounds(period);
-    const farms: Array<{ id: string; currency: string; country: string }> = await this.db.query(
+    const page: Array<{ id: string; currency: string; country: string }> = await this.db.query(
       `SELECT f.id, f.currency, f.country FROM farms f
         WHERE f.organisation_id = $1 AND f.deleted_at IS NULL AND ${orgSharedFarm('f')} AND ($2::uuid[] IS NULL OR f.id = ANY($2::uuid[]))
-        ORDER BY f.id`,
-      [orgId, scope],
+          AND ($3::uuid IS NULL OR f.id > $3::uuid)
+        ORDER BY f.id LIMIT $4`,
+      [orgId, scope, cursor ?? null, BY_FARM_PAGE + 1],
     );
+    const farms = page.slice(0, BY_FARM_PAGE);
+    const nextCursor = page.length > BY_FARM_PAGE ? farms[farms.length - 1].id : null;
     const by_farm: OrgAdjustmentsView['by_farm'] = [];
     if (farms.length) {
       const enrollments: Array<{ id: string; farm_id: string; start_date: string; start_day: number; content: ParcoursDoc; org_content: Obj | null }> = await this.db.query(
@@ -204,6 +227,11 @@ export class ParcoursOrgService {
           ORDER BY e.farm_id, e.start_date, e.id`,
         [farms.map((f) => f.id), parcours ?? null, start, end],
       );
+      const zones = new Map<string, string | undefined>();
+      const zone = async (country: string) => {
+        if (!zones.has(country)) zones.set(country, await this.zoneOf(country));
+        return zones.get(country);
+      };
       const ids = enrollments.map((e) => e.id);
       const journal: Array<{ enrollment_id: string; id: string; type: string; at: string; received_at: string | null; payload: unknown }> = ids.length
         ? await this.db.query(
@@ -213,30 +241,40 @@ export class ParcoursOrgService {
                FROM parcours_adjustments
               WHERE enrollment_id = ANY($1::uuid[]) AND deleted_at IS NULL AND at < $2
               ORDER BY at, id`,
-            [ids, zoneStartUtc(addDays(end, 1), await this.zoneOf(org.country))],
+            [ids, zoneStartUtc(addDays(end, 1), await zone(org.country))],
           )
         : [];
+      const byEnrollment = groupBy(journal, (j) => j.enrollment_id);
+      const byFarm = groupBy(enrollments, (e) => e.farm_id);
       for (const f of farms) {
-        const mine = enrollments.filter((e) => e.farm_id === f.id);
-        if (!mine.length) continue;
-        const tz = await this.zoneOf(f.country);
+        const mine = byFarm.get(f.id);
+        if (!mine) continue;
+        const tz = await zone(f.country);
         const cycles: FarmCycle[] = mine.map((e) => ({
           doc: e.org_content ? resolveParcours(e.content, e.org_content).doc : e.content,
           currency: f.currency,
           start_date: e.start_date,
           start_day: e.start_day,
           utc_offset_minutes: tz ? offsetMinutes(e.start_date, tz) : 0,
-          journal: journal.filter((j) => j.enrollment_id === e.id).map(journalEntry),
+          journal: (byEnrollment.get(e.id) ?? []).map(journalEntry),
         }));
         by_farm.push({ farm_id: f.id, ...farmDetail(cycles) });
       }
     }
-    // No snapshot of the adjustments yet (requests.md): never computed at the request (SEC-PARC-31). The rows of a future snapshot pass
-    // through aggregateOut (masking re-applied, labels resolved).
+    // No snapshot of the adjustments yet (DI-PARC-03): never computed at the request (SEC-PARC-31). The rows of a future snapshot pass
+    // through aggregateOut (masking re-applied, counts coarsened, labels resolved); an agent never receives them (F1).
     const snapshot: unknown[] = [];
-    const docs = parcours ? [...(await this.labelDocs(orgId, [parcours])).values()] : [];
-    const aggregate = snapshot.map((r) => aggregateOut(r, docs, lang)).filter((a): a is AggregateOut => a !== null);
-    return { organisation_id: org.id, k_min: 5, aggregate, by_farm };
+    const docs = parcours && !agent ? [...(await this.labelDocs(orgId, [parcours])).values()] : [];
+    const aggregate = agent ? [] : snapshot.map((r) => aggregateOut(r, docs, lang)).filter((a): a is AggregateOut => a !== null);
+    await this.audit.record({
+      entity: 'organisation',
+      entity_id: org.id,
+      action: 'access',
+      actor: user,
+      actor_role: `${membership.role}_structure`,
+      diff: { view: 'parcours-adjustments', period, parcours: parcours ?? null, farms: by_farm.length, next_page: nextCursor !== null },
+    });
+    return { organisation_id: org.id, k_min: 5, aggregate, by_farm, nextCursor };
   }
 
   // ---- Messaging ------------------------------------------------------------------------------------------------------
@@ -323,21 +361,32 @@ export class ParcoursOrgService {
     if (!issues.length) issues.push(...rejectionIssues(resolvePacks(draftStack(published, content, org.country)).rejected, String(written.code)));
     if (issues.length) throw new OrgParcError('PARC-QUOTA-PLAFOND', 'Regles de messages au-dela des plafonds ou plus laches que le pays', { rule: 'D-17 P-12', issues });
 
-    let draftId = state.open?.id ?? null;
-    if (!draftId && state.pack) draftId = ((await this.studio.createDraft(user, state.pack.code, { changelog: 'Regles de messages de la Structure' })) as { id: string }).id;
-    if (!draftId) draftId = await this.firstOrgPack(user, org, packCode, baseDoc);
-    await this.studio.patch(user, draftId, { content: content as unknown as Record<string, unknown>, changelog: 'Regles de messages de la Structure (task_tracking_policy)' });
-
+    // Atomicity (review F4): the studio writes the draft in its own transactions (one connection each), so the two writes cannot share one.
+    // Safe order with compensation: the budget first (one transaction with its audit line), then the draft; if the draft fails, the
+    // previous budget is put back (with its audit line) before the error is rendered. Nothing is published either way.
     const before = budgetOf(org.settings);
     const after = dto.monthly_budget === undefined ? before : dto.monthly_budget;
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
-      await this.ds.transaction(async (m) => {
-        await m.query(`UPDATE organisations SET settings = jsonb_set(settings, $2, $3::jsonb, true), updated_at = now() WHERE id = $1`, [org.id, `{${BUDGET_SETTING}}`, JSON.stringify(after)]);
-        await this.audit.record({ entity: 'organisation', entity_id: org.id, action: 'update', actor: user, diff: { [BUDGET_SETTING]: { before, after } } }, m);
-      });
-      org.settings = { ...(org.settings ?? {}), [BUDGET_SETTING]: after };
+    const budgetChanged = JSON.stringify(before) !== JSON.stringify(after);
+    if (budgetChanged) await this.writeBudget(user, org, before, after);
+    try {
+      let draftId = state.open?.id ?? null;
+      if (!draftId && state.pack) draftId = ((await this.studio.createDraft(user, state.pack.code, { changelog: 'Regles de messages de la Structure' })) as { id: string }).id;
+      if (!draftId) draftId = await this.firstOrgPack(user, org, packCode, baseDoc);
+      await this.studio.patch(user, draftId, { content: content as unknown as Record<string, unknown>, changelog: 'Regles de messages de la Structure (task_tracking_policy)' });
+    } catch (e) {
+      if (budgetChanged) await this.writeBudget(user, org, after, before);
+      throw e;
     }
     return this.messagingView(org, undefined);
+  }
+
+  /** Monthly budget of the Structure and its audit line, in one transaction. */
+  private async writeBudget(user: AuthUser, org: Organisation, before: Money | null, after: Money | null): Promise<void> {
+    await this.ds.transaction(async (m) => {
+      await m.query(`UPDATE organisations SET settings = jsonb_set(settings, $2, $3::jsonb, true), updated_at = now() WHERE id = $1`, [org.id, `{${BUDGET_SETTING}}`, JSON.stringify(after)]);
+      await this.audit.record({ entity: 'organisation', entity_id: org.id, action: 'update', actor: user, diff: { [BUDGET_SETTING]: { before, after } } }, m);
+    });
+    org.settings = { ...(org.settings ?? {}), [BUDGET_SETTING]: after };
   }
 
   /**

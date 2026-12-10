@@ -7,7 +7,7 @@
  *    and counts only, never a free text (reasons, labels of personal tasks).
  */
 import { applyFarmAdjustments, type ParcoursDoc } from '../params/engine/parcours';
-import { backed, roundRate, type Money } from './parcours-impact-view';
+import { backed, coarse, roundRate, type Money } from './parcours-impact-view';
 import { paramLabel, type LabelDoc } from './parcours-labels';
 
 const SLUG = /^[a-z0-9_]{1,50}$/;
@@ -33,7 +33,8 @@ export function aggregateOut(raw: unknown, docs: readonly LabelDoc[], lang: stri
   if (!isObj(raw) || typeof raw.param !== 'string' || !SLUG.test(raw.param)) return null;
   const owners = raw.share_contributors;
   if (raw.masked !== false || !backed(owners)) return { param: raw.param, param_label: null, masked: true, share_contributors: null, contributors: null, median: null, share_adjusted_bp: null };
-  const contributors = isInt(raw.contributors) && raw.contributors >= 0 ? raw.contributors : null;
+  // counts coarsened to a multiple of 5 (null under 5): no exact count to subtract (review F1)
+  const contributors = coarse(raw.contributors);
   const m = raw.median;
   const median = !backed(contributors)
     ? null
@@ -46,7 +47,7 @@ export function aggregateOut(raw: unknown, docs: readonly LabelDoc[], lang: stri
     param: raw.param,
     param_label: paramLabel(docs, raw.param, lang),
     masked: false,
-    share_contributors: owners,
+    share_contributors: coarse(owners),
     contributors,
     median,
     share_adjusted_bp: isInt(raw.share_adjusted_bp) && raw.share_adjusted_bp >= 0 && raw.share_adjusted_bp <= 10000 ? roundRate(raw.share_adjusted_bp) : null,

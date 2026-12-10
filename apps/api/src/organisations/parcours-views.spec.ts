@@ -112,7 +112,8 @@ describe('adjustments (SEC-PARC-43)', () => {
       param: 'age', param_label: null, masked: true, share_contributors: null, contributors: null, median: null, share_adjusted_bp: null,
     });
     expect(aggregateOut({ param: 'age', masked: false, share_contributors: 8, contributors: 3, median: 40, share_adjusted_bp: 3750 }, [DOC], 'fr')).toEqual({
-      param: 'age', param_label: 'Age de vente', masked: false, share_contributors: 8, contributors: 3, median: null, share_adjusted_bp: 4000,
+      // counts coarsened to a multiple of 5, null under 5 (review F1)
+      param: 'age', param_label: 'Age de vente', masked: false, share_contributors: 5, contributors: null, median: null, share_adjusted_bp: 4000,
     });
     expect(aggregateOut({ param: 'm', masked: false, share_contributors: 8, contributors: 6, median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null }, [], 'fr')).toMatchObject({ median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null });
     expect(aggregateOut({ param: 'm', masked: false, share_contributors: 8, contributors: 6, median: 'x', share_adjusted_bp: 20000 }, [], 'fr')).toMatchObject({ median: null, share_adjusted_bp: null });
@@ -262,7 +263,7 @@ describe('execution rows (Execution_org, served as stored, x-impact.org_no_sums)
     expect(executionRowOut(xrow({ parcours: null }), DOC, 'fr').parcours_label).toBeNull();
     const legacy = { ...xrow(), farms: 6 } as ExecutionRowSnapshot;
     delete legacy.contributors;
-    expect(executionRowOut(legacy, null, 'fr')).toMatchObject({ masked: false, contributors: 6, parcours_label: 'p1' });
+    expect(executionRowOut(legacy, null, 'fr')).toMatchObject({ masked: false, contributors: 5, parcours_label: 'p1' });
   });
   it('masked, under 5 owners or unreadable stats: dimensions only', () => {
     const masked = { period: '2026-Q4', speculation: 'spec_a', parcours: 'p1', parcours_label: null, masked: true, contributors: null, stats: null };
@@ -286,6 +287,14 @@ describe('execution rows (Execution_org, served as stored, x-impact.org_no_sums)
     expect(statsOut({ ...STATS, grave_bp: 500, grave_contributors: 15 })).toMatchObject({ grave_bp: null, grave_contributors: 15 });
     expect(statsOut({ ...STATS, by_status_bp: 'x' })!.by_status_bp).toEqual({});
     expect(statsOut(null)).toBeNull();
+  });
+  it('owner counts coarsened to a multiple of 5 even when the snapshot is exact (review M3)', () => {
+    expect(statsOut({ ...STATS, on_time_contributors: 12, late_contributors: 9, share_contributors: 23, grave_contributors: 21 })).toMatchObject({
+      on_time_contributors: 10, late_contributors: 5, share_contributors: 20, grave_contributors: 20, critical_missed_bp: 500, grave_bp: 0,
+    });
+    // 19 owners: coarsened to 15, under the 20 of the shares in default
+    expect(statsOut({ ...STATS, share_contributors: 19 })).toMatchObject({ share_contributors: 15, critical_missed_bp: null, grave_bp: null });
+    expect(executionRowOut(xrow({ contributors: 13 }), null, 'fr').contributors).toBe(10);
   });
 });
 

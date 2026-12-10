@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
 import { Errors } from '../common/errors';
 import { preferredLang } from './parcours-labels';
@@ -20,6 +21,7 @@ export class OrgImpactQuery {
 export class OrgAdjustmentsQuery {
   @ApiProperty({ example: '2026-Q4' }) @IsString() @Matches(PERIOD) period: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Matches(SLUG) parcours?: string;
+  @ApiPropertyOptional({ description: 'Page suivante de by_farm : valeur de l en-tete X-Next-Cursor de la page precedente (500 fermes par page)' }) @IsOptional() @IsUUID() cursor?: string;
 }
 
 export class OrgMessagingQuery {
@@ -52,7 +54,7 @@ class LimitsDto {
 }
 
 class OrgBudgetMoneyDto {
-  @ApiProperty() @IsInt() @Min(0) amount_minor: number;
+  @ApiProperty() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER) amount_minor: number;
   @ApiProperty({ example: 'XAF' }) @IsString() @Matches(/^[A-Z]{3}$/) currency: string;
 }
 
@@ -86,8 +88,16 @@ export class ParcoursOrgController {
   @Get('organisations/:orgId/parcours-adjustments')
   @ApiOperation({ operationId: 'Adjustments_org', summary: 'Ajustements des membres : agreges (instantane), ou par ferme sous consentement et dans le farmer_scope d un agent' })
   @ApiHeader({ name: 'Accept-Language', required: false })
-  adjustments(@CurrentUser() u: AuthUser, @Param('orgId', uuid()) orgId: string, @Query() q: OrgAdjustmentsQuery, @Headers('accept-language') lang?: string) {
-    return this.svc.adjustments(u, orgId, q.period, q.parcours, preferredLang(lang));
+  async adjustments(
+    @CurrentUser() u: AuthUser,
+    @Param('orgId', uuid()) orgId: string,
+    @Query() q: OrgAdjustmentsQuery,
+    @Res({ passthrough: true }) res: Response,
+    @Headers('accept-language') lang?: string,
+  ) {
+    const { nextCursor, ...view } = await this.svc.adjustments(u, orgId, q.period, q.parcours, preferredLang(lang), q.cursor);
+    if (nextCursor) res.setHeader('X-Next-Cursor', nextCursor);
+    return view;
   }
 
   @Get('organisations/:orgId/parcours-messaging')

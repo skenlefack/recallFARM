@@ -4,7 +4,7 @@
  * only re-applies the published shape as a second line of defence: a value that breaks it (rate off the 500 bp grid, base under 5 owners)
  * is dropped to null, never shown; no absolute sum is ever copied (x-impact.org_no_sums).
  */
-import { backed } from './parcours-impact-view';
+import { backed, coarse } from './parcours-impact-view';
 import { parcoursLabel, type LabelDoc } from './parcours-labels';
 
 export interface ExecutionRowSnapshot {
@@ -44,7 +44,8 @@ const STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais',
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** A published rate: integer basis points on the 500 grid. */
 const rate = (v: unknown): number | null => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 10000 && (v as number) % 500 === 0 ? (v as number) : null);
-const owners = (v: unknown): number | null => (backed(v) ? v : null);
+/** Owner counts: rounded down to a multiple of 5, never under 5 (second line of defence even when DI-PARC-02 rounds, review M3). */
+const owners = (v: unknown): number | null => coarse(v);
 /** Shares of owners in default (critical_missed_bp, grave_bp) need 20 owners of their base (x-impact.org_sensitive_min). */
 export const SENSITIVE_MIN = 20;
 const sensitive = (base: number | null): boolean => base !== null && base >= SENSITIVE_MIN;
@@ -86,5 +87,5 @@ export function executionRowOut(row: ExecutionRowSnapshot, doc: LabelDoc | null,
   const stats = row.masked || !backed(n) ? null : statsOut(row.stats);
   const dims = { period: row.period, speculation: row.speculation, parcours: row.parcours };
   if (!stats) return { ...dims, parcours_label: null, masked: true, contributors: null, stats: null };
-  return { ...dims, parcours_label: row.parcours === null ? null : parcoursLabel(doc, row.parcours, lang), masked: false, contributors: n as number, stats };
+  return { ...dims, parcours_label: row.parcours === null ? null : parcoursLabel(doc, row.parcours, lang), masked: false, contributors: coarse(n), stats };
 }

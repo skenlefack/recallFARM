@@ -176,7 +176,14 @@ beforeAll(async () => {
   const parcoursId = randomUUID();
   versionId = randomUUID();
   await db.query(`INSERT INTO parcours (id, code, level, speculation, subject_type, mode, title) VALUES ($1, 'mini', 'global', 'volaille', 'batch', 'nouveau', 'Parcours mini')`, [parcoursId]);
-  await db.query(`INSERT INTO parcours_versions (id, parcours_id, version, content, editors) VALUES ($1, $2, '1.0.0', $3, '{}')`, [versionId, parcoursId, JSON.stringify(mini)]);
+  // published version (labels are read from a published version only, review F3), and a newer draft whose title must never leak
+  await db.query(
+    `INSERT INTO parcours_versions (id, parcours_id, version, status, content, editors, content_hash, attestation, published_at)
+     VALUES ($1, $2, '1.0.0', 'publie', $3, '{}', $4, '{}'::jsonb, now())`,
+    [versionId, parcoursId, JSON.stringify(mini), 'a'.repeat(64)],
+  );
+  const draft = { ...mini, version: '1.1.0', i18n: { fr: { t: 'Brouillon secret' }, en: { t: 'Secret draft' } } };
+  await db.query(`INSERT INTO parcours_versions (id, parcours_id, version, content, editors) VALUES ($1, $2, '1.1.0', $3, '{}')`, [randomUUID(), parcoursId, JSON.stringify(draft)]);
 }, 240000);
 afterAll(async () => {
   await app?.close();
@@ -226,6 +233,8 @@ describe('Impact_org : lecture des instantanes, k >= 5 (SEC-PARC-31, 32, F6)', (
     expect(JSON.stringify(c)).not.toMatch(/"(total|by_status|critical_missed|grave|adjusted|farms)"/);
     const en = await impact(org, admin.auth, 'en-GB,fr;q=0.5').expect(200);
     expect(faible(en.body.cells).parcours_label).toBe('Mini path');
+    // labels from the published version only, never from a newer draft (review F3)
+    expect(JSON.stringify([fr.body, en.body])).not.toMatch(/Brouillon secret|Secret draft/);
     // the other classes are always present, masked
     expect(fr.body.cells.filter((x: { parcours: string; masked: boolean }) => x.parcours === 'mini' && x.masked)).toHaveLength(2);
   });
@@ -419,6 +428,81 @@ describe('Adjustments_org : par ferme sous consentement, farmer_scope, jamais de
     const other = await newOrg();
     await http.get(`/v1/organisations/${other}/parcours-adjustments`).query({ period: PERIOD }).set(agent.auth).expect(404);
   });
+
+  const adjustments = (org: string, auth: Record<string, string>, q: Record<string, string> = {}) =>
+    http.get(`/v1/organisations/${org}/parcours-adjustments`).query({ period: PERIOD, ...q }).set(auth);
+  const ids = (body: { by_farm: Array<{ farm_id: string }> }) => body.by_farm.map((f) => f.farm_id).sort();
+
+  it('revue F7 : consentement retire puis proprietaire retire de la Structure : absents de by_farm, au prochain appel', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 3, { journal });
+    const admin = await member(org, 'admin');
+    expect(ids((await adjustments(org, admin.auth).expect(200)).body)).toEqual(fs.map((f) => f.farm).sort());
+    await db.query(
+      `INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, revoked_at, created_at) VALUES ($1, $2, 'partage_organisation', false, 'v1', now(), now() + interval '1 second')`,
+      [fs[0].user, org],
+    );
+    expect(ids((await adjustments(org, admin.auth).expect(200)).body)).toEqual([fs[1].farm, fs[2].farm].sort());
+    await db.query(`UPDATE memberships SET status = 'retire' WHERE user_id = $1 AND organisation_id = $2`, [fs[1].user, org]);
+    expect(ids((await adjustments(org, admin.auth).expect(200)).body)).toEqual([fs[2].farm]);
+  });
+
+  it('revue F7 et F1 : agent avec farmer_scope nul ou vide = aucune ferme, jamais l agregat ; veterinaire = 403 PARC-ROLE', async () => {
+    const org = await newOrg();
+    await farmers(org, 3, { journal });
+    const agent = await member(org, 'agent');
+    await db.query(`UPDATE memberships SET farmer_scope = 'null'::jsonb WHERE user_id = $1`, [agent.id]);
+    const r = await adjustments(org, agent.auth).expect(200);
+    conform(r.body, 'OrgAdjustmentsView');
+    expect(r.body).toMatchObject({ aggregate: [], by_farm: [] });
+    await db.query(`UPDATE memberships SET farmer_scope = '[]'::jsonb WHERE user_id = $1`, [agent.id]);
+    expect((await adjustments(org, agent.auth).expect(200)).body.by_farm).toEqual([]);
+    const vet = await member(org, 'veterinaire');
+    expect((await adjustments(org, vet.auth).expect(403)).body.error.code).toBe('PARC-ROLE');
+  });
+
+  it('revue F5 : une ligne audit_log par lecture de by_farm (pas une par ferme), sans texte libre', async () => {
+    const org = await newOrg();
+    await farmers(org, 3, { journal });
+    const admin = await member(org, 'admin');
+    await adjustments(org, admin.auth, { parcours: 'mini' }).expect(200);
+    const rows = (await db.query(`SELECT action, actor_id, actor_role, diff FROM audit_log WHERE entity = 'organisation' AND entity_id = $1 AND action = 'access'`, [org])).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ actor_id: admin.id, actor_role: 'admin_structure', diff: { view: 'parcours-adjustments', period: PERIOD, parcours: 'mini', farms: 3, next_page: false } });
+    expect(JSON.stringify(rows[0])).not.toContain('Note privee');
+  });
+
+  it('revue M1 : volume, 505 fermes consentantes servies par pages de 500 avec curseur, sans doublon ni perte', async () => {
+    const org = await newOrg();
+    const admin = await member(org, 'admin');
+    const base = 10000000 + Math.floor(Math.random() * 80000000);
+    await db.query(
+      `WITH u AS (INSERT INTO users (phone) SELECT '+2376' || ($2::bigint + g)::text FROM generate_series(1, 505) g RETURNING id),
+            m AS (INSERT INTO memberships (user_id, organisation_id, role) SELECT id, $1, 'membre' FROM u RETURNING user_id),
+            c AS (INSERT INTO consents (user_id, organisation_id, scope, granted, text_version) SELECT user_id, $1, 'partage_organisation', true, 'v1' FROM m RETURNING user_id)
+       INSERT INTO farms (id, owner_id, name, organisation_id, speculations, country, currency) SELECT gen_random_uuid(), user_id, 'Ferme', $1, ARRAY['volaille'], 'CM', 'XAF' FROM c`,
+      [org, base],
+    );
+    await db.query(
+      `WITH b AS (INSERT INTO batches (id, farm_id, code, name, species, initial_count, current_count, mortality_total, start_date, status)
+                  SELECT gen_random_uuid(), f.id, 'B1', 'Bande 1', 'poulet', 100, 96, 4, $2, 'clos' FROM farms f WHERE f.organisation_id = $1 RETURNING id, farm_id)
+       INSERT INTO parcours_enrollments (id, farm_id, subject_type, subject_id, version_id, stamp, start_date, status, closed_on, close_reason)
+       SELECT gen_random_uuid(), b.farm_id, 'batch', b.id, $3, 'global:mini@1.0.0', $2, 'clos', $4, 'lot_vendu' FROM b`,
+      [org, START, versionId, CLOSED],
+    );
+    const t0 = Date.now();
+    const p1 = await adjustments(org, admin.auth).expect(200);
+    const cursor = p1.headers['x-next-cursor'];
+    expect(p1.body.by_farm).toHaveLength(500);
+    expect(cursor).toMatch(/^[0-9a-f-]{36}$/);
+    conform(p1.body, 'OrgAdjustmentsView');
+    const p2 = await adjustments(org, admin.auth, { cursor }).expect(200);
+    expect(p2.headers['x-next-cursor']).toBeUndefined();
+    expect(p2.body.by_farm).toHaveLength(5);
+    expect(new Set([...ids(p1.body), ...ids(p2.body)]).size).toBe(505);
+    expect(Date.now() - t0).toBeLessThan(30000);
+    await adjustments(org, admin.auth, { cursor: 'pas-un-uuid' }).expect(422);
+  }, 120000);
 });
 
 describe('OrgMessaging : plafonds P-12, brouillon du pack org, rien de publie (SEC-PARC-37, 42)', () => {
@@ -500,6 +584,33 @@ describe('OrgMessaging : plafonds P-12, brouillon du pack org, rien de publie (S
     // the studio still refuses its publication to the same admin when a review is required (four eyes)
     const pub = await http.post(`/v1/studio/versions/${v.id}/publish`).set(admin.auth).send({});
     expect(pub.status).toBeGreaterThanOrEqual(400);
+    expect(await published(org)).toBe(0);
+  });
+
+  it('revue F7 : PUT par agent, veterinaire, proprietaire ou membre de la meme Structure = 403 PARC-ROLE, rien ecrit', async () => {
+    const org = await newOrg();
+    for (const role of ['agent', 'veterinaire', 'proprietaire', 'membre']) {
+      const who = await member(org, role);
+      const r = await http.put(`/v1/organisations/${org}/parcours-messaging`).set(who.auth).send(body()).expect(403);
+      expect([role, r.body.error.code]).toEqual([role, 'PARC-ROLE']);
+    }
+    expect(await one(`SELECT count(*)::int AS n FROM param_packs WHERE scope_ref = $1`, [org])).toEqual({ n: 0 });
+    expect((await one(`SELECT settings FROM organisations WHERE id = $1`, [org])).settings).toEqual({});
+  });
+
+  it('revue F6 et F4 : budget au-dela de MAX_SAFE_INTEGER refuse ; brouillon impossible (version en revue) = budget remis tel quel', async () => {
+    const org = await newOrg();
+    const admin = await member(org, 'admin');
+    const big = await http.put(`/v1/organisations/${org}/parcours-messaging`).set(admin.auth).send(body({}, {}, { monthly_budget: { amount_minor: Number.MAX_SAFE_INTEGER + 2, currency: 'XAF' } })).expect(422);
+    expect(big.body.error.code).toBe('VALIDATION_ERROR');
+    await http.put(`/v1/organisations/${org}/parcours-messaging`).set(admin.auth).send(body({}, {}, { monthly_budget: { amount_minor: 5000, currency: 'XAF' } })).expect(200);
+    // the open version goes to review: the studio refuses any edit (RG-PAR-03), the budget must come back to 5000
+    await db.query(`UPDATE param_pack_versions v SET status = 'en_revue' FROM param_packs p WHERE p.id = v.pack_id AND p.scope_ref = $1`, [org]);
+    const r = await http.put(`/v1/organisations/${org}/parcours-messaging`).set(admin.auth).send(body({ external_per_farm_day: 2 }, {}, { monthly_budget: { amount_minor: 9000, currency: 'XAF' } }));
+    expect(r.status).toBe(422);
+    expect((await one(`SELECT settings FROM organisations WHERE id = $1`, [org])).settings).toEqual({ parcours_messaging_budget: { amount_minor: 5000, currency: 'XAF' } });
+    const trail = (await db.query(`SELECT diff FROM audit_log WHERE entity = 'organisation' AND entity_id = $1 AND action = 'update' ORDER BY id`, [org])).rows;
+    expect(trail).toHaveLength(3);
     expect(await published(org)).toBe(0);
   });
 
