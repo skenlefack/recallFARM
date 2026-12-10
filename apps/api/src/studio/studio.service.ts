@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'util';
 import { Injectable, Logger } from '@nestjs/common';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
+import { AuditService } from '../audit/audit.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser, hasPlatformRole } from '../common/auth';
 import { todayIn } from '../common/dates';
@@ -21,12 +22,15 @@ import { MetricsService } from '../metrics/metrics.service';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
+import { boundedPatch, contentHash, holdsRoleExplicitly, touchesHealthContent } from './studio-guards';
 import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, resolvableDoc, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 /** A rollback publishes a version already published once: its protocols were validated then. */
 const retiredRollback = (v: ParamPackVersion): boolean => v.status === 'retire';
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
+/** Expert attestation read at review time (expert_attestations, SEC-PARC-07). */
+type Attestation = { id: string; quality: string; scope: string; organisation_id: string | null; expires_on: string };
 const REVIEWER_ROLES = ['param_reviewer', 'referent_sanitaire', 'param_publisher'];
 
 function diseasesAct(resolved: ReturnType<typeof resolvePacks>, code: string): boolean {
@@ -65,6 +69,7 @@ export class StudioService {
     private readonly access: AccessService,
     private readonly reminders: RemindersService,
     private readonly metrics: MetricsService,
+    private readonly audit: AuditService,
   ) {
     // Reminder recomputation scheduled by a source pack published at startup (ADR-007, revue v8 M-2).
     this.params.onRecompute((protocols) => this.recomputeAffectedReminders(protocols));
@@ -83,8 +88,23 @@ export class StudioService {
     return { v, pack };
   }
 
-  /** Org admins may edit their organisation's pack (S09); platform roles edit everything else. */
-  private async assertCanAuthor(user: AuthUser, pack: ParamPack): Promise<void> {
+  /**
+   * Isolation between Structures (Q-PARC-SEC-12, SEC-PARC-02): the pack of an organisation exists only for the platform
+   * studio roles and the active members of that organisation. Anyone else gets the 404 of a missing [what] (same answer
+   * as an unknown id: no enumeration), before any other check and without writing anything. Base packs are not concerned.
+   */
+  private async assertVisible(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
+    if (pack.level !== 'org' || !pack.scope_ref) return;
+    if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
+    if (!(await this.access.membership(user, pack.scope_ref))) throw Errors.notFound(what);
+  }
+
+  /**
+   * Org admins may edit their organisation's pack (S09); platform roles edit everything else. Checked on EVERY write,
+   * the author's included (C-03, SEC-PARC-05): an author who lost the role or the membership edits nothing any more.
+   */
+  private async assertCanAuthor(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
+    await this.assertVisible(user, pack, what);
     if (hasPlatformRole(user, ...AUTHOR_ROLES)) return;
     if (pack.level === 'org' && pack.scope_ref) {
       await this.access.assertOrgAdmin(user, pack.scope_ref);
@@ -98,7 +118,8 @@ export class StudioService {
    * or the admin of the organisation: its own organisation's packs and the packs of the base (as GET /studio/packs lists them),
    * never the pack of another organisation.
    */
-  private async assertCanRead(user: AuthUser, pack: ParamPack): Promise<void> {
+  private async assertCanRead(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
+    await this.assertVisible(user, pack, what);
     if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
     if (pack.level === 'org' && pack.scope_ref) {
       await this.access.assertOrgAdmin(user, pack.scope_ref);
@@ -115,6 +136,54 @@ export class StudioService {
       [v.id],
     );
     return new Set([...(v.author_id ? [v.author_id] : []), ...rows.map((r) => r.actor_id)]);
+  }
+
+  /** Roles held by [user] on [pack] at this instant, for audit_log (SEC-PARC-16): platform roles + role in the Structure. */
+  private async roleAt(user: AuthUser, pack: ParamPack): Promise<string> {
+    const roles = [...user.platform_roles];
+    if (pack.level === 'org' && pack.scope_ref) {
+      const m = await this.access.membership(user, pack.scope_ref);
+      if (m) roles.push(`${m.role}_structure`);
+    }
+    return roles.join(',') || 'utilisateur';
+  }
+
+  /**
+   * One line of audit_log per studio action (C-04, SEC-PARC-16), in the transaction [m] of the action: actor, roles at
+   * this instant, Structure (scope_ref), pack, version, action and its hashes (and the bounded diff of an edit).
+   */
+  private async trail(m: EntityManager, user: AuthUser, pack: ParamPack, v: ParamPackVersion, action: 'create' | 'update', detail: Record<string, unknown>): Promise<void> {
+    await this.audit.record(
+      {
+        entity: 'param_pack_version',
+        entity_id: v.id,
+        action,
+        actor: user,
+        actor_role: await this.roleAt(user, pack),
+        diff: { pack: pack.code, level: pack.level, scope_ref: pack.scope_ref ?? null, version: v.version, ...detail },
+      },
+      m,
+    );
+  }
+
+  /**
+   * Active expert attestation of [user] covering [pack] today (C-01, SEC-PARC-07, 08): status `active`, not expired,
+   * verified by another person, platform scope or the Structure of an org pack. Never deduced from a platform role.
+   */
+  private async attestation(user: AuthUser, pack: ParamPack): Promise<Attestation | null> {
+    const rows: Attestation[] = await this.ds.query(
+      `SELECT id, quality, scope, organisation_id, expires_on::text AS expires_on FROM expert_attestations
+        WHERE user_id = $1 AND status = 'active' AND verified_by <> user_id AND expires_on >= $2::date
+          AND (scope = 'plateforme' OR (scope = 'organisation' AND $3::text IS NOT NULL AND organisation_id::text = $3::text))
+        ORDER BY (scope = 'plateforme') DESC, expires_on DESC LIMIT 1`,
+      [user.id, todayIn(), pack.level === 'org' ? pack.scope_ref : null],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Content as stored and signed: identity set by the server, `scope_ref` (Structure) included (C-05, SEC-PARC-18). */
+  private identity(content: Record<string, unknown>, pack: ParamPack, version: string): Record<string, unknown> {
+    return { ...content, pack: pack.code, version, level: pack.level, scope_ref: pack.scope_ref ?? null };
   }
 
   /** Org packs: review required when the pack or its organisation (settings.review_required) asks for it. */
@@ -160,7 +229,7 @@ export class StudioService {
 
   async versions(user: AuthUser, code: string) {
     const pack = await this.pack(code);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Pack');
     const list = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id }, order: { created_at: 'DESC' } });
     return list.map((v) => this.serialize(v, pack));
   }
@@ -188,7 +257,7 @@ export class StudioService {
 
   async get(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Version');
     const reviews: Array<Record<string, unknown>> = await this.ds.query(
       `SELECT r.*, u.full_name AS reviewer_name FROM param_reviews r LEFT JOIN users u ON u.id = r.reviewer_id WHERE r.version_id = $1 ORDER BY r.reviewed_at`,
       [id],
@@ -218,7 +287,7 @@ export class StudioService {
    */
   async createDraft(user: AuthUser, code: string, body: { version?: string; changelog?: string }) {
     const pack = await this.pack(code);
-    await this.assertCanAuthor(user, pack);
+    await this.assertCanAuthor(user, pack, 'Pack');
     const repo = this.ds.getRepository(ParamPackVersion);
     const all = (await repo.find({ where: { pack_id: pack.id } })).filter((v) => isPackVersion(v.version));
     const highest = (list: ParamPackVersion[]) => list.reduce<ParamPackVersion | null>((b, v) => (!b || compareSemver(v.version, b.version) > 0 ? v : b), null);
@@ -231,10 +300,13 @@ export class StudioService {
     if (compareSemver(version, top) <= 0) {
       throw Errors.validation({ version: `doit être supérieure à ${top} (versions de la base${source ? ` et source du dépôt ${source}` : ''})` });
     }
-    const content = { ...(base.content as Record<string, unknown>), version };
-    const v = await repo.save(
-      repo.create({ pack_id: pack.id, version, status: 'brouillon', content, requires: base.requires, changelog: body.changelog ?? null, author_id: user.id }),
-    );
+    const content = this.identity(base.content as Record<string, unknown>, pack, version);
+    const v = await this.ds.transaction(async (m) => {
+      const r = m.getRepository(ParamPackVersion);
+      const row = await r.save(r.create({ pack_id: pack.id, version, status: 'brouillon', content, requires: base.requires, changelog: body.changelog ?? null, author_id: user.id }));
+      await this.trail(m, user, pack, row, 'create', { studio_action: 'create', from_version: base.version, hash_before: null, hash_after: contentHash(content) });
+      return row;
+    });
     return this.serialize(v, pack, true);
   }
 
@@ -251,16 +323,21 @@ export class StudioService {
 
   async patch(user: AuthUser, id: string, body: { content: Record<string, unknown>; changelog?: string }) {
     const { v, pack } = await this.version(id);
+    // An authoring role of the pack (platform author roles, manager of the organisation of an org pack), checked for the
+    // author too (C-03), and before the status: a version of another Structure answers 404 whatever its status.
+    await this.assertCanAuthor(user, pack, 'Version');
     if (v.status !== 'brouillon') throw Errors.business('RG-PAR-03', 'Seul un brouillon est modifiable (contenu publié immuable)', { status: v.status });
-    // The author, or an authoring role of the pack (platform author roles, manager of the organisation of an org pack).
-    if (v.author_id !== user.id) await this.assertCanAuthor(user, pack);
-    v.content = { ...body.content, pack: pack.code, version: v.version, level: pack.level };
+    const before = v.content;
+    v.content = this.identity(body.content, pack, v.version);
     v.requires = (body.content.requires as Record<string, string>) ?? v.requires;
     if (body.changelog !== undefined) v.changelog = body.changelog;
+    const hashes = { hash_before: contentHash(before), hash_after: contentHash(v.content) };
     await this.ds.transaction(async (m) => {
       await m.getRepository(ParamPackVersion).save(v);
       // Every edit is journalled: its author becomes an editor of the version, excluded from its review and publication.
-      await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'edit', actor_id: user.id });
+      // The journal keeps WHAT changed (C-04): both hashes here, and the bounded RFC 6902 diff in audit_log.
+      await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'edit', actor_id: user.id, reason: JSON.stringify(hashes) });
+      await this.trail(m, user, pack, v, 'update', { studio_action: 'edit', ...hashes, ...boundedPatch(before, v.content) });
     });
     return this.serialize(v, pack, true);
   }
@@ -286,7 +363,7 @@ export class StudioService {
 
   async validate(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Version');
     const all = await this.params.publishedPacks();
     const published = all.map((p) => ({ pack: p.doc.pack, version: p.doc.version }));
     const doc = v.content as unknown as PackDoc;
@@ -335,7 +412,7 @@ export class StudioService {
   /** Runs the shared vectors with the draft in the stack + a protocol timeline simulation. */
   async test(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Version');
     // Vectors and simulations run on the readable objects; the schema run reports the others (revue v8-workflows M1).
     const doc = resolvableDoc(v.content as unknown as PackDoc);
     const { published, stacks } = await this.draftStacks(pack, doc);
@@ -442,7 +519,7 @@ export class StudioService {
 
   async simulateProtocol(user: AuthUser, body: { version_id: string; protocol_code: string; birth_or_start_date: string }) {
     const { v, pack } = await this.version(body.version_id);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Version');
     const doc = v.content as unknown as PackDoc;
     const resolved = resolvePacks((await this.draftStacks(pack, doc)).stacks[0].stackWith(doc));
     const p = getObject<Protocol>(resolved, 'vaccination_protocol', body.protocol_code);
@@ -482,21 +559,25 @@ export class StudioService {
 
   async submit(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
+    await this.assertCanAuthor(user, pack, 'Version'); // the author's role and scope too (C-03)
     if (v.status !== 'brouillon') throw Errors.business('RG-PAR-04', 'Seul un brouillon peut être soumis', { status: v.status });
-    if (v.author_id !== user.id) await this.assertCanAuthor(user, pack);
     const check = await this.validate(user, id);
     // An error that force_entities may lift is decided at publication (four eyes), not at submission.
     const blocking = check.errors.filter((e) => !(check.forcible ?? []).includes(e));
     if (blocking.length) throw Errors.business('RG-PAR-01', 'Le pack ne passe pas la validation', { errors: check.errors });
     v.status = 'en_revue';
-    await this.ds.getRepository(ParamPackVersion).save(v);
-    // Start of the review round: only approvals given after it count (revue v11 M1).
-    await this.ds.getRepository(ParamPublication).save({ version_id: v.id, action: 'submit', actor_id: user.id });
+    await this.ds.transaction(async (m) => {
+      await m.getRepository(ParamPackVersion).save(v);
+      // Start of the review round: only approvals given after it count (revue v11 M1).
+      await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'submit', actor_id: user.id });
+      await this.trail(m, user, pack, v, 'update', { studio_action: 'submit', content_hash: contentHash(v.content) });
+    });
     return this.serialize(v, pack);
   }
 
   async review(user: AuthUser, id: string, body: { decision: string; comments?: string }) {
     const { v, pack } = await this.version(id);
+    await this.assertVisible(user, pack, 'Version');
     // A retired version may be approved (status unchanged): approval of a forced rollback to it (ENGINES.md §4.5).
     const retired = v.status === 'retire' && body.decision === 'approuve';
     if (!['en_revue', 'teste'].includes(v.status) && !retired) throw Errors.business('RG-PAR-04', 'La version n’est pas en revue', { status: v.status });
@@ -506,20 +587,39 @@ export class StudioService {
     }
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgAdmin(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, ...REVIEWER_ROLES)) throw Errors.forbidden('Rôle param_reviewer requis');
-    const r = await this.ds.getRepository(ParamReview).save({ version_id: v.id, reviewer_id: user.id, decision: body.decision, comments: body.comments ?? null });
-    // RG-PAR-05: an approval given as `referent_sanitaire` is logged, publish() looks for it when a mandatory protocol changes.
-    if (body.decision === 'approuve' && hasPlatformRole(user, 'referent_sanitaire')) {
-      await this.ds.getRepository(ParamPublication).save({ version_id: v.id, action: 'referent_review', actor_id: user.id });
-    }
-    if (retired) {
-      // Recorded only: the version stays retired until a rollback restores it.
-    } else if (body.decision === 'refuse') {
-      v.status = 'brouillon';
-      await this.ds.getRepository(ParamPackVersion).save(v);
-    } else if (body.decision === 'approuve') {
-      v.status = 'teste'; // approved, ready to publish
-      await this.ds.getRepository(ParamPackVersion).save(v);
-    }
+    // RG-PAR-05 (C-01): an approval counts as the referent's only with the role `referent_sanitaire` held EXPLICITLY (never
+    // through platform_admin) AND an active expert attestation covering the pack, both read at this instant.
+    const referent = body.decision === 'approuve' && holdsRoleExplicitly(user, 'referent_sanitaire') ? await this.attestation(user, pack) : null;
+    const hash = contentHash(v.content);
+    const r = await this.ds.transaction(async (m) => {
+      const saved = await m.getRepository(ParamReview).save({ version_id: v.id, reviewer_id: user.id, decision: body.decision, comments: body.comments ?? null });
+      // The attestation held when approving is logged with the approved hash: publish() reads it, and a later withdrawal
+      // of the attestation does not erase the proof (SEC-PARC-07).
+      if (referent) {
+        await m.getRepository(ParamPublication).save({
+          version_id: v.id,
+          action: 'referent_review',
+          actor_id: user.id,
+          reason: JSON.stringify({ attestation_id: referent.id, quality: referent.quality, scope: referent.scope, organisation_id: referent.organisation_id, expires_on: referent.expires_on, content_hash: hash }),
+        });
+      }
+      if (retired) {
+        // Recorded only: the version stays retired until a rollback restores it.
+      } else if (body.decision === 'refuse') {
+        v.status = 'brouillon';
+        await m.getRepository(ParamPackVersion).save(v);
+      } else if (body.decision === 'approuve') {
+        v.status = 'teste'; // approved, ready to publish
+        await m.getRepository(ParamPackVersion).save(v);
+      }
+      await this.trail(m, user, pack, v, 'update', {
+        studio_action: 'review',
+        decision: body.decision,
+        content_hash: hash,
+        attestation: referent ? { id: referent.id, quality: referent.quality, scope: referent.scope } : null,
+      });
+      return saved;
+    });
     return { review: r, version: this.serialize(v, pack) };
   }
 
@@ -548,8 +648,38 @@ export class StudioService {
     return false;
   }
 
+  /**
+   * Does org version [v] add, change or remove health content (C-02: protocol, disease or health act, medicinal stock item,
+   * withdrawal period, antimicrobial...) compared to the highest published version of the same pack (or nothing)?
+   */
+  private async touchesHealth(v: ParamPackVersion, pack: ParamPack): Promise<boolean> {
+    const publishedSelf = await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } });
+    const current = publishedSelf.map((p) => p.content as unknown as PackDoc).sort((x, y) => compareSemver(y.version, x.version))[0] ?? null;
+    return touchesHealthContent(current, v.content as unknown as PackDoc);
+  }
+
+  /**
+   * Approval of the current round by a referent who wrote nothing of [v] (RG-PAR-05, C-01): only the `referent_review`
+   * lines written with an attestation count (the role and the attestation held when approving, not today's).
+   */
+  private async referentApproved(v: ParamPackVersion, editors: Set<string>): Promise<boolean> {
+    const approvals = await this.currentApprovals(v);
+    const rows = await this.ds.getRepository(ParamPublication).find({ where: { version_id: v.id, action: 'referent_review' } });
+    const attested = (reason: string | null): boolean => {
+      try {
+        return typeof (JSON.parse(reason ?? 'null') as { attestation_id?: unknown } | null)?.attestation_id === 'string';
+      } catch (e) {
+        this.logger.warn(`referent_review illisible (version ${v.id}) : ${(e as Error).message}`);
+        return false;
+      }
+    };
+    const referentIds = new Set(rows.filter((p) => attested(p.reason)).map((p) => p.actor_id));
+    return approvals.some((a) => a.decision === 'approuve' && !editors.has(a.reviewer_id) && referentIds.has(a.reviewer_id));
+  }
+
   async publish(user: AuthUser, id: string, body: { rollout_pct?: number; force_entities?: { reason: string } }) {
     const { v, pack } = await this.version(id);
+    await this.assertVisible(user, pack, 'Version');
     // RG-PAR-04 first: an author never publishes alone a global/filière/pays pack, nor an org pack whose review is required.
     const reviewRequired = HIGH_LEVELS.includes(pack.level) || (await this.reviewRequired(pack));
     const editors = await this.editors(v);
@@ -574,21 +704,28 @@ export class StudioService {
         );
       }
     }
-    // RG-PAR-05 (12 §7): a pack that changes a mandatory health protocol needs an approval given by a `referent_sanitaire`.
-    if (!retiredRollback(v) && (await this.touchesMandatoryProtocol(v, pack))) {
-      const approvals = await this.currentApprovals(v);
-      // The role is the one the reviewer held when approving (logged at review time), not the one held today.
-      const referentIds = new Set(
-        (await this.ds.getRepository(ParamPublication).find({ where: { version_id: v.id, action: 'referent_review' } })).map((p) => p.actor_id),
-      );
-      const referent = approvals.some((a) => a.decision === 'approuve' && !editors.has(a.reviewer_id) && referentIds.has(a.reviewer_id));
-      if (!referent) {
-        throw Errors.business('RG-PAR-05', 'Ce pack modifie un protocole sanitaire obligatoire : la validation d’un référent sanitaire (rôle referent_sanitaire) est requise');
+    // RG-PAR-05 (12 §7): a pack that changes a mandatory health protocol needs the approval of an attested referent.
+    // C-02: an org pack that touches any health content needs it too, even when its review is not required (no
+    // dispensation, no forcing: force_entities never lifts this error).
+    if (!retiredRollback(v)) {
+      const mandatory = await this.touchesMandatoryProtocol(v, pack);
+      const health = !mandatory && pack.level === 'org' && (await this.touchesHealth(v, pack));
+      if ((mandatory || health) && !(await this.referentApproved(v, editors))) {
+        throw Errors.business(
+          'RG-PAR-05',
+          mandatory
+            ? 'Ce pack modifie un protocole sanitaire obligatoire : la validation d’un référent sanitaire attesté (rôle referent_sanitaire et attestation d’expert active) est requise'
+            : 'Ce pack de Structure modifie un contenu sanitaire (protocole, traitement, antimicrobien, délai d’attente) : il doit être soumis et validé par un référent sanitaire attesté',
+        );
       }
     }
     const check = await this.validate(user, id);
     const force = await this.forceEntities(user, check, body.force_entities, v, await this.roundStart(v));
     const rolloutPct = body.rollout_pct !== undefined && body.rollout_pct < 100 ? body.rollout_pct : null;
+    // C-05: the signed content names its Structure (scope_ref), set by the server (a version proposed by the sources at
+    // startup does not carry it yet); a content signed for one Structure cannot be served as another's.
+    const content = v.content as Record<string, unknown>;
+    if (content.scope_ref !== (pack.scope_ref ?? null)) v.content = this.identity(content, pack, v.version);
     const { hash, signature } = this.keys.signPack(v.content);
     await this.ds.transaction(async (m) => {
       // Every version of the pack served before this publication (rollouts included): base of the recomputation scope.
@@ -605,6 +742,7 @@ export class StudioService {
       await m.getRepository(ParamPackVersion).save(v);
       await m.getRepository(ParamPublication).save({ version_id: v.id, action: rolloutPct === null ? 'publish' : 'rollout_change', actor_id: user.id, reason: rolloutPct === null ? null : `rollout ${rolloutPct}%` });
       if (force) await m.getRepository(ParamPublication).save({ version_id: v.id, action: 'force_entities', actor_id: user.id, reason: force });
+      await this.trail(m, user, pack, v, 'update', { studio_action: 'publish', content_hash: hash, rollout_pct: rolloutPct, forced: !!force });
       // Same scope and durable marker as a source publication at startup (revue v9 N-1, s-1).
       await this.params.scheduleRecompute(m, v.id, befores, v.content as unknown as PackDoc);
     });
@@ -663,6 +801,7 @@ export class StudioService {
 
   async rollback(user: AuthUser, code: string, body: { to_version: string; reason: string; force_entities?: { reason: string } }) {
     const pack = await this.pack(code);
+    await this.assertVisible(user, pack, 'Pack');
     if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, 'param_publisher')) await this.access.assertOrgAdmin(user, pack.scope_ref);
     else if (pack.level !== 'org' && !hasPlatformRole(user, 'param_publisher')) throw Errors.forbidden('Rôle param_publisher requis');
     const repo = this.ds.getRepository(ParamPackVersion);
@@ -699,6 +838,7 @@ export class StudioService {
       await m.getRepository(ParamPackVersion).save(target);
       await m.getRepository(ParamPublication).save({ version_id: target.id, action: 'rollback', actor_id: user.id, reason: body.reason });
       if (force) await m.getRepository(ParamPublication).save({ version_id: target.id, action: 'force_entities', actor_id: user.id, reason: force });
+      await this.trail(m, user, pack, target, 'update', { studio_action: 'rollback', content_hash: target.content_hash, forced: !!force });
       // Open reminders follow the restored version, like after a publication (same scope, same durable marker).
       if (befores.length) await this.params.scheduleRecompute(m, target.id, befores, target.content as unknown as PackDoc);
     });
@@ -774,7 +914,7 @@ export class StudioService {
 
   async diff(user: AuthUser, id: string) {
     const { v, pack } = await this.version(id);
-    await this.assertCanRead(user, pack);
+    await this.assertCanRead(user, pack, 'Version');
     // Base of the diff = the version served (same rule as ParamsService.pickVersions: highest semver outside rollout).
     const published = (await this.ds.getRepository(ParamPackVersion).find({ where: { pack_id: pack.id, status: 'publie' } }))
       .filter((p) => !p.rollout)

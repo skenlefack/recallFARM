@@ -435,6 +435,25 @@ Studio : un brouillon (`createDraft`) part de la version **servie** (plus haute 
 /v1/studio/versions/{id}` porte déjà tout le contenu, premier niveau compris). Le diff (`diffPacks`) montre les changements de
 `speculations`, `entities`, `timezone` et `phone`.
 
+Sécurité du studio (MP-PARC-05, `docs/security/modele-menace-parcours.md` C-01 à C-05) :
+- **Portée** : le pack `org` d'une Structure n'existe que pour les rôles studio de plateforme et les membres actifs de
+  cette Structure ; tout autre appelant reçoit le **404** d'une ressource inexistante, avant tout autre contrôle et sans
+  rien écrire (Q-PARC-SEC-12). Rôle et portée sont revérifiés à chaque écriture, pour l'auteur aussi (`PATCH`, soumission).
+- **Référent sanitaire (RG-PAR-05)** : une approbation ne compte comme celle d'un référent que si l'approbateur détient
+  **explicitement** `referent_sanitaire` (jamais par `platform_admin`) ET une attestation d'expert active à cet instant
+  (`expert_attestations` : `active`, non expirée, vérifiée par une autre personne, portée plateforme ou la Structure du pack).
+  La ligne `referent_review` garde l'attestation et l'empreinte du contenu approuvé ; un retrait ultérieur ne l'efface pas.
+- **Contenu sanitaire d'un pack `org`** : un pack de Structure qui ajoute, modifie ou retire un objet sanitaire exige
+  l'approbation d'un référent attesté, même sans `review_required`, sans forçage. Objet sanitaire (`studio-guards.ts`,
+  aucune espèce ni aucun pays) : `vaccination_protocol`, `disease`, `stock_item` de catégorie `medicament` ou `vaccin`, et
+  tout objet qui porte un champ `withdrawal*`, `antimicrobial*`, `antibiotic*`, `molecule*`, `active_substance*`, `dose*`,
+  `health_step*`, `biosecurity*` ou `treatment*`, à toute profondeur.
+- **Journal** : chaque action (création, édition, soumission, relecture, publication, retour arrière) écrit une ligne
+  `audit_log` (`entity = param_pack_version` ; rôles détenus, Structure, empreintes ; pour une édition, diff RFC 6902
+  borné à 64 Kio, au-delà sa taille seule). La ligne `edit` de `param_publications` garde les deux empreintes.
+- **Contenu signé** : le serveur pose `scope_ref` (`param_packs.scope_ref`, `null` pour un pack global ou filière) dans le
+  contenu des brouillons et le signe à la publication ; les versions déjà publiées ne changent pas (immuables).
+
 Recalcul après publication (`protocolsToRecompute`) : on compare les entités **effectives** avant et après, pour chaque pack
 filière servi et pour les filières de repli (§4.3) ; tout type dont l'espèce change (apparition et disparition comprises) →
 les protocoles servis de l'ancienne et de la nouvelle espèce. Un changement d'alias ou de `validity_rule` seul ne recalcule
