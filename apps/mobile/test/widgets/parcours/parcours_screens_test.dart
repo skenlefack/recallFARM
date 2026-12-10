@@ -246,9 +246,9 @@ void main() {
       await t.tap(find.text('OK'));
       await t.pumpAndSettle();
       expect(repo.calls, contains('preview:-:2026-12-20'));
-      // 20 déc. 2026 - 119 jours = 23 août 2026, donné par le dépôt (startFromTarget)
+      // 20 déc. 2026 - 10 jours = 10 déc. 2026, donné par le dépôt (startFromTarget)
       expect(find.textContaining('Le lot démarre le'), findsOneWidget);
-      expect(find.textContaining('23 août'), findsOneWidget);
+      expect(find.textContaining('10 déc.'), findsOneWidget);
       await t.enterText(find.byType(TextField), '40');
       await t.pump();
       await t.tap(find.text('Commencer le lot'));

@@ -56,7 +56,7 @@ class _PlanState extends ConsumerState<BatchPlanScreen> {
         task: t,
         today: p.today,
         onTap: t.isActionable ? () => _open(t) : null,
-        onMore: t.canPostpone || t.canCancel
+        onMore: t.canPostpone || (t.canCancel && !t.critical)
             ? () => showPostponeSheet(context, batchId: widget.batchId, task: t, today: p.today)
             : null,
       );

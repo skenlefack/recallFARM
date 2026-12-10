@@ -28,7 +28,7 @@ class PostponeSheet extends ConsumerStatefulWidget {
 }
 
 class _PostponeState extends ConsumerState<PostponeSheet> {
-  late bool _cancelTab = !t.canPostpone;
+  late bool _cancelTab = !t.canPostpone && _canCancel;
   String? _date;
   String? _reason;
   final _note = TextEditingController();
@@ -51,7 +51,8 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
       : postponeDates(from: t.postponeFrom!, to: t.postponeTo!, max: t.critical ? 4 : 2);
 
   List<ReasonOption> get _reasons {
-    final base = _cancelTab ? t.cancelReasons : t.postponeReasons;
+    // `erreur_de_saisie` sert au retrait d'une réalisation, jamais au report ni à l'annulation.
+    final base = (_cancelTab ? t.cancelReasons : t.postponeReasons).where((r) => r.code != 'erreur_de_saisie').toList();
     return [
       for (final r in base) ReasonOption(r.code, r.label.isNotEmpty ? r.label : context.tr('parcours_reason_${r.code}')),
       if (!base.any((r) => r.code == 'autre')) ReasonOption('autre', context.tr('parcours_reason_autre')),
