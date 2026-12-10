@@ -9,6 +9,7 @@ import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import '../version/version_gate.dart' show updateRequiredPath;
 import 'glyphs.dart';
+import 'top_bar_scope.dart';
 
 /// Pill button variants of the mock-ups.
 enum PillKind { lime, dark, outlineDark, outline, brand, amber, coral, outlineCoral }
@@ -219,11 +220,15 @@ class ScreenHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 8, 20, 4),
       child: Row(
         children: [
-          IconButton(
-            tooltip: context.tr(close ? 'close' : 'back'),
-            onPressed: onBack ?? () => Navigator.of(context).maybePop(),
-            icon: RfGlyph(close ? Glyph.close : Glyph.back, size: 24, color: color, strokeWidth: 1.6),
-          ),
+          // The global bar (D-16) already carries « back »: a plain back is not repeated; close / custom back stay.
+          if (close || onBack != null || !RfTopBarScope.hasBackIn(context))
+            IconButton(
+              tooltip: context.tr(close ? 'close' : 'back'),
+              onPressed: onBack ?? () => Navigator.of(context).maybePop(),
+              icon: RfGlyph(close ? Glyph.close : Glyph.back, size: 24, color: color, strokeWidth: 1.6),
+            )
+          else
+            const SizedBox(width: 12),
           const SizedBox(width: 4),
           Expanded(
             child: Column(

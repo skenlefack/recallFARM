@@ -172,7 +172,7 @@ class SettingsScreen extends ConsumerWidget {
                   PillButton(
                     label: context.tr('logout'),
                     kind: PillKind.outlineCoral,
-                    onPressed: () => _logout(context, ref),
+                    onPressed: () => logout(context, ref),
                   ),
                 ],
               ),
@@ -199,7 +199,7 @@ class SettingsScreen extends ConsumerWidget {
   /// Sign-out (revue B1): entries not accepted by the server are counted (pending + held while read-only). Held
   /// entries are erased only after an explicit confirmation ([AppSession.signOutDiscardingHeld]); the rights are
   /// erased only after a successful sign-out (a refused sign-out keeps the session and its rights).
-  Future<void> _logout(BuildContext context, WidgetRef ref) async {
+  static Future<void> logout(BuildContext context, WidgetRef ref) async {
     final session = ref.read(sessionProvider);
     final ent = ref.read(entitlementsProvider);
     final sync = ref.read(syncEngineProvider);
@@ -234,7 +234,7 @@ class SettingsScreen extends ConsumerWidget {
     router.go('/onboarding/speculation');
   }
 
-  Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held, int stuck = 0}) =>
+  static Future<bool?> _confirmLogout(BuildContext context, {required int pending, required int held, int stuck = 0}) =>
       showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(

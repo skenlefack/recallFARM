@@ -12,6 +12,7 @@ import 'core/router/app_router.dart';
 import 'core/sync/sync_engine.dart';
 import 'core/theme/app_theme.dart';
 import 'core/util/format.dart';
+import 'features/shell/top_bar_frame.dart';
 
 class RecallFarmApp extends ConsumerStatefulWidget {
   const RecallFarmApp({super.key});
@@ -24,6 +25,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
   final _rootKey = GlobalKey<NavigatorState>(debugLabel: 'root');
   final _messengerKey = GlobalKey<ScaffoldMessengerState>(debugLabel: 'messenger');
   int _shownRevocation = 0;
+  final _modals = RfModalObserver();
   late final GoRouter _router;
   StreamSubscription<String>? _tapSub;
   Timer? _debounce;
@@ -32,7 +34,7 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
   void initState() {
     super.initState();
     final session = ref.read(sessionProvider);
-    _router = buildRouter(session, _rootKey);
+    _router = buildRouter(session, _rootKey, observers: [_modals]);
     _tapSub = ref.read(notificationServiceProvider).taps.listen((route) {
       if (session.farmId != null) _router.push(route);
     });
@@ -114,7 +116,15 @@ class _RecallFarmAppState extends ConsumerState<RecallFarmApp> {
         // Accessibility: honour text scaling up to 1.3 (layouts are tested at 360×640).
         final mq = MediaQuery.of(context);
         final scaler = mq.textScaler.clamp(minScaleFactor: 1.0, maxScaleFactor: 1.3);
-        return MediaQuery(data: mq.copyWith(textScaler: scaler), child: child ?? const SizedBox.shrink());
+        return MediaQuery(
+          data: mq.copyWith(textScaler: scaler),
+          child: RfTopBarFrame(
+            router: _router,
+            navigatorKey: _rootKey,
+            modalObserver: _modals,
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
       },
     );
   }
