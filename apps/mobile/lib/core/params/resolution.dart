@@ -451,8 +451,9 @@ class Resolver {
   static bool _isCodedList(Object? v) =>
       v is List && v.every((x) => x is Map && x['code'] is String);
 
-  /// Equality of two JSON values as `JSON.stringify(a) === JSON.stringify(b)` in resolution.ts: numbers by value
-  /// (7 and 7.0 are the same JSON number), lists in order, objects with the same keys in the same order.
+  /// Structural equality of two JSON values (ENGINES §1 (g), R-BB01-03): numbers by value (7 and 7.0 are the same JSON
+  /// number), lists in order, objects with the same keys whatever their order (jsonb reorders keys), recursively. Never
+  /// a raw serialisation.
   static bool _sameJson(Object? a, Object? b) {
     if (a is num && b is num) return a == b;
     if (a is List && b is List) {
@@ -464,10 +465,8 @@ class Resolver {
     }
     if (a is Map && b is Map) {
       if (a.length != b.length) return false;
-      final ka = a.keys.toList();
-      final kb = b.keys.toList();
-      for (var i = 0; i < ka.length; i++) {
-        if (ka[i] != kb[i] || !_sameJson(a[ka[i]], b[kb[i]])) return false;
+      for (final k in a.keys) {
+        if (!b.containsKey(k) || !_sameJson(a[k], b[k])) return false;
       }
       return true;
     }
