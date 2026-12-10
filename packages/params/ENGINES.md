@@ -998,7 +998,8 @@ d'un coup des fenetres encore ouvertes (elles deviennent `non_realisee`) : l'ecr
 `start_events`.
 
 ### 9.4 bis `previewStartDate(doc, ctx, journal, candidate)`
-`candidate` = `{ date, at, received_at? }`. Rend `{ ok, accepted, reason?, closing }` : refus que le journal donnerait a
+`candidate` = `{ date, at, received_at? }` (deplacement) ou `{ revert: <id d'une entree start_date>, at, received_at? }`
+(retour arriere d'un deplacement, qui peut aussi fermer des fenetres ; refus `revert_invalide` annonce). Rend `{ ok, accepted, reason?, closing }` : refus que le journal donnerait a
 cette entree (`accepted: false`, `reason`), sinon la liste des occurrences ouvertes a la date d'effet qui seraient
 `non_realisee` apres le deplacement (`{ key, due_date_before, due_date_after, critical }`, ordre de la generation).
 Aucun effet. Vecteurs `start_preview`.

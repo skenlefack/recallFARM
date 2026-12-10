@@ -1046,7 +1046,10 @@ export function withdrawalUntil(actDate, productDays, floorDays) {
 export function previewStartDate(doc, ctx, journal, candidate) {
   const j = Array.isArray(journal) ? journal : [];
   const a1 = applyFarmAdjustments(doc, ctx, j); if (!a1.ok) return a1;
-  const entry = { ...(isObj(candidate) ? candidate : {}), id: '__apercu', type: 'start_date' };
+  // Candidat : { date, at, received_at? } (deplacement) ou { revert: <id d'une entree start_date>, at, received_at? } (retour
+  // arriere d'un deplacement, qui peut aussi fermer des fenetres : contre-relecture du moteur Dart (3)).
+  const c = isObj(candidate) ? candidate : {};
+  const entry = isStr(c.revert) ? { id: '__apercu', type: 'revert', target: c.revert, at: c.at, received_at: c.received_at } : { ...c, id: '__apercu', type: 'start_date' };
   const a2 = applyFarmAdjustments(doc, ctx, [...j, entry]);
   const rej = a2.rejected.find((r) => r.id === '__apercu');
   if (rej) return { ok: true, accepted: false, reason: rej.reason, closing: [] };
