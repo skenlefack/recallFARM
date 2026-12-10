@@ -174,6 +174,23 @@ const FARM_CHILD_TABLES = [
 /** Hard-deletes farms and everything attached to them (test leftovers only). */
 async function purgeFarms(ds: DataSource, farmIds: string[]): Promise<void> {
   if (!farmIds.length) return;
+  // Journeys (ADR-023): the journals (adjustments, task logs) are append only and never deleted by the application role, so a farm that has one is
+  // CLOSED (deleted, anonymised) instead of removed; the others lose their enrollments and baselines before the farm (foreign keys).
+  const journals: Array<{ farm_id: string }> = await ds.query(
+    `SELECT farm_id FROM parcours_adjustments WHERE farm_id = ANY($1) UNION SELECT farm_id FROM parcours_task_logs WHERE farm_id = ANY($1)`,
+    [farmIds],
+  );
+  const closed = new Set(journals.map((j) => j.farm_id));
+  if (closed.size) {
+    await ds.query(`UPDATE farms SET name = 'Exploitation supprimee', manager_name = NULL, locality = NULL, organisation_id = NULL, deleted_at = COALESCE(deleted_at, now()) WHERE id = ANY($1)`, [[...closed]]);
+    await ds.query(`UPDATE parcours_enrollments SET deleted_at = COALESCE(deleted_at, now()) WHERE farm_id = ANY($1)`, [[...closed]]);
+  }
+  farmIds = farmIds.filter((id) => !closed.has(id));
+  if (!farmIds.length) return;
+  for (const t of ['parcours_enrollments', 'farm_baselines']) {
+    if (t === 'parcours_enrollments') await ds.query(`UPDATE parcours_enrollments SET parent_enrollment_id = NULL WHERE farm_id = ANY($1)`, [farmIds]);
+    await ds.query(`DELETE FROM ${t} WHERE farm_id = ANY($1)`, [farmIds]);
+  }
   for (const t of FARM_CHILD_TABLES) {
     if (t === 'telemetry') await ds.query(`DELETE FROM telemetry WHERE device_id IN (SELECT id FROM devices WHERE farm_id = ANY($1))`, [farmIds]);
     else await ds.query(`DELETE FROM ${t} WHERE farm_id = ANY($1)`, [farmIds]);
