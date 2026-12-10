@@ -357,6 +357,17 @@ export function resolveParcours(globalDoc, overlay) {
         const gw = g.window ?? { before_days: 0, after_days: 0 }; const rw = isObj(r.window) ? r.window : { before_days: 0, after_days: 0 };
         if (!(rw.before_days <= gw.before_days && rw.after_days <= gw.after_days)) { restore(r, g, 'window'); rejected.push({ property: `${list}.${g.code}.window`, reason: 'desserrement' }); }
         if (isInt(g.late_limit_days) && !(isInt(r.late_limit_days) && r.late_limit_days <= g.late_limit_days)) { r.late_limit_days = g.late_limit_days; rejected.push({ property: `${list}.${g.code}.late_limit_days`, reason: 'desserrement' }); }
+        // Revue du moteur S6 : aucun desserrement temporel d'un element protege. La maladie ne change jamais ; la periode ne
+        // s'allonge jamais ; le jour, le decalage et la plage ne bougent que sous une politique `bornee` explicite du global
+        // (deja appliquee par §1), jamais sous `libre` ou sans politique.
+        if (own(g, 'disease') && r.disease !== g.disease) { restore(r, g, 'disease'); rejected.push({ property: `${list}.${g.code}.disease`, reason: 'desserrement' }); }
+        if (isInt(g.every_days) && !(isInt(r.every_days) && r.every_days <= g.every_days)) { restore(r, g, 'every_days'); rejected.push({ property: `${list}.${g.code}.every_days`, reason: 'desserrement' }); }
+        for (const f of ['day', 'day_param', 'offset_days', 'from_day', 'to_day']) {
+          if (canon(r[f]) === canon(g[f])) continue;
+          const pf = own(ov, `${list}.${f}`) ? ov[`${list}.${f}`] : pol(f);
+          if (isObj(pf) && pf.policy === 'bornee') continue;
+          restore(r, g, f); rejected.push({ property: `${list}.${g.code}.${f}`, reason: 'desserrement' });
+        }
       }
     }
   }
@@ -795,7 +806,10 @@ export function remapEntries(oldDoc, newDoc, enr, adjOld, adjNew, entries, switc
     if (k === undefined) { if (!orphans.includes(e.key)) orphans.push(e.key); continue; }
     out.push(k === e.key ? e : { ...e, key: k, previous_key: e.key });
   }
-  return { ok: true, entries: out, orphans };
+  // Les entrees orphelines ne sont PAS dans `entries` (elles ne doivent compter pour aucune occurrence) ; elles sont rendues
+  // a part, intactes, dans `orphan_entries` (jamais supprimees).
+  const orphanEntries = (Array.isArray(entries) ? entries : []).filter((e) => isObj(e) && instantKey(e.at) !== null && instantKey(e.at) < sw && newKey.get(oldDay.get(e.key)) === undefined);
+  return { ok: true, entries: out, orphans, orphan_entries: orphanEntries };
 }
 
 // ---- §9.7 Protocole sanitaire pour le moteur de rappels (§2) ----------------------------------------------------------

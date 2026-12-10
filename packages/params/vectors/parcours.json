@@ -5766,6 +5766,288 @@
    }
   },
   {
+   "name": "S6 sans politique : decalage d une etape sanitaire refuse",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 6,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "health_steps.s1.offset_days",
+      "reason": "desserrement"
+     }
+    ],
+    "step": {
+     "s1": {
+      "offset_days": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 : decalage d une etape sous politique bornee explicite du global : accepte dans la borne",
+   "global": "mini",
+   "global_patch": {
+    "override": {
+     "phases": {
+      "policy": "verrouillee"
+     },
+     "tasks": {
+      "policy": "ajout_seulement"
+     },
+     "tasks.critical": {
+      "policy": "verrouillee"
+     },
+     "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+     },
+     "health_steps": {
+      "policy": "ajout_seulement"
+     },
+     "health_steps.disease": {
+      "policy": "verrouillee"
+     },
+     "params": {
+      "policy": "ajout_seulement"
+     },
+     "params.min": {
+      "policy": "verrouillee"
+     },
+     "params.max": {
+      "policy": "verrouillee"
+     },
+     "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+     }
+    }
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "offset_days": 5
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [],
+    "step": {
+     "s1": {
+      "offset_days": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 sans politique : maladie d une etape changee refusee",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d2",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "health_steps.s1.disease",
+      "reason": "desserrement"
+     }
+    ],
+    "step": {
+     "s1": {
+      "disease": "d1"
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 sans politique : periode d une tache critique allongee refusee, tache critique retiree restauree",
+   "global": "mini",
+   "global_patch": {
+    "override": null,
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": true
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "tasks": [
+     {
+      "code": "t_rec",
+      "every_days": 6,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": true
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "tasks.t_crit",
+      "reason": "desserrement"
+     },
+     {
+      "property": "tasks.t_rec.every_days",
+      "reason": "desserrement"
+     }
+    ],
+    "task": {
+     "t_rec": {
+      "every_days": 3
+     }
+    }
+   }
+  },
+  {
    "name": "B1 sans politique : etape sanitaire (critique par defaut) passee a critical false refusee",
    "global": "mini",
    "global_patch": {
@@ -6360,6 +6642,9 @@
     "ok": true,
     "orphans": [
      "t_daily#1"
+    ],
+    "orphan_entry_ids": [
+     "e2"
     ],
     "entries": [
      {

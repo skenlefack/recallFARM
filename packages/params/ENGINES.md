@@ -926,6 +926,10 @@ intrants, objets `kpi`, especes, sources) sont des controles du studio (§9.14),
     `values` qui s'elargit -> valeur du global restauree ; parametre `sanitary` ou fige retire -> restaure ; defaut
     ramene dans les bornes (ou au defaut du global pour un `choice`). Les bornes `by_currency` d'un prix ne sont pas
     controlees ici (aucun enjeu sanitaire ; le studio avertit).
+  - **aucun desserrement temporel** d'un element protege conserve (revue du moteur S6) : `disease` ne change jamais ;
+    `every_days` ne s'allonge jamais ; `day`, `day_param`, `offset_days`, `from_day`, `to_day` ne changent que sous une
+    politique `bornee` explicite du global (`<liste>.<champ>`, sinon `<champ>`), deja appliquee par §1 ; sous `libre` ou
+    sans politique, valeur du global restauree.
   Chaque restauration donne `{ property: <liste>.<code>[.<champ>], reason: desserrement }`, dans l'ordre : `tasks`,
   `health_steps`, `biosecurity`, puis `params`, chacun dans l'ordre du global. Une liste sans politique est remplacee en
   entier par la surcharge (§1, etape 6) : les elements non proteges absents disparaissent, les proteges reviennent.
@@ -1035,7 +1039,9 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    Autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
    celle dont l'`id` est le plus grand (ordre des unites de code) : le resultat ne depend pas de l'ordre des lignes ni de
    la liste. Une entree invalide ne masque jamais une entree valide anterieure.
-6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,
+6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (au serveur, `window_snapshot` est
+   TOUJOURS celui que le serveur a recalcule a la reception et ecrit a la place de celui du client, contrat
+   `TaskEntryDto.window_snapshot` ; un e2e verifie qu'une valeur forgee par le client est remplacee) (statut fige a la realisation,
    SEC-PARC-39), sinon fenetre courante ; `ecart_jours` = 0 dans la fenetre, negatif avant, positif apres ;
    `realisee_dans_les_delais` si 0, sinon `realisee_hors_delais`, puis `non_realisee` + `trop_tard: true` si
    `ecart_jours > late_limit_days` (taches ET etapes sanitaires, revue v2 point 2). `annule` -> `annulee` (+ `reason`). `reporte` -> echeance `new_date`, meme largeur de
@@ -1057,7 +1063,8 @@ Quand un lot passe a une nouvelle version (`proposee` acceptee ou `imposee_sanit
 `switched_at` portent des cles de l'ancienne version : chacune est rattachee a l'occurrence de la nouvelle version de
 **meme code et meme jour du parcours** (nouvelle `key`, `previous_key` garde) ; sans correspondance, elle devient
 orpheline (`orphans`, jamais supprimee, jamais rattachee a une autre occurrence). Les entrees posterieures sont gardees
-telles quelles. Le serveur enregistre `switched_at` sur l'inscription ; le mobile applique la meme regle (vecteurs
+telles quelles. Les entrees orphelines ne sont **pas** dans `entries` (elles ne comptent pour aucune occurrence) : elles sont
+rendues a part, intactes, dans `orphan_entries` (revue du moteur S6). Le serveur enregistre `switched_at` sur l'inscription ; le mobile applique la meme regle (vecteurs
 `remap`, revue v2 point 16).
 
 ### 9.7 `healthProtocol(doc, diseases)`

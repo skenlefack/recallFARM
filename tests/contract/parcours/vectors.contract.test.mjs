@@ -183,6 +183,7 @@ test('point 16 : bascule de version, rattachement des realisations par code et j
     const r = O.remapEntries(oldDoc, newDoc, c.enrollment, O.applyFarmAdjustments(oldDoc, ctx, []), O.applyFarmAdjustments(newDoc, ctx, []), c.entries, c.switched_at);
     assert.equal(r.ok, c.expected.ok, c.name);
     assert.deepEqual(r.orphans, c.expected.orphans, `${c.name} : orphelines`);
+    if (c.expected.orphan_entry_ids) assert.deepEqual(r.orphan_entries.map((e) => e.id), c.expected.orphan_entry_ids, `${c.name} : entrees orphelines rendues a part`);
     assert.equal(r.entries.length, c.expected.entries.length, `${c.name} : nombre`);
     c.expected.entries.forEach((e, i) => subset(r.entries[i], e, `${c.name} [${i}]`));
   }
