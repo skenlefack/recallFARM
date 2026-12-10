@@ -52,6 +52,7 @@ export type ParcoursErrorCode =
   | 'step_duplicate'
   | 'step_disease_invalid'
   | 'step_offset_invalid'
+  | 'step_day_param_invalid'
   | 'step_window_invalid'
   | 'params_invalid'
   | 'param_invalid'
@@ -149,6 +150,8 @@ export interface ParcoursTask {
   phase?: string | null;
   day?: number | null;
   day_param?: string | null;
+  /** Day = value of `day_param` + this offset (integer, default 0). */
+  day_param_offset?: number | null;
   every_days?: number | null;
   from_day?: number | null;
   to_day?: number | null;
@@ -165,7 +168,10 @@ export interface ParcoursTask {
 export interface ParcoursStep {
   code: string;
   disease: string;
-  offset_days: number;
+  /** Either `offset_days`, or `day_param` (+ `day_param_offset`). */
+  offset_days?: number | null;
+  day_param?: string | null;
+  day_param_offset?: number | null;
   window?: ParcoursWindow | null;
   late_limit_days?: number | null;
   critical?: boolean;
@@ -507,14 +513,18 @@ function analyse(doc: unknown): ParcoursIssue[] {
       const hasDay = has(t.day);
       const hasParam = has(t.day_param);
       const hasEvery = has(t.every_days);
-      if (Number(hasDay) + Number(hasParam) + Number(hasEvery) !== 1 || (!hasEvery && (has(t.from_day) || has(t.to_day)))) e(at, 'task_schedule');
+      const hasOffset = has(t.day_param_offset);
+      if (Number(hasDay) + Number(hasParam) + Number(hasEvery) !== 1 || (!hasEvery && (has(t.from_day) || has(t.to_day))) || (hasOffset && !hasParam)) e(at, 'task_schedule');
       else if (hasDay) {
         if (!isInt(t.day) || t.day < first || t.day > last) e(`${at}.day`, 'task_day_invalid');
         else if (phase && (t.day < phase.from || t.day > phase.to)) e(`${at}.day`, 'task_day_outside_phase');
       } else if (hasParam) {
+        // Day = value of the parameter + day_param_offset (integer, default 0): every allowed value must give a day of the
+        // path (and of the phase).
         const p = validParams.get(t.day_param);
-        if (!p || p.type !== 'integer' || p.min < first || p.max > last) e(`${at}.day_param`, 'task_day_param_invalid');
-        else if (phase && (p.min < phase.from || p.max > phase.to)) e(`${at}.day_param`, 'task_day_outside_phase');
+        const off = hasOffset ? t.day_param_offset : 0;
+        if (!p || p.type !== 'integer' || !isInt(off) || p.min + off < first || p.max + off > last) e(`${at}.day_param`, 'task_day_param_invalid');
+        else if (phase && (p.min + off < phase.from || p.max + off > phase.to)) e(`${at}.day_param`, 'task_day_outside_phase');
       } else {
         if (!isInt(t.every_days) || t.every_days < 1 || t.every_days > 365) e(`${at}.every_days`, 'task_every_invalid');
         const from = has(t.from_day) ? t.from_day : phase ? phase.from : first;
@@ -554,7 +564,11 @@ function analyse(doc: unknown): ParcoursIssue[] {
       if (codes.has(s.code)) return e(`${at}.code`, 'step_duplicate');
       codes.add(s.code);
       if (!isStr(s.disease) || !SNAKE.test(s.disease)) e(`${at}.disease`, 'step_disease_invalid');
-      if (!isInt(s.offset_days) || s.offset_days < first || s.offset_days > last) e(`${at}.offset_days`, 'step_offset_invalid');
+      if (has(s.day_param)) {
+        const sp = validParams.get(s.day_param);
+        const off = has(s.day_param_offset) ? s.day_param_offset : 0;
+        if (has(s.offset_days) || !sp || sp.type !== 'integer' || !isInt(off) || sp.min + off < first || sp.max + off > last) e(`${at}.day_param`, 'step_day_param_invalid');
+      } else if (has(s.day_param_offset) || !isInt(s.offset_days) || s.offset_days < first || s.offset_days > last) e(`${at}.offset_days`, 'step_offset_invalid');
       if (has(s.window) && !inWindow(s.window, 365)) e(`${at}.window`, 'step_window_invalid');
     });
 
@@ -721,7 +735,7 @@ export function parcoursRangeSatisfied(v: unknown, range: unknown): boolean {
 }
 
 /** Timing fields of a protected task or step: they only move under an explicit `bornee` policy (S6). */
-const TIMING_FIELDS = ['day', 'day_param', 'offset_days', 'from_day', 'to_day'];
+const TIMING_FIELDS = ['day', 'day_param', 'day_param_offset', 'offset_days', 'from_day', 'to_day'];
 const windowGuarded = (t: Raw): boolean => t.critical === true || t.sanitary === true;
 const codedList = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
@@ -1450,6 +1464,16 @@ interface RawOcc {
   start_frozen: boolean;
 }
 
+/**
+ * Day of a `day_param` task or step: adjusted value (defensive: an integer within [min, max] of the parameter, else its
+ * default) + `day_param_offset` (default 0).
+ */
+function paramDay(doc: ParcoursDoc, values: unknown, code: string, offset: unknown): number {
+  const p = doc.params!.find((x) => x.code === code)!;
+  const v = isObj(values) ? values[code] : undefined;
+  return (isInt(v) && v >= p.min! && v <= p.max! ? v : (p.default as number)) + (isInt(offset) ? offset : 0);
+}
+
 /** A readable window (0..365 days on each side). */
 const okWindow = (w: unknown): w is ParcoursWindow => inWindow(w, 365);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
@@ -1580,10 +1604,7 @@ export function generateTasks(
     let days: [number, number][];
     if (isInt(t.day)) days = [[t.day, 0]];
     else if (has(t.day_param)) {
-      // Defensive: an adjusted value that is not an integer within [min, max] of the parameter falls back to its default.
-      const p = d0.params!.find((x) => x.code === t.day_param)!;
-      const v = a.values[t.day_param!];
-      days = [[isInt(v) && v >= p.min! && v <= p.max! ? v : (p.default as number), 0]];
+      days = [[paramDay(d0, a.values, t.day_param!, t.day_param_offset), 0]];
     } else days = series(t.from_day ?? (ph ? ph.from_day : -lead), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
     const critical = t.critical === true;
     const ok = push(t.code, 'tache', days, t.window, {
@@ -1596,7 +1617,8 @@ export function generateTasks(
     if (!ok) return { ok: false, error: 'too_many_occurrences' };
   }
   for (const s of d0.health_steps ?? []) {
-    const ok = push(s.code, 'soin', [[s.offset_days, 0]], s.window, {
+    const day = has(s.day_param) ? paramDay(d0, a.values, s.day_param!, s.day_param_offset) : (s.offset_days as number);
+    const ok = push(s.code, 'soin', [[day, 0]], s.window, {
       late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null,
       critical: s.critical !== false || mandatory.has(s.disease),
       category: 'sante',
@@ -1842,7 +1864,12 @@ export interface HealthProtocolResult {
 const STEP_COPIED = ['route', 'withdrawal_meat_days', 'withdrawal_eggs_days', 'withdrawal_milk_days'] as const;
 
 /** Health steps as a protocol of the reminder engine, subject `{ start_date: day0 }` (ENGINES.md §9.7). */
-export function healthProtocol(doc: unknown, diseases: string[] | null | undefined, closedSteps?: string[] | null): HealthProtocolResult | Failure<'invalid_parcours'> {
+export function healthProtocol(
+  doc: unknown,
+  diseases: string[] | null | undefined,
+  closedSteps?: string[] | null,
+  values?: Record<string, unknown> | null,
+): HealthProtocolResult | Failure<'invalid_parcours'> {
   if (!valid(doc)) return { ok: false, error: 'invalid_parcours' };
   const known = Array.isArray(diseases) ? new Set(diseases) : null;
   const steps: ParcoursProtocolStep[] = [];
@@ -1858,7 +1885,9 @@ export function healthProtocol(doc: unknown, diseases: string[] | null | undefin
       ignored.push({ step: s.code, reason: 'close' });
       continue;
     }
-    const st: ParcoursProtocolStep = { code: s.code, disease: s.disease, offset_days: s.offset_days };
+    // A step following a parameter: day = adjusted value (integer within [min, max], else default) + day_param_offset.
+    const day = has(s.day_param) ? paramDay(doc, values, s.day_param!, s.day_param_offset) : (s.offset_days as number);
+    const st: ParcoursProtocolStep = { code: s.code, disease: s.disease, offset_days: day };
     for (const k of STEP_COPIED) if (s[k] !== undefined) st[k] = s[k];
     steps.push(st);
   }
