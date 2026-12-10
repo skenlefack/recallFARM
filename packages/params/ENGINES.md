@@ -453,12 +453,15 @@ Sécurité du studio (MP-PARC-05, `docs/security/modele-menace-parcours.md` C-01
 - **Contenu sanitaire d'un pack `org`** : un pack de Structure qui ajoute, modifie ou retire un contenu sanitaire exige
   l'approbation d'un référent attesté, même sans `review_required`, sans forçage. **Liste fermée des sortes non
   sanitaires** (`NON_HEALTH_KINDS`, `studio-guards.ts`) : `unit`, `currency`, `payment_method`, `plan`, `plan_price`,
-  `trial`, `entitlement_policy`, `kpi` ; tout le reste l'est (protocoles, maladies, produits, workflows, messages, règles
+  `trial`, `entitlement_policy` ; tout le reste (dont `kpi` : son seuil rouge peut masquer un signal de mortalité) l'est (protocoles, maladies, produits, workflows, messages, règles
   d'alerte, modèles de tâches, formulaires, sortes inconnues, `i18n` de premier niveau, objet malformé). Un objet d'une
   sorte non sanitaire l'est quand même s'il porte un champ `withdrawal*`, `antimicrobial*`, `antibiotic*`, `molecule*`,
   `active_substance*`, `dose*`, `health_step*`, `biosecurity*` ou `treatment*`, ou s'il dépasse 16 niveaux d'imbrication.
 - **Retour arrière d'un pack `org`** vers une version qui porte un contenu sanitaire : refusé (RG-PAR-05) sans ligne
-  `referent_review` attestée pour l'empreinte exacte de cette version (ou de son contenu avant l'ajout de `scope_ref`).
+  `referent_review` attestée pour l'empreinte exacte de cette version (ou de son contenu avant l'ajout de `scope_ref`) ;
+  de même si le retour modifie ou **retire** le contenu sanitaire servi (F-4).
+- **Liste du studio** : un expert de Structure ne voit que les packs de sa Structure ; les packs de base ne sont listés
+  qu'à un administrateur de Structure (même règle que la lecture, F-5).
 - **Journal** : chaque action (création, édition, soumission, relecture, publication, retour arrière) écrit une ligne
   `audit_log` (`entity = param_pack_version` ; rôles détenus, Structure, empreintes ; pour une édition, diff RFC 6902
   borné à 64 Kio, au-delà sa taille seule). La ligne `edit` de `param_publications` garde les deux empreintes.

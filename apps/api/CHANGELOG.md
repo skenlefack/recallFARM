@@ -26,8 +26,10 @@
 - **E-3** (Q-PARC-SEC-04) : `referent_sanitaire` n'ouvre le studio hors d'une Structure qu'avec une attestation de portee plateforme ;
   expert de Structure = adhesion active + attestation de portee organisation (expert de A : 404 sur B, 403 sur `pays.CM`).
 - **M-1** : contenu sanitaire d'un pack org en liste fermee inversee (`NON_HEALTH_KINDS` : unit, currency, payment_method, plan,
-  plan_price, trial, entitlement_policy, kpi) ; workflows, messages, regles d'alerte, `i18n`... exigent le referent.
-- **M-2** : retour arriere org vers une version sanitaire refuse (422 RG-PAR-05) sans referent atteste a la meme empreinte.
+  plan_price, trial, entitlement_policy) ; `kpi` (seuil de mortalite), workflows, messages, regles d'alerte, `i18n`... exigent le referent.
+- **M-2, F-4** : retour arriere org vers une version sanitaire, ou qui modifie ou retire le contenu sanitaire servi, refuse (422 RG-PAR-05)
+  sans referent atteste a la meme empreinte.
+- **F-5** : `GET /studio/packs` ne liste a un expert de Structure que les packs de sa Structure (les packs de base aux administrateurs).
 - **M-3** : `NEVER_INHERITED` (`referent_sanitaire`, `expert_elevage`) dans `hasPlatformRole` et le garde `@PlatformRoles`
   (`src/common/auth.ts`, exception de perimetre accordee) ; spec `src/common/auth.spec.ts`.
 - e2e : les 4 preuves de concept de la revue et le retour arriere dans `test/studio-securite-parcours.e2e-spec.ts` (17 cas).
