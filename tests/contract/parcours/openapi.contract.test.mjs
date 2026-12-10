@@ -160,7 +160,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   // Point 15 : un montant n'est jamais un nombre nu.
   assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
   const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
-  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
   assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });
@@ -251,4 +251,20 @@ test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adap
   assert.deepEqual(V.errors(ok, S('OrgMessagingDto')), []);
   assert.ok(V.errors({ ...ok, limits: { ...ok.limits, external_per_farm_day: 5 } }, S('OrgMessagingDto')).length > 0, 'au-dela de P-12 refuse');
   assert.deepEqual(F.components.schemas.CreateParcoursDto.properties.mode.enum, ['nouveau', 'surcharge', 'copie', 'duplication']);
+});
+
+test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si la cellule atteint 5 fermes', () => {
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', farms: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 300, ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ contributors: 1, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')).length > 0, 'mediane d une seule ferme refusee');
+  assert.deepEqual(V.errors(agg({ contributors: 1, median: null }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ contributors: 6, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ median: null }), S('OrgAdjustmentsView')).length > 0, 'contributors obligatoire');
+  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', masked: false, farms: 12, on_time_bp: 7000, ...c }] });
+  const ind = (i) => ({ kpi: 'marge', kind: 'montant', direction: 'min', evolution: 'amelioration', ...i });
+  assert.ok(V.errors(cell({ indicators: [ind({ contributors: 2, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
+  assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: 2, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ indicators: [], on_time_contributors: 3 }), S('OrgImpactView')).length > 0, 'taux de 3 fermes refuse');
+  assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: 3, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.match(F['x-labels'].contributors, /F6/);
 });
