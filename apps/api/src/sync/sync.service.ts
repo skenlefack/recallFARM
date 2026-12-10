@@ -11,6 +11,7 @@ import { HealthEventInput, HealthEventsService } from '../health/health-events.s
 import { TaskInput, TasksService } from '../health/tasks.service';
 import { DailyLogInput, JournalService, mergeDailyLogs } from '../journal/journal.service';
 import { AnimalInput, BatchInput, DogInput, LivestockService } from '../livestock/livestock.service';
+import { ParcoursFarmService } from '../livestock/parcours/parcours-farm.service';
 import { ParamsService } from '../params/params.service';
 import { isInfrastructureError, isTimeoutError } from '../common/infra-errors';
 import { config } from '../config';
@@ -23,15 +24,26 @@ import { RemindersService } from '../health/reminders.service';
 import { SubjectsService } from '../health/subjects.service';
 import { GateVerdict, SyncHeldEntry, SyncWriteGate } from './sync-write-gate';
 
-export const PUSH_ENTITIES = ['farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses'] as const;
+export const PUSH_ENTITIES = [
+  'farms', 'batches', 'dogs', 'animals', 'daily_logs', 'health_events', 'tasks', 'stock_movements', 'sales', 'expenses',
+  // Breeding paths (contract parcours x-sync, Q-PARC-11): written by livestock/parcours (union of entries, journal judged at reception).
+  'parcours_enrollments', 'parcours_adjustments', 'parcours_task_logs', 'farm_baselines',
+] as const;
+/** Entities of the breeding paths: their own merge rules (never the generic field merge nor the conflict copy). */
+const PARCOURS_ENTITIES: readonly string[] = ['parcours_enrollments', 'parcours_adjustments', 'parcours_task_logs', 'farm_baselines'];
+/** Append-only (SEC-PARC-29, B4): an entry is never deleted by a device. */
+const NO_DELETE: readonly string[] = ['parcours_adjustments', 'parcours_task_logs'];
 export const PULL_ENTITIES = [...PUSH_ENTITIES, 'reminders', 'alerts', 'params'] as const;
 /** Farm action needed to write an entity (01 §3.2): acts of health for the vétérinaire, stocks and sales are not his. */
 const writeActionOf = (entity: string): 'write' | 'write_health' | 'write_finance' =>
   entity === 'health_events' ? 'write_health' : ['stock_movements', 'sales', 'expenses'].includes(entity) ? 'write_finance' : 'write';
-const readActionOf = (entity: string): 'read' | 'read_finance' => (['stock_movements', 'sales', 'expenses'].includes(entity) ? 'read_finance' : 'read');
+// The vétérinaire reads neither the farm's baseline (margins) nor its journal of adjustments, as by REST (review of BE-PARC-01, point 2).
+const readActionOf = (entity: string): 'read' | 'read_finance' =>
+  ['stock_movements', 'sales', 'expenses', 'farm_baselines', 'parcours_adjustments'].includes(entity) ? 'read_finance' : 'read';
 const TABLE: Record<string, string> = {
   farms: 'farms', batches: 'batches', dogs: 'dogs', animals: 'animals', daily_logs: 'daily_logs', health_events: 'health_events', tasks: 'tasks',
   stock_movements: 'stock_movements', sales: 'products_sales', expenses: 'expenses', reminders: 'reminders', alerts: 'alert_events',
+  parcours_enrollments: 'parcours_enrollments', parcours_adjustments: 'parcours_adjustments', parcours_task_logs: 'parcours_task_logs', farm_baselines: 'farm_baselines',
 };
 /** Derived aggregates are never accepted in push (RG-SYN-01). */
 const DERIVED: Record<string, string[]> = {
@@ -39,6 +51,9 @@ const DERIVED: Record<string, string[]> = {
   dogs: ['rabies_status', 'rabies_valid_until', 'age_days'],
   sales: ['amount', 'amount_minor'],
   daily_logs: ['computed', 'alert_event_id'],
+  // x-sync `derived` of the contract parcours: computed by the server, ignored on write.
+  parcours_enrollments: ['effective_start_date', 'upgrade_offer', 'first_realisation_at', 'stamp', 'switched_at', 'switched_from_version_id', 'switched_from_org_version_id'],
+  parcours_adjustments: ['outcome', 'reason', 'received_at', 'actor_id', 'version_hash'],
 };
 const SERVER_FIELDS = ['created_at', 'updated_at', 'deleted_at', 'created_by', 'updated_by', 'sync_version', 'client_rev', 'last_device_id', 'geog', 'param_version', 'owner_id'];
 
@@ -194,6 +209,7 @@ export class SyncService {
     private readonly readOnly: ReadOnlyPolicy,
     private readonly reminders: RemindersService,
     private readonly subjects: SubjectsService,
+    private readonly parcours: ParcoursFarmService,
   ) {}
 
   /**
@@ -562,6 +578,7 @@ export class SyncService {
   }
 
   private async remove(user: AuthUser, deviceId: string, ch: PushChange, lease: Lease): Promise<Pending> {
+    if (NO_DELETE.includes(ch.entity)) throw Errors.validation({ op: `${ch.entity} est en ajout seul : une entrée ne se supprime pas` });
     const existing = await this.row(ch.entity, ch.id);
     if (!existing) return { kind: 'applied_now', id: ch.id };
     const farmId = (ch.entity === 'farms' ? existing.id : existing.farm_id) as string;
@@ -604,6 +621,14 @@ export class SyncService {
         return (await this.stock.upsertExpenseForSync(user, farmId, data as unknown as ExpenseInput, withRow)).id;
       case 'daily_logs':
         return (await this.journal.saveForSync(user, farmId ?? null, data as unknown as DailyLogInput, { ...withRow, bySubjectDate: known.bySubjectDate })).id;
+      case 'parcours_enrollments':
+        return this.parcours.enrollmentForSync(user, data, opts);
+      case 'parcours_adjustments':
+        return this.parcours.adjustmentForSync(user, data, opts);
+      case 'parcours_task_logs':
+        return this.parcours.taskLogForSync(user, data, opts);
+      case 'farm_baselines':
+        return this.parcours.baselineForSync(user, data, opts);
       default:
         throw Errors.validation({ entity: 'entité inconnue' });
     }
@@ -640,7 +665,9 @@ export class SyncService {
     if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, writeActionOf(ch.entity));
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
     // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
-    if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
+    // Not for the breeding paths (review B2): their rows are unions of immutable entries (or a server rule for the enrollment);
+    // a lower revision of the same device may carry NEW entries, never skipped.
+    if (existing && !PARCOURS_ENTITIES.includes(ch.entity) && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     let farmCurrency: string | undefined;
     if (needsFarmCurrency(ch.entity, raw)) {
       const fid = (raw.farm_id ?? existing?.farm_id) as string | undefined;
@@ -675,7 +702,7 @@ export class SyncService {
         ]);
         return { kind: 'conflict', id: ch.id, rowId: server.id as string, entity: 'daily_logs', serverData };
       }
-    } else if (existing && this.isConflict(existing, ch, deviceId)) {
+    } else if (existing && !PARCOURS_ENTITIES.includes(ch.entity) && this.isConflict(existing, ch, deviceId)) {
       this.assertLease(lease);
       // Field-level last-write-wins: the incoming fields (latest write) win, the others keep the server value.
       const id = await this.apply(user, ch.entity, data, opts, { existing });

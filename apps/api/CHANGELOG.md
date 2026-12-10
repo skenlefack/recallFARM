@@ -1,7 +1,32 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P2-parcours, BE-PARC-01 (branche feat/P2-parcours-BE01)
+## Non publie — P2-parcours, DI-PARC-01 (branche feat/P2-parcours-DI01)
+
+### Ajoute (base de donnees)
+- Migration `1761500000034-Parcours` (reversible : le down deplace les tables dans `rf_backup_parcours`, il refuse si ce schema existe) et entites
+  `entities/parcours.ts` : 11 tables du lot Parcours, triggers d'immuabilite des versions (SEC-PARC-13), journaux en ajout seul (SEC-PARC-29),
+  CHECK k >= 5 sur les agregats, entrees de `parcours_task_logs` immuables par id (B4), dates serveur forcees.
+- Effacement (EF-CON-04) : `rf_erase_parcours_farm` / `rf_purge_parcours_farm`, etat terminal seulement (ferme supprimee ET compte clos) ;
+  `executeDeletion` efface les textes libres des parcours ; le seed ferme (au lieu de supprimer) une ferme de test qui a un journal.
+- Role applicatif : pas de DELETE sur `parcours_adjustments`, `parcours_transitions`, `parcours_reviews`, `parcours_task_logs`.
+- Tests : `test/parcours-migration.e2e-spec.ts` (45) ; listes de migrations des tests existants completees.
+
 ## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
 
+### Ajoute
+- **API ferme des parcours** (contrat parcours.openapi.json 0.2.x, D-17, ADR-023) : catalogue (marge indicative, libelles resolus),
+  manifeste signe (+ utc_offset_minutes, Q-PARC-19), documents signes, inscriptions (idempotentes, ancre cible), cloture, bascule de
+  version proposee, journal d ajustements juge a la reception (received_at stocke et rejoue, verrous de Structure en vigueur, refus
+  gardes), taches et realisations x-task-log (UUID v5, union, window_snapshot serveur), rapports lot et ferme, situation de depart
+  (formulaire farm_baseline), apport ferme. Module livestock/parcours (README).
+- **Revue BE-PARC-01** : moteur a jour (received_at et max_backdate_days rejoues, casts retires), jugement en memoire (push de 40
+  entrees 16,2 s -> 1,1 s ; 10 realisations REST 8,3 s -> 5,4 s), verrou par inscription, farm_id obligatoire en synchro, pas de
+  revision perimee pour les parcours, `start-date-preview` (P-14), `kpi_finals` et apport `now`, bascule imposee serveur, signature
+  `signPack` (x-signature), manifeste ferme (`utc_offset_minutes`, `timezone`), jalons refuses temporairement.
+- **Synchro** (exception Q-PARC-11) : parcours_enrollments, parcours_adjustments, parcours_task_logs, farm_baselines en push et pull.
+- Tests : livestock/parcours/parcours-rules.spec.ts, test/parcours-farm.e2e-spec.ts.
+## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
 ### Corrige (studio des packs, modele de menace Parcours C-01 a C-05)
 - **C-01** (SEC-PARC-07) : une approbation ne compte comme celle d'un referent sanitaire (RG-PAR-05) qu'avec le role `referent_sanitaire`
   detenu explicitement (jamais par `platform_admin`) ET une attestation d'expert `active`, non expiree, verifiee par une autre personne, de
@@ -33,7 +58,6 @@
 - **M-3** : `NEVER_INHERITED` (`referent_sanitaire`, `expert_elevage`) dans `hasPlatformRole` et le garde `@PlatformRoles`
   (`src/common/auth.ts`, exception de perimetre accordee) ; spec `src/common/auth.spec.ts`.
 - e2e : les 4 preuves de concept de la revue et le retour arriere dans `test/studio-securite-parcours.e2e-spec.ts` (17 cas).
-
 ## Non publie — P2 Parcours, MP-PARC-01 (branche feat/P2-parcours-MP01)
 
 ### Ajoute

@@ -58,7 +58,7 @@ describe('INSERT par colonnes, fonctions SECURITY DEFINER (vague 7 m-2, m-6)', (
   });
 
   it('EXECUTE des fonctions SECURITY DEFINER retire a PUBLIC et accorde au role applicatif', () => {
-    expect(DEFINER_FUNCTIONS).toEqual(['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids', 'rf_purge_parcours_adjustments']);
+    expect(DEFINER_FUNCTIONS).toEqual(['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids', 'rf_purge_parcours_farm', 'rf_erase_parcours_farm']);
     expect(sql).toContain('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC');
     expect(sql).toContain('GRANT EXECUTE ON FUNCTION %s TO %I');
   });

@@ -13,7 +13,7 @@ import { undoThrough } from './migration-steps';
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'OutboundMessagesEmailRecipient1761500000030';
 /** Migrations executed after 030 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
-const LATER = ['PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034'];
+const LATER = ['PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursImpactFreezes1761500000036'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];

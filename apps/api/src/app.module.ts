@@ -12,7 +12,7 @@ import { dataSourceOptions } from './database/data-source';
 import { MetricsModule } from './metrics/metrics.module';
 import {
   AlertsModule, AnalyticsModule, BillingModule, CommonModule, DevModule, FarmsModule, GenealogyModule, HealthModule, ImportsExportsModule, InboxModule, JournalModule,
-  LivestockModule, MessagingModule, MiscModule, NotificationsModule, OrganisationsModule, ParamsModule, StockSalesModule, StudioModule, SyncModule,
+  LivestockModule, MessagingModule, MiscModule, NotificationsModule, OrganisationsModule, ParamsModule, ParcoursFarmModule, StockSalesModule, StudioModule, SyncModule,
   UsersModule,
 } from './modules';
 
@@ -42,6 +42,7 @@ export class AppModule {
         OrganisationsModule,
         FarmsModule,
         LivestockModule,
+        ParcoursFarmModule,
         JournalModule,
         HealthModule,
         InboxModule,

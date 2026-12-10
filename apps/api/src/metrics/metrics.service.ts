@@ -60,6 +60,12 @@ export class MetricsService {
     labelNames: ['trigger'] as const,
     registers: [this.registry],
   });
+  /** DI-PARC-02: Structures whose nightly snapshots failed (their rows are removed, never left stale); an alert fires on any increase. */
+  readonly parcoursImpactFailures = new Counter({
+    name: 'rf_parcours_impact_failures_total',
+    help: 'Structures dont les instantanes de l apport ont echoue (lignes retirees)',
+    registers: [this.registry],
+  });
   readonly remindersRecomputeFailures = new Counter({
     name: 'rf_reminders_recompute_failures_total',
     help: 'Recalculs de rappels en echec',
