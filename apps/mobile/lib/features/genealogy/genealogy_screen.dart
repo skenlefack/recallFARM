@@ -543,7 +543,7 @@ class PedigreePainter extends CustomPainter {
     _box(canvas, dam, 248, 160, 60, 22, 7, fill: RfColors.damBg, stroke: RfColors.lime);
     final litter = RRect.fromRectAndRadius(const Rect.fromLTWH(125, 228, 80, 20), const Radius.circular(10));
     canvas.drawRRect(litter, Paint()..color = RfColors.lime);
-    _text(canvas, litterLabel, const Offset(165, 238), RfColors.bg);
+    _text(canvas, litterLabel, const Offset(165, 238), RfColors.ink);
     canvas.restore();
   }
 

@@ -109,13 +109,13 @@ class _SpeculationScreenState extends ConsumerState<SpeculationScreen> {
                 style: RfType.body(
                   size: 15,
                   weight: FontWeight.w600,
-                  color: selected ? RfColors.bg : (o.available ? RfColors.text : RfColors.textMuted),
+                  color: selected ? RfColors.ink : (o.available ? RfColors.text : RfColors.textMuted),
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 o.available ? context.tr('spec_${o.code}_desc') : context.tr('coming_soon'),
-                style: RfType.body(size: 12, color: selected ? RfColors.bg : RfColors.textMuted),
+                style: RfType.body(size: 12, color: selected ? RfColors.ink : RfColors.textMuted),
               ),
             ],
           ),

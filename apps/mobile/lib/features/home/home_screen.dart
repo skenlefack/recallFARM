@@ -155,9 +155,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(context.tr('todo_today').toUpperCase(),
-                style: RfType.mono(size: 11, color: RfColors.bg, letterSpacing: 0.66)),
+                style: RfType.mono(size: 11, color: RfColors.ink, letterSpacing: 0.66)),
             const SizedBox(height: 12),
-            Text(context.tr('home_empty'), style: RfType.body(size: 15, color: RfColors.bg, height: 1.4)),
+            Text(context.tr('home_empty'), style: RfType.body(size: 15, color: RfColors.ink, height: 1.4)),
             const SizedBox(height: 12),
             PillButton(
               label: context.tr('add_animal'),
@@ -193,7 +193,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 Expanded(
                   child: Text(context.tr('todo_today').toUpperCase(),
-                      style: RfType.mono(size: 11, color: RfColors.bg, letterSpacing: 0.66)),
+                      style: RfType.mono(size: 11, color: RfColors.ink, letterSpacing: 0.66)),
                 ),
                 InkWell(
                   onTap: d.today.length > 1 ? () => setState(() => _index = (i + 1) % d.today.length) : null,
@@ -204,7 +204,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Center(
                         widthFactor: 1,
                         child: Text('${i + 1} / ${d.today.length}',
-                            style: RfType.mono(size: 11, color: RfColors.bg, letterSpacing: 0.66)),
+                            style: RfType.mono(size: 11, color: RfColors.ink, letterSpacing: 0.66)),
                       ),
                     ),
                   ),
@@ -219,14 +219,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: RfType.title(size: 22, color: RfColors.bg)),
+                  Text(title, style: RfType.title(size: 22, color: RfColors.ink)),
                   const SizedBox(height: 4),
-                  Text(subtitle, style: RfType.body(size: 14, color: RfColors.bg)),
+                  Text(subtitle, style: RfType.body(size: 14, color: RfColors.ink)),
                   if (overdueDate != null) ...[
                     const SizedBox(height: 4),
                     Text(
                       context.tr('overdue_since', {'date': Fmt.date(overdueDate, context.lang)}),
-                      style: RfType.body(size: 12, weight: FontWeight.w600, color: RfColors.bg),
+                      style: RfType.body(size: 12, weight: FontWeight.w600, color: RfColors.ink),
                     ),
                   ],
                 ],

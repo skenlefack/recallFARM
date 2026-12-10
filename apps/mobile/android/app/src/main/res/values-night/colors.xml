@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand blue, same value as RfColors.bg (D-16). -->
+    <color name="rf_bg">#0A64B0</color>
+    <color name="rf_nav">#005A9E</color>
+    <color name="ic_launcher_background">#0A64B0</color>
+</resources>

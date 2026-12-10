@@ -338,7 +338,7 @@ class _SubscriptionScreenState extends ConsumerState<SubscriptionScreen> {
       String symbol, int minorUnit, String lang) {
     final featured = p.code == 'pro';
     final price = _yearly ? p.yearlyMinor : p.monthlyMinor;
-    final fg = featured ? RfColors.bg : RfColors.text;
+    final fg = featured ? RfColors.ink : RfColors.text;
     final canBuy = !current && price != 0;
     return Container(
       padding: const EdgeInsets.all(18),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/i18n/strings.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/widgets/logo.dart';
 
 /// Shared layout of the onboarding steps: step dots, title, scrollable body,
 /// bottom action area.
@@ -71,7 +72,11 @@ class OnboardingScaffold extends StatelessWidget {
                           ),
                         ),
                       ),
-                    Text('RecallFarm', style: RfType.mono(size: 11, color: RfColors.lime, letterSpacing: 0.66)),
+                    Row(children: [
+                      const RfLogoMark(size: 22),
+                      const SizedBox(width: 8),
+                      Text('RecallFarm', style: RfType.mono(size: 11, color: RfColors.lime, letterSpacing: 0.66)),
+                    ]),
                     const SizedBox(height: 6),
                     Semantics(
                       header: true,

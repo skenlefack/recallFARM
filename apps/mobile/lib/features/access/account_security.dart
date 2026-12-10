@@ -267,7 +267,7 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
             PasswordField(controller: _again, label: context.trM('pwd_again'), autofill: AutofillHints.newPassword),
             if (_error != null) ...[
               const SizedBox(height: 10),
-              Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral))),
+              Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.errorText))),
             ],
           ],
         ),
@@ -364,7 +364,7 @@ class _EmailDialogState extends ConsumerState<_EmailDialog> {
             ],
             if (_error != null) ...[
               const SizedBox(height: 10),
-              Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.coral))),
+              Semantics(liveRegion: true, child: Text(_error!, style: RfType.body(size: 13, color: RfColors.errorText))),
             ],
           ],
         ),
