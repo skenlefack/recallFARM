@@ -1,10 +1,10 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { aggregateOut, farmDetail, journalEntry, roundShare } from './parcours-adjustments-view';
+import { aggregateOut, farmDetail, journalEntry } from './parcours-adjustments-view';
 import { OrgParcError } from './parcours-errors';
-import { cellOut, indicatorOut, type SnapshotRow } from './parcours-impact-view';
+import { cellOut, cellsOut, indicatorOut, roundRate, type SnapshotRow } from './parcours-impact-view';
 import { kpiLabel, lookup, paramLabel, parcoursLabel, preferredLang } from './parcours-labels';
-import { ceilingsOf, dtoOfPolicy, messagingIssues, policyOfDto, rejectionIssues, usageOf, type MessagingDto } from './parcours-messaging-policy';
+import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, rejectionIssues, usageOf, type MessagingDto } from './parcours-messaging-policy';
 import { periodBounds } from './parcours-org.service';
 
 const DOC = {
@@ -46,36 +46,44 @@ const row = (o: Partial<SnapshotRow> = {}): SnapshotRow => ({
   period: '2026-Q4',
   speculation: 'spec_a',
   parcours: 'p1',
-  observance_class: null,
+  observance_class: 'forte',
   masked: false,
-  farms: 6,
+  contributors: 6,
   indicators: [{ kpi: 'mortalite_cumulee', kind: 'nombre', direction: 'max', contributors: 6, before: 8, now: 4, target: 5, evolution: 'amelioration', gap: 'atteint' }],
   on_time_bp: 8000,
   on_time_contributors: 6,
   ...o,
 });
 
-describe('impact cell (SEC-PARC-31, F6)', () => {
-  it('published cell: label, indicators with their contributors, rate with 5 contributors', () => {
+describe('impact cell (SEC-PARC-31, F6, revue DI-PARC-02)', () => {
+  it('published cell: owners, label, indicators with their contributors, rate with 5 contributors', () => {
     const c = cellOut(row(), ctx())!;
-    expect(c).toMatchObject({ masked: false, farms: 6, parcours_label: 'Parcours un', on_time_bp: 8000, on_time_contributors: 6 });
+    expect(c).toMatchObject({ masked: false, contributors: 6, observance_class: 'forte', parcours_label: 'Parcours un', on_time_bp: 8000, on_time_contributors: 6 });
     expect(c.indicators![0]).toMatchObject({ kpi: 'mortalite_cumulee', label: 'Mortalite du parcours', contributors: 6, now: 4, gap: 'atteint' });
-    expect('observance_class' in c).toBe(false);
+    expect(c).not.toHaveProperty('farms');
   });
-  it('masked cell: dimensions only, no label nor value', () => {
-    const c = cellOut(row({ masked: true, farms: null, indicators: null, on_time_bp: null }), ctx())!;
-    expect(c).toEqual({ period: '2026-Q4', speculation: 'spec_a', parcours: 'p1', parcours_label: null, masked: true, farms: null, indicators: null, on_time_bp: null });
+  it('masked cell: dimensions and class only, no label nor value', () => {
+    const c = cellOut(row({ masked: true, contributors: null, indicators: null, on_time_bp: null, on_time_contributors: null }), ctx())!;
+    expect(c).toEqual({ period: '2026-Q4', speculation: 'spec_a', parcours: 'p1', parcours_label: null, observance_class: 'forte', masked: true, contributors: null, indicators: null, on_time_bp: null, on_time_contributors: null });
   });
-  it('a faulty row under 5 farms is masked anyway (second line of defence)', () => {
-    expect(cellOut(row({ farms: 4 }), ctx())).toMatchObject({ masked: true, farms: null, indicators: null, parcours_label: null });
+  it('a faulty row under 5 owners is masked anyway (second line of defence); the old column farms is read too', () => {
+    expect(cellOut(row({ contributors: 4 }), ctx())).toMatchObject({ masked: true, contributors: null, indicators: null, parcours_label: null });
     expect(cellOut(row({ indicators: null }), ctx())).toMatchObject({ masked: true });
+    const legacy = { ...row(), farms: 7 } as SnapshotRow;
+    delete legacy.contributors;
+    expect(cellOut(legacy, ctx())).toMatchObject({ masked: false, contributors: 7 });
   });
-  it('a masked class cell is left out; a published one keeps its class', () => {
-    expect(cellOut(row({ masked: true, observance_class: 'faible', farms: null }), ctx())).toBeNull();
-    expect(cellOut(row({ observance_class: 'forte' }), ctx())!.observance_class).toBe('forte');
+  it('a row without class is not a cell; the 3 classes are always rendered, missing ones masked', () => {
+    expect(cellOut(row({ observance_class: null }), ctx())).toBeNull();
+    const cells = cellsOut([row({ observance_class: null }), row({ observance_class: 'moyenne' })], () => ctx());
+    expect(cells.map((c) => [c.observance_class, c.masked])).toEqual([['faible', true], ['moyenne', false], ['forte', true]]);
+    expect(cellsOut([], () => ctx())).toEqual([]);
   });
-  it('rate without 5 contributors is null; speculation cell has no parcours label', () => {
+  it('rates by steps of 500 bp, ties upwards; none without 5 contributors; speculation cell has no parcours label', () => {
+    expect([roundRate(7778), roundRate(3750), roundRate(3749), roundRate(10000), roundRate(0)]).toEqual([8000, 4000, 3500, 10000, 0]);
+    expect(cellOut(row({ on_time_bp: 8123 }), ctx())!.on_time_bp).toBe(8000);
     expect(cellOut(row({ on_time_contributors: 4 }), ctx())).toMatchObject({ on_time_bp: null, on_time_contributors: null });
+    expect(cellOut(row({ on_time_bp: 12000 }), ctx())!.on_time_bp).toBeNull();
     expect(cellOut(row({ parcours: null }), ctx())!.parcours_label).toBeNull();
   });
   it('indicator under 5 contributors: values, label and gap removed, evolution inconnu', () => {
@@ -95,18 +103,17 @@ describe('impact cell (SEC-PARC-31, F6)', () => {
 
 describe('adjustments (SEC-PARC-43)', () => {
   it('aggregate rows are re-masked; median needs 5 contributors; shares by steps of 500 bp', () => {
-    expect(aggregateOut({ param: 'age', masked: false, farms: 4, contributors: 4, median: 40, share_adjusted_bp: 1000 }, [DOC], 'fr')).toEqual({
-      param: 'age', param_label: null, farms: null, masked: true, contributors: null, median: null, share_adjusted_bp: null,
+    expect(aggregateOut({ param: 'age', masked: false, share_contributors: 4, contributors: 4, median: 40, share_adjusted_bp: 1000 }, [DOC], 'fr')).toEqual({
+      param: 'age', param_label: null, masked: true, share_contributors: null, contributors: null, median: null, share_adjusted_bp: null,
     });
-    expect(aggregateOut({ param: 'age', masked: false, farms: 8, contributors: 3, median: 40, share_adjusted_bp: 3750 }, [DOC], 'fr')).toEqual({
-      param: 'age', param_label: 'Age de vente', farms: 8, masked: false, contributors: 3, median: null, share_adjusted_bp: 4000,
+    expect(aggregateOut({ param: 'age', masked: false, share_contributors: 8, contributors: 3, median: 40, share_adjusted_bp: 3750 }, [DOC], 'fr')).toEqual({
+      param: 'age', param_label: 'Age de vente', masked: false, share_contributors: 8, contributors: 3, median: null, share_adjusted_bp: 4000,
     });
-    expect(aggregateOut({ param: 'm', masked: false, farms: 8, contributors: 6, median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null }, [], 'fr')).toMatchObject({ median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null });
-    expect(aggregateOut({ param: 'm', masked: false, farms: 8, contributors: 6, median: 'x' }, [], 'fr')!.median).toBeNull();
+    expect(aggregateOut({ param: 'm', masked: false, share_contributors: 8, contributors: 6, median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null }, [], 'fr')).toMatchObject({ median: { amount_minor: 500, currency: 'XAF' }, share_adjusted_bp: null });
+    expect(aggregateOut({ param: 'm', masked: false, share_contributors: 8, contributors: 6, median: 'x', share_adjusted_bp: 20000 }, [], 'fr')).toMatchObject({ median: null, share_adjusted_bp: null });
+    expect(aggregateOut({ param: 'm', masked: false, share_contributors: 8, contributors: 6, median: 2.5 }, [], 'fr')!.median).toBe(2.5);
     expect(aggregateOut({ param: 'BAD' }, [], 'fr')).toBeNull();
     expect(aggregateOut(null, [], 'fr')).toBeNull();
-    expect(roundShare(1249)).toBe(1000);
-    expect(roundShare(1250)).toBe(1500);
   });
 
   it('farm detail replays the journal with the engine: codes and counts only, never the free texts', () => {
@@ -171,6 +178,19 @@ describe('messaging policy (D-17 P-12, SEC-PARC-37, 42)', () => {
     expect(policyOfDto(dto(), null)).toMatchObject({ kind: 'task_tracking_policy', limits: { external_per_farm_day: 2 } });
   });
 
+  it('partialOfDto: only the differences with the upper policy, never a locked key', () => {
+    expect(partialOfDto(dto(), GLOBAL)).toEqual({ kind: 'task_tracking_policy', code: 'suivi_taches' });
+    const e = { after_close_days: 1, to: ['organisation'], critical_only: false };
+    expect(partialOfDto(dto({ external_per_farm_day: 1, quiet_hours: { from: '21:00', to: '06:00' } }, { at_close: false, escalation: e }), GLOBAL)).toEqual({
+      kind: 'task_tracking_policy', code: 'suivi_taches', reminders: { at_close: false, escalation: e }, limits: { external_per_farm_day: 1, quiet_hours: { from: '21:00', to: '06:00' } },
+    });
+    expect(partialOfDto(dto({}, { escalation: { ...GLOBAL.reminders.escalation } }), GLOBAL)).not.toHaveProperty('reminders');
+    // jsonb stores {"to", "from"}: still the same value, not restated
+    const stored = { ...GLOBAL, limits: { ...GLOBAL.limits, quiet_hours: { to: '07:00', from: '20:00' } } };
+    expect(partialOfDto(dto(), stored)).toEqual({ kind: 'task_tracking_policy', code: 'suivi_taches' });
+    expect(partialOfDto(dto(), null)).toMatchObject({ kind: 'task_tracking_policy', reminders: { before_open_days: 1 } });
+  });
+
   it('issues: ceilings (P-12), weakened reminders and missing upper policy', () => {
     expect(messagingIssues(dto(), policyOfDto(dto(), GLOBAL), GLOBAL, ceilingsOf(GLOBAL))).toEqual([]);
     const over = dto({ external_per_farm_day: 50, max_relances_per_task: 9 });
@@ -188,8 +208,8 @@ describe('messaging policy (D-17 P-12, SEC-PARC-37, 42)', () => {
     expect(
       rejectionIssues(
         [
-          { kind: 'task_tracking_policy', code: 'suivi_taches', property: 'limits.quiet_hours', by_pack: 'org.x', reason: 'bornee' },
-          { kind: 'kpi', code: 'suivi_taches', property: 'x', by_pack: 'org.x', reason: 'bornee' },
+          { kind: 'task_tracking_policy', code: 'suivi_taches', property: 'limits.quiet_hours', reason: 'bornee' },
+          { kind: 'kpi', code: 'suivi_taches', property: 'x', reason: 'bornee' },
         ],
         'suivi_taches',
       ),

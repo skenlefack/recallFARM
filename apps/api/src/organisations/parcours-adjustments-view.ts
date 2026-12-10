@@ -7,31 +7,32 @@
  *    and counts only, never a free text (reasons, labels of personal tasks).
  */
 import { applyFarmAdjustments, type ParcoursDoc } from '../params/engine/parcours';
-import { backed, type Money } from './parcours-impact-view';
+import { backed, roundRate, type Money } from './parcours-impact-view';
 import { paramLabel, type LabelDoc } from './parcours-labels';
 
 const SLUG = /^[a-z0-9_]{1,50}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isInt = (v: unknown): v is number => Number.isInteger(v);
-/** Shares are published by steps of 500 bp (coordinator, security review of DI-PARC-02): no exact ratio to subtract. */
-export const SHARE_STEP_BP = 500;
-export const roundShare = (bp: number): number => Math.round(bp / SHARE_STEP_BP) * SHARE_STEP_BP;
 
 export interface AggregateOut {
   param: string;
   param_label: string | null;
-  farms: number | null;
   masked: boolean;
+  /** Distinct owners enrolled on the parcours in the period (base of the share), >= 5. */
+  share_contributors: number | null;
   contributors: number | null;
   median: number | Money | null;
   share_adjusted_bp: number | null;
 }
 
-/** One aggregate of a snapshot row, re-masked: < 5 farms -> masked, no value nor label; < 5 contributors -> no median (F6). */
+/**
+ * One aggregate of a snapshot row, re-masked: < 5 owners behind the share -> masked, no value nor label; < 5 contributors -> no median
+ * (F6); the share by steps of 500 bp (x-impact.org_rate).
+ */
 export function aggregateOut(raw: unknown, docs: readonly LabelDoc[], lang: string): AggregateOut | null {
   if (!isObj(raw) || typeof raw.param !== 'string' || !SLUG.test(raw.param)) return null;
-  const published = raw.masked === false && backed(raw.farms);
-  if (!published) return { param: raw.param, param_label: null, farms: null, masked: true, contributors: null, median: null, share_adjusted_bp: null };
+  const owners = raw.share_contributors;
+  if (raw.masked !== false || !backed(owners)) return { param: raw.param, param_label: null, masked: true, share_contributors: null, contributors: null, median: null, share_adjusted_bp: null };
   const contributors = isInt(raw.contributors) && raw.contributors >= 0 ? raw.contributors : null;
   const m = raw.median;
   const median = !backed(contributors)
@@ -44,11 +45,11 @@ export function aggregateOut(raw: unknown, docs: readonly LabelDoc[], lang: stri
   return {
     param: raw.param,
     param_label: paramLabel(docs, raw.param, lang),
-    farms: raw.farms as number,
     masked: false,
+    share_contributors: owners,
     contributors,
     median,
-    share_adjusted_bp: isInt(raw.share_adjusted_bp) ? roundShare(raw.share_adjusted_bp) : null,
+    share_adjusted_bp: isInt(raw.share_adjusted_bp) && raw.share_adjusted_bp >= 0 && raw.share_adjusted_bp <= 10000 ? roundRate(raw.share_adjusted_bp) : null,
   };
 }
 

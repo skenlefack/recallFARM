@@ -17,9 +17,9 @@ import { draftStack } from '../studio/draft-stack';
 import { StudioService } from '../studio/studio.service';
 import { aggregateOut, farmDetail, journalEntry, type AggregateOut, type FarmCycle, type FarmDetail } from './parcours-adjustments-view';
 import { ORG_NOT_FOUND, OrgParcError } from './parcours-errors';
-import { cellOut, type Money, type OrgImpactCellOut, type SnapshotRow } from './parcours-impact-view';
+import { cellsOut, type Money, type OrgImpactCellOut, type SnapshotRow } from './parcours-impact-view';
 import type { LabelDoc } from './parcours-labels';
-import { ceilingsOf, dtoOfPolicy, messagingIssues, policyOfDto, rejectionIssues, usageOf, type Ceilings, type MessagingDto, type Usage, type UsageRow } from './parcours-messaging-policy';
+import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, rejectionIssues, usageOf, type Ceilings, type MessagingDto, type Usage, type UsageRow } from './parcours-messaging-policy';
 
 /** Key of `organisations.settings` holding the monthly budget of the external messages (Money), Q-PARC-BB01-02. */
 export const BUDGET_SETTING = 'parcours_messaging_budget';
@@ -117,18 +117,20 @@ export class ParcoursOrgService {
 
   async impact(user: AuthUser, orgId: string, period: string, speculation: string | undefined, lang: string): Promise<OrgImpactView> {
     const { org } = await this.gate(user, orgId, ['admin', 'veterinaire']);
-    const rows: Array<SnapshotRow & { computed_at: Date }> = await this.db.query(
-      `SELECT period, speculation, parcours, observance_class, masked, farms, indicators, on_time_bp, on_time_contributors, computed_at
-         FROM parcours_impact_snapshots
-        WHERE organisation_id = $1 AND period = $2 AND ($3::text IS NULL OR speculation = $3)
-        ORDER BY speculation, parcours NULLS FIRST, observance_class NULLS FIRST, id`,
-      [orgId, period, speculation ?? null],
-    );
+    // Read as JSON: the columns of the snapshot follow DI-PARC-02 (`contributors` of distinct owners, contract 0.3; `farms` before).
+    const rows: Array<SnapshotRow & { computed_at: string }> = (
+      await this.db.query(
+        `SELECT to_jsonb(s) AS r FROM parcours_impact_snapshots s
+          WHERE s.organisation_id = $1 AND s.period = $2 AND ($3::text IS NULL OR s.speculation = $3)
+          ORDER BY s.speculation, s.parcours NULLS FIRST, s.observance_class NULLS FIRST, s.id`,
+        [orgId, period, speculation ?? null],
+      )
+    ).map((x: { r: SnapshotRow & { computed_at: string } }) => x.r);
     const docs = await this.labelDocs(orgId, [...new Set(rows.map((r) => r.parcours).filter((c): c is string => !!c))]);
     const speculations = [...new Set(rows.map((r) => r.speculation))];
     const packI18n = speculations.length ? (await this.params.resolve({ country: org.country, organisation_id: org.id, speculations })).i18n : {};
-    const cells = rows.map((r) => cellOut(r, { doc: r.parcours ? (docs.get(r.parcours) ?? null) : null, packI18n, lang })).filter((c): c is OrgImpactCellOut => c !== null);
-    let at = rows.reduce<Date | null>((m, r) => (!m || r.computed_at > m ? r.computed_at : m), null);
+    const cells: OrgImpactCellOut[] = cellsOut(rows, (r) => ({ doc: r.parcours ? (docs.get(r.parcours) ?? null) : null, packI18n, lang }));
+    let at: Date | null = rows.reduce<Date | null>((m, r) => (!m || new Date(r.computed_at) > m ? new Date(r.computed_at) : m), null);
     if (!at) {
       const last: Array<{ at: Date | null }> = await this.db.query(`SELECT max(computed_at) AS at FROM parcours_impact_snapshots WHERE organisation_id = $1`, [orgId]);
       at = last[0]?.at ?? new Date();
@@ -270,14 +272,14 @@ export class ParcoursOrgService {
       throw Errors.validation({ 'monthly_budget.currency': `devise de la Structure attendue (${org.currency})` });
     }
     const { published, upper, state } = await this.messagingState(org);
-    const current = policyIn(state.open?.content) ?? policyIn(state.published?.content);
-    const candidate = policyOfDto(dto, current ?? upper);
-    if (isObj(upper) && typeof upper.code === 'string') candidate.code = upper.code;
+    // Rules checked on the COMPLETE intended policy (upper + DTO); the pack receives only the differences (partialOfDto).
+    const candidate = policyOfDto(dto, upper);
     const issues = messagingIssues(dto, candidate, upper, ceilingsOf(upper));
+    const written = partialOfDto(dto, upper);
     const packCode = state.pack?.code ?? `org.${org.id}`;
     const baseDoc: PackDoc = state.open?.content ?? state.published?.content ?? { pack: packCode, version: '0.1.0', level: 'org', requires: {}, objects: [], i18n: { fr: {} } };
-    const content: PackDoc = { ...baseDoc, objects: [...(baseDoc.objects ?? []).filter((o) => o.kind !== 'task_tracking_policy'), candidate as PackDoc['objects'][number]] };
-    if (!issues.length) issues.push(...rejectionIssues(resolvePacks(draftStack(published, content, org.country)).rejected, String(candidate.code)));
+    const content: PackDoc = { ...baseDoc, objects: [...(baseDoc.objects ?? []).filter((o) => o.kind !== 'task_tracking_policy'), written as PackDoc['objects'][number]] };
+    if (!issues.length) issues.push(...rejectionIssues(resolvePacks(draftStack(published, content, org.country)).rejected, String(written.code)));
     if (issues.length) throw new OrgParcError('PARC-QUOTA-PLAFOND', 'Regles de messages au-dela des plafonds ou plus laches que le pays', { rule: 'D-17 P-12', issues });
 
     let draftId = state.open?.id ?? null;

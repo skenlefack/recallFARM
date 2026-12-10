@@ -95,6 +95,29 @@ export function policyOfDto(dto: MessagingDto, base: unknown): Obj {
   return { ...b, kind: 'task_tracking_policy', reminders, limits };
 }
 
+/** JSON with sorted keys: jsonb reorders the keys of stored packs ({"to", "from"}), equality must not depend on that order. */
+const canonical = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : isObj(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : JSON.stringify(v ?? null);
+const same = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b);
+
+/**
+ * The object WRITTEN in the org pack: only the fields that differ from the upper policy (kind and code kept). The resolution merges it
+ * key by key over the upper levels, and refuses any restatement of a locked key even with the same value (`recalc`,
+ * `reminders.critical_reminders`...): a complete copy would be refused. The studio checks the RESOLVED policy (MP-PARC-06).
+ */
+export function partialOfDto(dto: MessagingDto, upper: unknown): Obj {
+  const u = isObj(upper) ? upper : {};
+  const ur = isObj(u.reminders) ? u.reminders : {};
+  const ul = isObj(u.limits) ? u.limits : {};
+  const reminders: Obj = {};
+  for (const k of ['before_open_days', 'at_close', 'after_close_days'] as const) if (!same(dto.reminders[k], ur[k])) reminders[k] = dto.reminders[k];
+  const e = dto.reminders.escalation;
+  if (e && !same({ after_close_days: e.after_close_days, to: e.to, critical_only: e.critical_only }, ur.escalation)) reminders.escalation = { after_close_days: e.after_close_days, to: [...e.to], critical_only: e.critical_only };
+  const limits: Obj = {};
+  for (const k of ['external_per_farm_day', 'max_relances_per_task', 'quiet_hours'] as const) if (!same(dto.limits[k], ul[k])) limits[k] = JSON.parse(JSON.stringify(dto.limits[k]));
+  return { kind: 'task_tracking_policy', code: u.code, ...(Object.keys(reminders).length ? { reminders } : {}), ...(Object.keys(limits).length ? { limits } : {}) };
+}
+
 /** P-12 ceilings, then every studio rule of an `org` policy against the upper one (SEC-PARC-37). Empty: accepted. */
 export function messagingIssues(dto: MessagingDto, candidate: Obj, upper: unknown, ceilings: Ceilings): Issue[] {
   const out: Issue[] = [];

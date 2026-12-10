@@ -1,19 +1,22 @@
 /**
  * OrgImpactCell from a row of `parcours_impact_snapshots` (DI-PARC-02). Nothing is computed here from the farms: the API only READS the
  * nightly snapshots (SEC-PARC-31, 32) and re-applies the masking rules as a second line of defence, so that a faulty row never leaks a
- * value: a cell is published only with >= 5 farms; a value only with >= 5 contributors (F6); a masked cell carries no label and no value,
- * only its fixed dimensions (x-labels.masked, R-WEB02-04).
+ * value: a cell is published only with >= 5 distinct owners; a value only with >= 5 contributors (F6); a rate only by steps of 500 bp; a
+ * masked cell carries no label and no value, only its fixed dimensions (x-labels.masked, R-WEB02-04). No absolute sum is ever rendered
+ * (x-impact.org_no_sums).
  */
 import { K_MIN } from '../analytics/parcours-impact/masking';
 import { kpiLabel, parcoursLabel, type I18n, type LabelDoc } from './parcours-labels';
 
+/** A row of the snapshot, read as JSON (to_jsonb): `contributors` (distinct owners, contract 0.3) or `farms` (DI-PARC-02 before its update). */
 export interface SnapshotRow {
   period: string;
   speculation: string;
   parcours: string | null;
   observance_class: string | null;
   masked: boolean;
-  farms: number | null;
+  contributors?: number | null;
+  farms?: number | null;
   indicators: unknown;
   on_time_bp: number | null;
   on_time_contributors: number | null;
@@ -44,15 +47,19 @@ export interface OrgImpactCellOut {
   speculation: string;
   parcours: string | null;
   parcours_label: string | null;
-  observance_class?: 'faible' | 'moyenne' | 'forte';
+  observance_class: ObservanceClass;
   masked: boolean;
-  farms: number | null;
+  contributors: number | null;
   indicators: ImpactIndicatorOut[] | null;
   on_time_bp: number | null;
-  on_time_contributors?: number | null;
+  on_time_contributors: number | null;
 }
 
-const CLASSES = ['faible', 'moyenne', 'forte'] as const;
+export const CLASSES = ['faible', 'moyenne', 'forte'] as const;
+export type ObservanceClass = (typeof CLASSES)[number];
+/** Rates are published by steps of 500 bp (x-impact.org_rate): nearest multiple, ties upwards. */
+export const RATE_STEP_BP = 500;
+export const roundRate = (bp: number): number => Math.floor((bp + RATE_STEP_BP / 2) / RATE_STEP_BP) * RATE_STEP_BP;
 const EVOLUTIONS = ['amelioration', 'stable', 'degradation', 'inconnu'] as const;
 const GAPS = ['atteint', 'proche', 'ecart', 'inconnu'] as const;
 const SLUG = /^[a-z0-9_]{1,50}$/;
@@ -88,28 +95,53 @@ export function indicatorOut(raw: unknown, ctx: { doc: LabelDoc | null; packI18n
   return out;
 }
 
-/**
- * The cell of a snapshot row, or null when it cannot be shown: a masked cell of an observance class (the contract forbids the class on a
- * masked cell, it would be indistinguishable from the cell of its parcours, Q-PARC-BB01-03).
- */
+const ownersOf = (row: SnapshotRow): unknown => (row.contributors !== undefined ? row.contributors : row.farms);
+
+/** The masked cell of a class: its fixed dimensions only (x-labels.masked). */
+export const maskedCell = (dims: { period: string; speculation: string; parcours: string | null }, cls: ObservanceClass): OrgImpactCellOut => ({
+  ...dims,
+  parcours_label: null,
+  observance_class: cls,
+  masked: true,
+  contributors: null,
+  indicators: null,
+  on_time_bp: null,
+  on_time_contributors: null,
+});
+
+/** The cell of a snapshot row of an observance class, or null for a row without class (the contract renders classes only). */
 export function cellOut(row: SnapshotRow, ctx: { doc: LabelDoc | null; packI18n: I18n; lang: string }): OrgImpactCellOut | null {
-  const cls = (CLASSES as readonly unknown[]).includes(row.observance_class) ? (row.observance_class as OrgImpactCellOut['observance_class']) : undefined;
-  const published = !row.masked && backed(row.farms) && Array.isArray(row.indicators);
+  if (!(CLASSES as readonly unknown[]).includes(row.observance_class)) return null;
+  const cls = row.observance_class as ObservanceClass;
+  const owners = ownersOf(row);
   const dims = { period: row.period, speculation: row.speculation, parcours: row.parcours };
-  if (!published) {
-    if (row.observance_class !== null) return null;
-    return { ...dims, parcours_label: null, masked: true, farms: null, indicators: null, on_time_bp: null };
-  }
+  if (row.masked || !backed(owners) || !Array.isArray(row.indicators)) return maskedCell(dims, cls);
   const indicators = (row.indicators as unknown[]).map((i) => indicatorOut(i, ctx)).filter((i): i is ImpactIndicatorOut => i !== null);
-  const rate = backed(row.on_time_contributors) && isInt(row.on_time_bp) ? row.on_time_bp : null;
+  const rate = backed(row.on_time_contributors) && isInt(row.on_time_bp) && row.on_time_bp >= 0 && row.on_time_bp <= 10000 ? roundRate(row.on_time_bp) : null;
   return {
     ...dims,
     parcours_label: row.parcours === null ? null : parcoursLabel(ctx.doc, row.parcours, ctx.lang),
-    ...(cls ? { observance_class: cls } : {}),
+    observance_class: cls,
     masked: false,
-    farms: row.farms,
+    contributors: owners,
     indicators,
     on_time_bp: rate,
     on_time_contributors: rate === null ? null : row.on_time_contributors,
   };
+}
+
+/**
+ * Cells of the rows of one view: the 3 classes are ALWAYS rendered for each (period, speculation, parcours) present in the snapshot,
+ * a class without row being masked (x-impact.org_classes: the absence of a class would reveal a count).
+ */
+export function cellsOut(rows: readonly SnapshotRow[], ctxOf: (row: { parcours: string | null }) => { doc: LabelDoc | null; packI18n: I18n; lang: string }): OrgImpactCellOut[] {
+  const groups = new Map<string, { dims: { period: string; speculation: string; parcours: string | null }; byClass: Map<string, OrgImpactCellOut> }>();
+  for (const r of rows) {
+    const key = JSON.stringify([r.period, r.speculation, r.parcours]);
+    const g = groups.get(key) ?? { dims: { period: r.period, speculation: r.speculation, parcours: r.parcours }, byClass: new Map() };
+    groups.set(key, g);
+    const c = cellOut(r, ctxOf(r));
+    if (c) g.byClass.set(c.observance_class, c);
+  }
+  return [...groups.values()].flatMap((g) => CLASSES.map((cls) => g.byClass.get(cls) ?? maskedCell(g.dims, cls)));
 }
