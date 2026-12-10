@@ -256,9 +256,13 @@ export class StudioService {
     // Admin of a Structure, or expert of a Structure (membership + attestation of that Structure, Q-PARC-SEC-04).
     const memberships: Array<{ organisation_id: string; role: string }> = await this.ds.query(`SELECT organisation_id::text AS organisation_id, role FROM memberships WHERE user_id = $1 AND status = 'actif'`, [user.id]);
     const attested = (await this.attestations(user)).filter((x) => x.scope === 'organisation');
-    const orgs = memberships.filter((m) => m.role === 'admin' || attested.some((x) => sameId(x.organisation_id, m.organisation_id))).map((m) => m.organisation_id);
-    if (!orgs.length) throw Errors.forbidden('Accès au studio réservé');
-    return rows.filter((r) => r.level !== 'org' || orgs.some((o) => sameId(o, r.scope_ref as string | null)));
+    const admins = memberships.filter((m) => m.role === 'admin').map((m) => m.organisation_id);
+    const experts = memberships.filter((m) => attested.some((x) => sameId(x.organisation_id, m.organisation_id))).map((m) => m.organisation_id);
+    if (!admins.length && !experts.length) throw Errors.forbidden('Accès au studio réservé');
+    // F-5: same rule as reading (assertCanRead): the base packs are listed to an admin of a Structure only, never to an
+    // expert of a Structure who cannot read them; org packs of his Structures to both.
+    const orgs = [...admins, ...experts];
+    return rows.filter((r) => (r.level === 'org' ? orgs.some((o) => sameId(o, r.scope_ref as string | null)) : admins.length > 0));
   }
 
   /** Effective aliases of each served filiere pack (ENGINES.md §4.1): adoption counted without any coded list. */
@@ -872,9 +876,17 @@ export class StudioService {
       const lost = rollbackPhoneError(target.content as unknown as PackDoc, servedCountry) ?? rollbackTimezoneError(target.content as unknown as PackDoc, servedCountry);
       if (lost) throw Errors.validation({ to_version: lost });
     }
-    // M-2: an org version that carries health content is restored only if an attested referent approved that exact content
-    // (its hash, or the hash before the server added scope_ref at publication). No forcing.
-    if (pack.level === 'org' && hasHealthContent(target.content as unknown as PackDoc)) {
+    // M-2, F-4: an org version that carries health content, or whose restoration changes or REMOVES the health content
+    // served now, is restored only if an attested referent approved that exact content (its hash, or the hash before the
+    // server added scope_ref at publication). No forcing.
+    const servedOrg =
+      pack.level === 'org'
+        ? ((await repo.find({ where: { pack_id: pack.id, status: 'publie' } }))
+            .filter((p) => !p.rollout && p.id !== target.id)
+            .map((p) => p.content as unknown as PackDoc)
+            .sort((x, y) => compareSemver(y.version, x.version))[0] ?? null)
+        : null;
+    if (pack.level === 'org' && (hasHealthContent(target.content as unknown as PackDoc) || touchesHealthContent(servedOrg, target.content as unknown as PackDoc))) {
       const { scope_ref: _scope, ...withoutScope } = target.content as Record<string, unknown>;
       void _scope;
       const lines = await this.attestedReferentLines(target.id, [contentHash(target.content), contentHash(withoutScope)], null);

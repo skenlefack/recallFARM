@@ -22,14 +22,13 @@ export function contentHash(content: unknown): string {
  * CLOSED list of the object kinds that are NOT health content in an org pack (C-02 reversed, revue securite M-1): every
  * other kind, known or unknown, needs the approval of an attested referent. Justification, kind by kind:
  *  - `unit`, `currency`: units of measure and money, no effect on any act on an animal;
- *  - `payment_method`, `plan`, `plan_price`, `trial`, `entitlement_policy`: billing and rights of the platform (ADR-018);
- *  - `kpi`: computed indicator shown to the farm (read only, no alert, no reminder, no blocking).
+ *  - `payment_method`, `plan`, `plan_price`, `trial`, `entitlement_policy`: billing and rights of the platform (ADR-018).
  * Health on purpose (not listed): `vaccination_protocol`, `disease`, `stock_item` (a feed may carry a medicine),
  * `workflow` (guards on subject.*_status, e.g. rabies before boarding), `message_template` (health advice and reminders),
  * `alert_rule` (disease signals), `task_template` (hygiene, biosecurity), `form` (health events), `sensor_profile`
- * (alert thresholds), `species_profile`, `production_type`, `reminder_plan`, `ussd_menu`.
+ * (alert thresholds), `kpi` (its red threshold, e.g. cumulative mortality, can hide a mortality signal: contre-revue), `species_profile`, `production_type`, `reminder_plan`, `ussd_menu`.
  */
-export const NON_HEALTH_KINDS: readonly string[] = ['unit', 'currency', 'payment_method', 'plan', 'plan_price', 'trial', 'entitlement_policy', 'kpi'];
+export const NON_HEALTH_KINDS: readonly string[] = ['unit', 'currency', 'payment_method', 'plan', 'plan_price', 'trial', 'entitlement_policy'];
 
 /**
  * Field names that make an object of a non health kind health content anyway: withdrawal periods (`withdrawal_*`,

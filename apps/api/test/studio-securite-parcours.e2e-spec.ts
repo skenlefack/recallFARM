@@ -376,6 +376,9 @@ describe('Revue securite MP-PARC-05 (E-1, E-2, E-3, M-1, M-2) : preuves de conce
     const pa = await account(['platform_admin']);
     const vet = await member(o, 'veterinaire');
     await attest(vet.id, pa.id, { scope: 'organisation', orgId: o });
+    // F-5: the expert of the Structure lists only the packs he can read (his Structure), no base pack.
+    const listed = await http.get('/v1/studio/packs').set(vet.auth).expect(200);
+    expect(listed.body.data.map((p: any) => p.code)).toEqual(['org.poc1']);
     const author = await account(['param_author']);
     const v1 = await servedNonMandatoryProtocol(author.auth);
     const draft = await http.post('/v1/studio/packs/org.poc1/versions').set(manager.auth).send({}).expect(201);
@@ -469,6 +472,8 @@ describe('Revue securite MP-PARC-05 (E-1, E-2, E-3, M-1, M-2) : preuves de conce
     const manager = await member(o);
     const pa = await account(['platform_admin']);
     const protocol = await servedNonMandatoryProtocol((await account(['param_author'])).auth);
+    // Legitimate path kept: restoring the served version without health content.
+    expect((await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.1.0', reason: 'retour base' }).expect(200)).body.status).toBe('publie');
     const [p] = await sql(`SELECT id FROM param_packs WHERE code = 'org.m2'`);
     const content = { pack: 'org.m2', version: '0.2.0', level: 'org', scope_ref: o, objects: [protocol] };
     const { hash, signature } = app.get(KeysService).signPack(content);
@@ -483,7 +488,11 @@ describe('Revue securite MP-PARC-05 (E-1, E-2, E-3, M-1, M-2) : preuves de conce
     await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.2.0', reason: 'retour essai' }).expect(422);
     await sql(`INSERT INTO param_publications (version_id, action, actor_id, reason) VALUES ($1, 'referent_review', $2, $3)`, [v.id, pa.id, JSON.stringify({ attestation_id: randomUUID(), content_hash: hash })]);
     expect((await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.2.0', reason: 'retour essai' }).expect(200)).body.status).toBe('publie');
-    // A version without health content is restored as before.
+    // F-4: going back to 0.1.0 REMOVES the approved health content now served: an attested referent of 0.1.0 is required too.
+    const removal = await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.1.0', reason: 'retour base' }).expect(422);
+    expect(removal.body.error.details.rule).toBe('RG-PAR-05');
+    const [base] = await sql(`SELECT id, content_hash FROM param_pack_versions WHERE pack_id = $1 AND version = '0.1.0'`, [p.id]);
+    await sql(`INSERT INTO param_publications (version_id, action, actor_id, reason) VALUES ($1, 'referent_review', $2, $3)`, [base.id, pa.id, JSON.stringify({ attestation_id: randomUUID(), content_hash: base.content_hash })]);
     expect((await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.1.0', reason: 'retour base' }).expect(200)).body.status).toBe('publie');
   });
 });

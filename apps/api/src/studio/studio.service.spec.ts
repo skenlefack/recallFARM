@@ -224,10 +224,10 @@ describe('C-02 (SEC-PARC-12): an org pack that touches health content needs an a
     await expect(svc.publish(admin, 'v1', { force_entities: { reason: 'forcer le passage' } })).rejects.toMatchObject(rule('RG-PAR-05'));
   });
 
-  it('an org draft without health content keeps the existing path (published alone, next check: validation)', async () => {
-    const { svc } = service({ pack: orgPack, content: orgDoc([{ kind: 'kpi', code: 'ic_coop' }]), membership: { role: 'admin' }, signError: 'signature atteinte' });
-    // Past RG-PAR-05: the next check (validation of this bare kpi) answers.
-    await expect(svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-01'));
+  it('an org draft without health content keeps the existing path (published alone, up to the signature)', async () => {
+    const { svc } = service({ pack: orgPack, content: orgDoc([{ kind: 'unit', code: 'sac_coop' }]), membership: { role: 'admin' }, signError: 'signature atteinte' });
+    // Past RG-PAR-05 and the validation: the publication reaches the signature.
+    await expect(svc.publish(admin, 'v1', {})).rejects.toThrow('signature atteinte');
   });
 
   it('M-1: a workflow, a message template, an alert rule or an i18n text of an org pack need the referent', async () => {
