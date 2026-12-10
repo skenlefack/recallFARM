@@ -102,6 +102,11 @@
             "format": "uuid",
             "type": "string"
           },
+          "received_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "target": {
             "format": "uuid",
             "type": "string"
@@ -15237,6 +15242,14 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "accept-language",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15431,6 +15444,14 @@
             "required": true,
             "schema": {
               "pattern": "^[a-z0-9_]{1,50}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "accept-language",
+            "required": true,
+            "schema": {
               "type": "string"
             }
           }
