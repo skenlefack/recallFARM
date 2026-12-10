@@ -39,6 +39,9 @@ const M = require('../src/database/migrations/1761500000034-Parcours');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 const HASH = 'a'.repeat(64);
+/** An AdjustmentDto of type task_add (personal task: the label is free text) and what the erasure leaves of it. */
+const TASK_ADD = { id: '5b2c1a0e-7d1b-4c0a-9a3e-2f6a8c4d1e01', type: 'task_add', at: '2026-12-10T08:00:00Z', task: { code: 'f_appel', label: 'Appeler Mme Ngo au 690112233', day: 3, every_days: 7, category: 'perso' }, note: 'urgent', value: 'M. Y' };
+const TASK_ADD_SCRUBBED = { id: TASK_ADD.id, type: 'task_add', at: TASK_ADD.at, task: { code: 'f_appel', day: 3, every_days: 7, category: 'perso' } };
 const HASH2 = 'b'.repeat(64);
 const SEED_TABLES = ['users', 'farms', 'batches', 'dogs', 'animals', 'reminders', 'organisations', 'audit_log'];
 let db: Client;
@@ -201,6 +204,157 @@ describe('SEC-PARC-13: immutability of a version, in the database', () => {
   });
 });
 
+describe('MP04 requests: renvoyer, erasing markers, logical deletion, attestation and switch columns', () => {
+  const doc = (marks: boolean) => ({
+    ...(marks ? { a_valider: true } : {}), tasks: [{ code: 'x', ...(marks ? { a_valider: true } : {}), title: 'T' }, { code: 'y', title: 'U' }],
+  });
+  it('R-MP04-01: renvoyer (valide -> brouillon) is allowed and clears hash, signature and attestation; publie stays closed', async () => {
+    const v = await newVersion(await newParcours(), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [v]);
+    const r = await one(`SELECT status, content_hash, signature, attestation FROM parcours_versions WHERE id = $1`, [v]);
+    expect(r).toEqual({ status: 'brouillon', content_hash: null, signature: null, attestation: null });
+    await db.query(`UPDATE parcours_versions SET content = '{"edited":1}' WHERE id = $1`, [v]);
+    const p = await newVersion(await newParcours(), '1.0.0', 'publie');
+    await refused(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [p], /transition publie -> brouillon/);
+  });
+  it('R-MP04-02: en_revision -> valide may erase markers (all or some) and nothing else', async () => {
+    const mk = async () => {
+      const v = await newVersion(await newParcours(), '1.0.0', 'en_revision', doc(true));
+      return v;
+    };
+    const validate = (id: string, content: object) =>
+      db.query(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`, [id, JSON.stringify(content), HASH]);
+    const all = await mk();
+    await validate(all, { tasks: [{ code: 'x', title: 'T' }, { code: 'y', title: 'U' }] });
+    const some = await mk();
+    await validate(some, { a_valider: true, tasks: [{ code: 'x', title: 'T' }, { code: 'y', title: 'U' }] });
+    const edited = await mk();
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [edited, JSON.stringify({ tasks: [{ code: 'x', title: 'CHANGE' }, { code: 'y', title: 'U' }] }), HASH], /contenu .* immuable/);
+    const added = await newVersion(await newParcours(), '1.0.0', 'en_revision', doc(false));
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [added, JSON.stringify(doc(true)), HASH], /contenu .* immuable/);
+    // once validated the content is frozen, markers included
+    await refused(`UPDATE parcours_versions SET content = '{}' WHERE id = $1`, [all], /contenu .* immuable/);
+    expect((await db.query(`SELECT path, value FROM rf_parcours_markers($1::jsonb) ORDER BY path`, [JSON.stringify(doc(true))])).rows).toEqual([
+      { path: '/a_valider', value: true }, { path: '/tasks/1/a_valider', value: true },
+    ]);
+    // the SET of markers must shrink: moving a marker (same count, other path) or changing its value is refused
+    const moved = await newVersion(await newParcours(), '1.0.0', 'en_revision', { tasks: [{ code: 'x', a_valider: true }, { code: 'y' }] });
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [moved, JSON.stringify({ tasks: [{ code: 'x' }, { code: 'y', a_valider: true }] }), HASH], /contenu .* immuable/);
+    const changed = await newVersion(await newParcours(), '1.0.0', 'en_revision', { tasks: [{ code: 'x', a_valider: true }] });
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [changed, JSON.stringify({ tasks: [{ code: 'x', a_valider: { acknowledged: true } }] }), HASH], /contenu .* immuable/);
+  });
+  it('M1: the signed envelope and the base stamp are written once at publication, then frozen; cleared on return to brouillon', async () => {
+    const v = await newVersion(await newParcours('org'), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET status = 'publie', signature = 's', published_at = now(), envelope = '{"code":"c","version":"1.0.0"}', base_stamp = 'global:x@2.0.0' WHERE id = $1`, [v]);
+    await refused(`UPDATE parcours_versions SET envelope = '{"code":"c","version":"9.9.9"}' WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await refused(`UPDATE parcours_versions SET base_stamp = 'global:x@3.0.0' WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await refused(`UPDATE parcours_versions SET envelope = NULL WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await db.query(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [v]);
+    expect((await one(`SELECT base_stamp FROM parcours_versions WHERE id = $1`, [v])).base_stamp).toBe('global:x@2.0.0');
+    await refused(`UPDATE parcours_versions SET envelope = '[]' WHERE id = $1`, [await newVersion(await newParcours(), '1.0.0')], /envelope/);
+    const w = await newVersion(await newParcours(), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET envelope = '{"a":1}', base_stamp = 'b' WHERE id = $1`, [w]);
+    await db.query(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [w]);
+    expect(await one(`SELECT envelope, base_stamp FROM parcours_versions WHERE id = $1`, [w])).toEqual({ envelope: null, base_stamp: null });
+  });
+  it('R-MP04-03: attestation columns (display_consent, revoked_fraud, revoked_at, revoked_by) and the fraud CHECK', async () => {
+    const ins = `INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on, status, revoked_reason, revoked_fraud, revoked_at, revoked_by, display_consent)
+      VALUES ($1, $2, 'veterinaire', 'CM', 'plateforme', 'r', $3, now(), '2028-12-10', $4, $5, $6, $7, $8, true)`;
+    const admin = randomUUID();
+    await refused(ins, [randomUUID(), ownerId, admin, 'active', null, true, null, null], /fraud_chk/);
+    await db.query(ins, [randomUUID(), ownerId, admin, 'retiree', 'fraude', true, new Date(), admin]);
+    const id = randomUUID();
+    await db.query(ins, [id, ownerId, admin, 'active', null, false, null, null]);
+    expect((await one(`SELECT display_consent, revoked_fraud FROM expert_attestations WHERE id = $1`, [id]))).toEqual({ display_consent: true, revoked_fraud: false });
+  });
+  it('R-MP04-04: logical deletion of a draft only, never undone, no way out of it, and not on a version that left brouillon', async () => {
+    const d = await newVersion(await newParcours(), '1.0.0');
+    await db.query(`UPDATE parcours_versions SET deleted_at = now() WHERE id = $1`, [d]);
+    await refused(`UPDATE parcours_versions SET deleted_at = NULL WHERE id = $1`, [d], /supprime ne revient pas/);
+    await refused(`UPDATE parcours_versions SET status = 'en_revision' WHERE id = $1`, [d], /supprime ne revient pas/);
+    const r = await newVersion(await newParcours(), '1.0.0', 'en_revision');
+    await refused(`UPDATE parcours_versions SET deleted_at = now() WHERE id = $1`, [r], /identite et auteurs/);
+    await refused(`UPDATE parcours_versions SET status = 'en_revision', deleted_at = now() WHERE id = $1`, [await newVersion(await newParcours())], /deleted_chk/);
+    expect((await one(`SELECT indexdef FROM pg_indexes WHERE indexname = 'parcours_versions_live_idx'`)).indexdef).toMatch(/WHERE \(deleted_at IS NULL\)/);
+  });
+  it('BE01: the enrollment keeps the version it was switched from, the date of the switch and the final indicators', async () => {
+    const p = await newParcours();
+    const v1 = await newVersion(p, '1.0.0', 'archive');
+    const v2 = await newVersion(p, '1.1.0', 'publie');
+    const enr = await newEnrollment(v2);
+    await db.query(`UPDATE parcours_enrollments SET switched_from_version_id = $2, switched_from_org_version_id = $2, switched_at = now(), kpi_finals = '{"mortalite_bp": 420, "marge": null}' WHERE id = $1`, [enr, v1]);
+    expect((await one(`SELECT switched_from_version_id AS a, kpi_finals AS k FROM parcours_enrollments WHERE id = $1`, [enr]))).toEqual({ a: v1, k: { mortalite_bp: 420, marge: null } });
+    await refused(`UPDATE parcours_enrollments SET kpi_finals = '[]' WHERE id = $1`, [enr], /kpi_finals/);
+    await refused(`UPDATE parcours_enrollments SET switched_from_version_id = $2 WHERE id = $1`, [enr, randomUUID()], /foreign key/);
+  });
+});
+
+describe('review points: identity, publication, open versions, attestations', () => {
+  it('1: code, level, Structure, subject type and speculation of a journey are frozen once a version left the draft', async () => {
+    const free = await newParcours();
+    await newVersion(free);
+    await db.query(`UPDATE parcours SET code = 'libre', subject_type = 'dog', speculation = 'chien' WHERE id = $1`, [free]); // drafts only: free
+    const p = await newParcours();
+    await newVersion(p, '1.0.0', 'en_revision');
+    for (const set of [`code = 'pirate'`, `level = 'org', organisation_id = '${orgId}'`, `subject_type = 'dog'`, `speculation = 'autre'`]) {
+      await refused(`UPDATE parcours SET ${set} WHERE id = $1`, [p], /identite d'un parcours/);
+    }
+    await db.query(`UPDATE parcours SET title = 'Nouveau titre' WHERE id = $1`, [p]);
+  });
+  it('2: upgrade, changelog, origin, publisher and dates are frozen outside the transition that sets them', async () => {
+    const p = await newParcours();
+    const v = await newVersion(p, '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET changelog = 'a', upgrade = 'proposee' WHERE id = $1`, [v]); // before publication
+    await db.query(`UPDATE parcours_versions SET status = 'publie', signature = 's', published_at = now(), published_by = $2 WHERE id = $1`, [v, ownerId]);
+    for (const set of [`upgrade = 'imposee_sanitaire'`, `changelog = 'b'`, `source_version_id = id`]) await refused(`UPDATE parcours_versions SET ${set} WHERE id = $1`, [v], /immuables/);
+    await refused(`UPDATE parcours_versions SET published_at = now() - interval '1 day' WHERE id = $1`, [v], /transition qui publie/);
+    await refused(`UPDATE parcours_versions SET published_by = NULL WHERE id = $1`, [v], /transition qui publie/);
+    await refused(`UPDATE parcours_versions SET archived_at = now() WHERE id = $1`, [v], /transition seulement/);
+    await db.query(`UPDATE parcours_versions SET suspended = true WHERE id = $1`, [v]);
+    await db.query(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [v]);
+    await refused(`UPDATE parcours_versions SET changelog = 'c' WHERE id = $1`, [v], /immuables/);
+  });
+  it('3: a draft or a version in review carries no hash, signature, attestation or envelope (CHECK)', async () => {
+    const v = await newVersion(await newParcours());
+    await refused(`UPDATE parcours_versions SET content_hash = $2 WHERE id = $1`, [v, HASH], /open_unsigned_chk/);
+    await refused(`UPDATE parcours_versions SET signature = 's' WHERE id = $1`, [v], /open_unsigned_chk/);
+    await refused(`UPDATE parcours_versions SET attestation = '{}' WHERE id = $1`, [v], /open_unsigned_chk/);
+    await db.query(`UPDATE parcours_versions SET status = 'en_revision' WHERE id = $1`, [v]);
+    await refused(`UPDATE parcours_versions SET envelope = '{}' WHERE id = $1`, [v], /open_unsigned_chk/);
+  });
+  it('6: a withdrawn attestation is terminal, revoked_at and revoked_by are written once, fraud can be added and never removed', async () => {
+    const admin = randomUUID();
+    const id = randomUUID();
+    await db.query(`INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on) VALUES ($1, $2, 'veterinaire', 'CM', 'plateforme', 'r', $3, now(), '2028-12-10')`, [id, ownerId, admin]);
+    await db.query(`UPDATE expert_attestations SET status = 'retiree', revoked_reason = 'doute', revoked_at = now(), revoked_by = $2 WHERE id = $1`, [id, admin]);
+    await refused(`UPDATE expert_attestations SET status = 'active' WHERE id = $1`, [id], /terminale/);
+    await refused(`UPDATE expert_attestations SET expires_on = '2030-01-01' WHERE id = $1`, [id], /terminale/);
+    await refused(`UPDATE expert_attestations SET revoked_at = now() WHERE id = $1`, [id], /ecrit une seule fois/);
+    await refused(`UPDATE expert_attestations SET revoked_by = $2 WHERE id = $1`, [id, randomUUID()], /ecrit une seule fois/);
+    await refused(`UPDATE expert_attestations SET revoked_reason = 'autre' WHERE id = $1`, [id], /terminale/);
+    await db.query(`UPDATE expert_attestations SET revoked_fraud = true, revoked_reason = 'fraude averee' WHERE id = $1`, [id]); // requalification
+    await refused(`UPDATE expert_attestations SET revoked_fraud = false WHERE id = $1`, [id], /ne se retire pas/);
+  });
+  it('A2: an attestation cannot be deleted once withdrawn (and the application role cannot delete any)', async () => {
+    const admin = randomUUID();
+    const ins = (id: string) => db.query(`INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on) VALUES ($1, $2, 'veterinaire', 'CM', 'plateforme', 'r', $3, now(), '2028-12-10')`, [id, ownerId, admin]);
+    const id = randomUUID();
+    await ins(id);
+    await db.query(`UPDATE expert_attestations SET status = 'retiree', revoked_reason = 'doute', revoked_at = now(), revoked_by = $2 WHERE id = $1`, [id, admin]);
+    await refused(`DELETE FROM expert_attestations WHERE id = $1`, [id], /ne se supprime pas/);
+    expect(await count(`expert_attestations WHERE id = '${id}'`)).toBe(1);
+  });
+  it('enrollment: close_reason and closed_on only once the enrollment is not en_cours', async () => {
+    const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
+    await refused(`UPDATE parcours_enrollments SET close_reason = 'meteo' WHERE id = $1`, [enr], /open_chk/);
+    await refused(`UPDATE parcours_enrollments SET closed_on = '2026-12-10' WHERE id = $1`, [enr], /open_chk/);
+  });
+});
+
 describe('SEC-PARC-29: journals in append-only', () => {
   it('an adjustment cannot be updated, deleted or truncated, even by the owner; a transition neither', async () => {
     const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
@@ -217,22 +371,63 @@ describe('SEC-PARC-29: journals in append-only', () => {
     await refused(`UPDATE parcours_transitions SET reason = 'x' WHERE id = $1`, [t], /ajout seul/);
     await refused(`DELETE FROM parcours_transitions WHERE id = $1`, [t], /ajout seul/);
   });
-  it('the setting rf.parcours_purge alone does not open the DELETE of an active farm; the erasure function does it for a closed farm only', async () => {
+  it('B1: the erasure of a journal needs a TERMINAL farm (deleted AND owner account closed); a restorable farm keeps its journal', async () => {
     const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
     const a = await adjust(enr);
     await db.query('BEGIN');
     await db.query(`SELECT set_config('rf.parcours_purge', 'on', true)`);
     await expect(db.query(`DELETE FROM parcours_adjustments WHERE id = $1`, [a])).rejects.toThrow(/ajout seul/);
     await db.query('ROLLBACK');
-    await expect(db.query(`SELECT rf_purge_parcours_adjustments($1)`, [farmId])).rejects.toThrow(/ajout seul/); // active farm: refused
+    await expect(db.query(`SELECT rf_purge_parcours_farm($1)`, [farmId])).rejects.toThrow(/effacement refuse/); // active farm
     expect(await count(`parcours_adjustments WHERE id = '${a}'`)).toBe(1);
+    // a farm deleted by its (still active) owner is restorable: refused, journal intact, then restored
+    const owner = randomUUID();
+    await db.query(`INSERT INTO users (id, phone) VALUES ($1, $2)`, [owner, `+2376900${Math.floor(Math.random() * 90000 + 10000)}`]);
     const closed = randomUUID();
-    await db.query(`INSERT INTO farms (id, owner_id, name) VALUES ($1, $2, 'Ferme fermee')`, [closed, ownerId]);
+    await db.query(`INSERT INTO farms (id, owner_id, name) VALUES ($1, $2, 'Ferme fermee')`, [closed, owner]);
     const ce = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'), closed);
     await adjust(ce, closed);
+    await adjust(ce, closed);
     await db.query(`UPDATE farms SET deleted_at = now() WHERE id = $1`, [closed]);
-    expect(Number((await one(`SELECT rf_purge_parcours_adjustments($1) AS n`, [closed])).n)).toBe(1);
+    await expect(db.query(`SELECT rf_purge_parcours_farm($1)`, [closed])).rejects.toThrow(/effacement refuse/);
+    await expect(db.query(`SELECT rf_erase_parcours_farm($1)`, [closed])).rejects.toThrow(/effacement refuse/);
+    expect(await count(`parcours_adjustments WHERE farm_id = '${closed}'`)).toBe(2);
+    await db.query(`UPDATE farms SET deleted_at = NULL WHERE id = $1`, [closed]);
+    // owner with deleted_at ALONE (also set by the cancellation of an import) or closed but not anonymised: still refused
+    await db.query(`UPDATE users SET deleted_at = now() WHERE id = $1`, [owner]);
+    await expect(db.query(`SELECT rf_purge_parcours_farm($1)`, [closed])).rejects.toThrow(/effacement refuse/);
+    await expect(db.query(`SELECT rf_erase_parcours_farm($1)`, [closed])).rejects.toThrow(/effacement refuse/);
+    await db.query(`UPDATE users SET account_status = 'cloture' WHERE id = $1`, [owner]);
+    await expect(db.query(`SELECT rf_purge_parcours_farm($1)`, [closed])).rejects.toThrow(/effacement refuse/);
+    expect(await count(`parcours_adjustments WHERE farm_id = '${closed}'`)).toBe(2);
+    // terminal: farm deleted AND account closed AND anonymised
+    await db.query(`UPDATE farms SET deleted_at = now() WHERE id = $1`, [closed]);
+    await db.query(`UPDATE users SET account_status = 'cloture', deleted_at = now(), phone = 'supprime:' || id::text WHERE id = $1`, [owner]);
+    await db.query(`UPDATE parcours_enrollments SET status = 'en_cours' WHERE id = $1`, [ce]);
+    await db.query(`SELECT rf_erase_parcours_farm($1)`, [closed]);
+    expect((await one(`SELECT deleted_at IS NOT NULL AS gone FROM parcours_enrollments WHERE id = $1`, [ce])).gone).toBe(true);
+    expect(Number((await one(`SELECT rf_purge_parcours_farm($1) AS n`, [closed])).n)).toBe(2);
     expect(await count(`parcours_adjustments WHERE farm_id = '${closed}'`)).toBe(0);
+    expect(await count(`parcours_adjustments WHERE id = '${a}'`)).toBe(1); // another farm: untouched
+  });
+  it('point 5: the server dates cannot be antedated (transitions.at, adjustments.received_at)', async () => {
+    const p = await newParcours();
+    const v = await newVersion(p);
+    const t = randomUUID();
+    await db.query(`INSERT INTO parcours_transitions (id, parcours_id, version_id, action, to_status, actor_id, content_hash_after, at) VALUES ($1, $2, $3, 'creer', 'brouillon', $4, $5, '2020-01-01')`, [t, p, v, ownerId, HASH]);
+    expect((await one(`SELECT at > now() - interval '1 minute' AS fresh FROM parcours_transitions WHERE id = $1`, [t])).fresh).toBe(true);
+    const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
+    const a = randomUUID();
+    await db.query(`INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, at, actor_id, outcome, received_at) VALUES ($1, $2, $3, 'param', now(), $4, 'accepte', '2020-01-01')`, [a, farmId, enr, ownerId]);
+    expect((await one(`SELECT received_at > now() - interval '1 minute' AS fresh FROM parcours_adjustments WHERE id = $1`, [a])).fresh).toBe(true);
+  });
+  it('point 6: reviews are append only', async () => {
+    const v = await newVersion(await newParcours(), '1.0.0', 'en_revision');
+    const id = randomUUID();
+    await db.query(`INSERT INTO parcours_reviews (id, version_id, reviewer_id, decision, content_hash) VALUES ($1, $2, $3, 'refuser', $4)`, [id, v, ownerId, HASH]);
+    await refused(`UPDATE parcours_reviews SET comment = 'x' WHERE id = $1`, [id], /ajout seul/);
+    await refused(`DELETE FROM parcours_reviews WHERE id = $1`, [id], /ajout seul/);
+    await refused(`TRUNCATE parcours_reviews`, [], /ajout seul/);
   });
   it('a refused adjustment must carry its reason; the server date received_at is set by the database', async () => {
     const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
@@ -298,22 +493,102 @@ describe('B4: parcours_task_logs, entries immutable by id, union only', () => {
     await refused(`UPDATE parcours_task_logs SET entries = entries - $2 WHERE id = $1`, [row, e1], /ne se remplace ni ne se supprime/);
     await refused(`UPDATE parcours_task_logs SET entries = jsonb_set(entries, ARRAY[$2], '{"key":"vacc#1","state":"annule"}') WHERE id = $1`, [row, e1], /ne se remplace ni ne se supprime/);
     await refused(`UPDATE parcours_task_logs SET entries = '{}' WHERE id = $1`, [row], /ne se remplace ni ne se supprime/);
-    await refused(`UPDATE parcours_task_logs SET log_date = '2026-12-11' WHERE id = $1`, [row], /immuables/);
+    await refused(`UPDATE parcours_task_logs SET log_date = '2026-12-11' WHERE id = $1`, [row], /immuable/);
     const s1 = Number((await one(`SELECT sync_version FROM parcours_task_logs WHERE id = $1`, [row])).sync_version);
-    await db.query(`UPDATE parcours_task_logs SET entries = entries WHERE id = $1`, [row]);
+    // an UPDATE that changes nothing is skipped: no sync_version bump, zero rows touched
+    expect((await db.query(`UPDATE parcours_task_logs SET entries = entries WHERE id = $1`, [row])).rowCount).toBe(0);
+    expect(Number((await one(`SELECT sync_version FROM parcours_task_logs WHERE id = $1`, [row])).sync_version)).toBe(s1);
+    await db.query(`UPDATE parcours_task_logs SET entries = entries || $2::jsonb WHERE id = $1`, [row, JSON.stringify({ [randomUUID()]: { key: 'vacc#2', state: 'fait' } })]);
     expect(Number((await one(`SELECT sync_version FROM parcours_task_logs WHERE id = $1`, [row])).sync_version)).toBeGreaterThan(s1);
   });
+  it('B2: a task-log row is never deleted, soft-deleted, renumbered or truncated (outside the terminal erasure)', async () => {
+    const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
+    const row = randomUUID();
+    await db.query(`INSERT INTO parcours_task_logs (id, farm_id, enrollment_id, log_date, entries) VALUES ($1, $2, $3, '2026-12-10', $4)`, [row, farmId, enr, JSON.stringify({ [randomUUID()]: { state: 'fait' } })]);
+    await refused(`DELETE FROM parcours_task_logs WHERE id = $1`, [row], /ne se supprime pas/);
+    await refused(`UPDATE parcours_task_logs SET deleted_at = now() WHERE id = $1`, [row], /immuable/);
+    await refused(`UPDATE parcours_task_logs SET id = $2 WHERE id = $1`, [row, randomUUID()], /immuable/);
+    await refused(`TRUNCATE parcours_task_logs`, [], /TRUNCATE refuse/);
+    await db.query('BEGIN');
+    await db.query(`SELECT set_config('rf.parcours_purge', 'on', true)`);
+    await expect(db.query(`DELETE FROM parcours_task_logs WHERE id = $1`, [row])).rejects.toThrow(/ne se supprime pas/); // the setting alone opens nothing
+    await db.query('ROLLBACK');
+    expect(await count(`parcours_task_logs WHERE id = '${row}'`)).toBe(1);
+  });
+  it('terminal erasure scrubs the free text of the entries and of the adjustments but keeps their structure', async () => {
+    const owner = randomUUID();
+    await db.query(`INSERT INTO users (id, phone) VALUES ($1, $2)`, [owner, `+2376900${Math.floor(Math.random() * 90000 + 10000)}`]);
+    const f = randomUUID();
+    await db.query(`INSERT INTO farms (id, owner_id, name) VALUES ($1, $2, 'Ferme texte')`, [f, owner]);
+    const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'), f);
+    const e1 = randomUUID();
+    const row = randomUUID();
+    await db.query(`INSERT INTO parcours_task_logs (id, farm_id, enrollment_id, log_date, entries) VALUES ($1, $2, $3, '2026-12-10', $4)`,
+      [row, f, enr, JSON.stringify({ [e1]: { id: e1, key: 'vacc#1', state: 'fait', at: '2026-12-10T08:00:00Z', done_date: '2026-12-10', note: 'chez Mme X', value: 'Appeler Mme Ngo au 690112233', proof_ref: 'm1', link: { kind: 'daily_log', id: e1 } } })]);
+    const adj = randomUUID();
+    await db.query(`INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, outcome) VALUES ($1, $2, $3, 'task_add', $5, now(), $4, 'accepte')`, [adj, f, enr, owner, JSON.stringify(TASK_ADD)]);
+    await db.query(`UPDATE farms SET deleted_at = now() WHERE id = $1`, [f]);
+    await db.query(`UPDATE users SET account_status = 'cloture', deleted_at = now(), phone = 'supprime:' || id::text WHERE id = $1`, [owner]);
+    await db.query(`SELECT rf_erase_parcours_farm($1)`, [f]);
+    const scrubbed = { [e1]: { id: e1, key: 'vacc#1', state: 'fait', at: '2026-12-10T08:00:00Z', done_date: '2026-12-10', link: { kind: 'daily_log', id: e1 } } };
+    expect((await one(`SELECT entries FROM parcours_task_logs WHERE id = $1`, [row])).entries).toEqual(scrubbed);
+    expect((await one(`SELECT payload FROM parcours_adjustments WHERE id = $1`, [adj])).payload).toEqual(TASK_ADD_SCRUBBED);
+    expect(JSON.stringify((await one(`SELECT payload FROM parcours_adjustments WHERE id = $1`, [adj])).payload)).not.toContain('690112233');
+    await refused(`UPDATE parcours_adjustments SET type = 'param' WHERE id = $1`, [adj], /ajout seul/);
+  });
+});
+
+describe('EF-CON-04 and seed: erasure of an account, purge of the demo farms', () => {
+  it('executeDeletion scrubs the journeys of the farms of the closed account (real database)', async () => {
+    const { executeDeletion } = require('../src/users/retention.service'); // eslint-disable-line @typescript-eslint/no-var-requires
+    const owner = randomUUID();
+    await db.query(`INSERT INTO users (id, phone) VALUES ($1, $2)`, [owner, `+2376900${Math.floor(Math.random() * 90000 + 10000)}`]);
+    const f = randomUUID();
+    await db.query(`INSERT INTO farms (id, owner_id, name) VALUES ($1, $2, 'Ferme a effacer')`, [f, owner]);
+    const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'), f);
+    const e1 = randomUUID();
+    await db.query(`INSERT INTO parcours_task_logs (id, farm_id, enrollment_id, log_date, entries) VALUES ($1, $2, $3, '2026-12-10', $4)`, [randomUUID(), f, enr, JSON.stringify({ [e1]: { id: e1, key: 'vacc#1', state: 'fait', at: '2026-12-10T08:00:00Z', note: 'texte libre', value: 'Appeler Mme Ngo au 690112233' } })]);
+    const adj = randomUUID();
+    await db.query(`INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, outcome, reason) VALUES ($1, $2, $3, 'task_add', $5, now(), $4, 'refuse', 'hors_bornes')`, [adj, f, enr, owner, JSON.stringify(TASK_ADD)]);
+    const req = randomUUID();
+    await db.query(`INSERT INTO account_requests (id, user_id, type, status) VALUES ($1, $2, 'delete', 'planifiee')`, [req, owner]);
+    await ds.transaction((em: unknown) => executeDeletion(em, { id: req, user_id: owner }, { record: async () => undefined }));
+    expect((await one(`SELECT deleted_at IS NOT NULL AS gone FROM parcours_enrollments WHERE id = $1`, [enr])).gone).toBe(true);
+    expect((await one(`SELECT entries FROM parcours_task_logs WHERE farm_id = $1`, [f])).entries).toEqual({ [e1]: { id: e1, key: 'vacc#1', state: 'fait', at: '2026-12-10T08:00:00Z' } });
+    expect((await one(`SELECT payload, reason FROM parcours_adjustments WHERE id = $1`, [adj]))).toEqual({ payload: TASK_ADD_SCRUBBED, reason: 'hors_bornes' });
+    expect((await one(`SELECT account_status FROM users WHERE id = $1`, [owner])).account_status).toBe('cloture');
+  });
+  it('the seed purges the leftover farms in the right order and stays idempotent: a farm with a journal is closed, the others are removed', async () => {
+    const demoOrg = require('../src/seed/demo').DEMO.orgId; // eslint-disable-line @typescript-eslint/no-var-requires
+    const mk = async (name: string, withJournal: boolean) => {
+      const f = randomUUID();
+      await db.query(`INSERT INTO farms (id, owner_id, name, organisation_id) VALUES ($1, $2, $3, $4)`, [f, ownerId, name, demoOrg]);
+      const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'), f);
+      await db.query(`INSERT INTO farm_baselines (id, farm_id, speculation, param_version) VALUES ($1, $2, 'volaille', 'p')`, [randomUUID(), f]);
+      if (withJournal) await adjust(enr, f);
+      return f;
+    };
+    const plain = await mk('Ferme Test plain', false);
+    const journal = await mk('Ferme Test journal', true);
+    await runSeed(app);
+    await runSeed(app); // idempotent
+    expect(await count(`farms WHERE id = '${plain}'`)).toBe(0);
+    expect(await count(`parcours_enrollments WHERE farm_id = '${plain}'`)).toBe(0);
+    expect(await count(`farm_baselines WHERE farm_id = '${plain}'`)).toBe(0);
+    expect(await one(`SELECT name, organisation_id, deleted_at IS NOT NULL AS gone FROM farms WHERE id = $1`, [journal])).toEqual({ name: 'Exploitation supprimee', organisation_id: null, gone: true });
+    expect(await count(`parcours_adjustments WHERE farm_id = '${journal}'`)).toBe(1);
+  }, 240000);
 });
 
 describe('rights of the application role', () => {
   itTwoRoles('no DELETE or TRUNCATE on the journals, DELETE of a version only through the trigger, EXECUTE of the erasure function', async () => {
     const role = process.env.DB_APP_ROLE as string;
-    for (const t of ['parcours_adjustments', 'parcours_transitions']) {
+    for (const t of ['parcours_adjustments', 'parcours_transitions', 'parcours_reviews', 'parcours_task_logs']) {
       expect((await one(`SELECT has_table_privilege($1, $2, 'DELETE') AS ok`, [role, t])).ok).toBe(false);
       expect((await one(`SELECT has_table_privilege($1, $2, 'TRUNCATE') AS ok`, [role, t])).ok).toBe(false);
       expect((await one(`SELECT has_table_privilege($1, $2, 'INSERT') AS ok`, [role, t])).ok).toBe(true);
     }
-    expect((await one(`SELECT has_function_privilege($1, 'rf_purge_parcours_adjustments(uuid)', 'EXECUTE') AS ok`, [role])).ok).toBe(true);
+    expect((await one(`SELECT has_function_privilege($1, 'rf_purge_parcours_farm(uuid)', 'EXECUTE') AS ok`, [role])).ok).toBe(true);
     const app = new Client({ connectionString: appUrl(TEST_DB) });
     await app.connect();
     try {
@@ -347,7 +622,7 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
       expect(await exists(M.PARCOURS_BACKUP_SCHEMA, t)).toBe(true);
     }
     for (const t of SEED_TABLES) expect(await count(t)).toBe(before[t]);
-    expect((await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('rf_parcours_version_guard', 'rf_parcours_journal_guard', 'rf_purge_parcours_adjustments', 'rf_parcours_task_log_guard')`)).n).toBe(0);
+    expect((await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('rf_parcours_version_guard', 'rf_parcours_journal_guard', 'rf_purge_parcours_farm', 'rf_erase_parcours_farm', 'rf_parcours_task_log_guard', 'rf_parcours_strip_markers', 'rf_parcours_markers', 'rf_parcours_terminal', 'rf_parcours_server_time', 'rf_parcours_identity_guard', 'rf_expert_attestation_guard')`)).n).toBe(0);
     // nothing in the backup blocks a farm: no foreign key from the backup to public.farms / organisations
     expect((await one(`SELECT count(*)::int AS n FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
       WHERE n.nspname = $1 AND c.contype = 'f' AND c.confrelid::regclass::text IN ('farms', 'organisations')`, [M.PARCOURS_BACKUP_SCHEMA])).n).toBe(0);
@@ -364,10 +639,26 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     // guards are back after the up
     await refused(`UPDATE parcours_versions SET content = '{"x":1}' WHERE id = $1`, [v], /immuable/);
     await refused(`DELETE FROM parcours_adjustments WHERE id = $1`, [adj], /ajout seul/);
-    // second cycle: a stale copy is replaced, a farm can still be written
+    // second cycle: a down that finds an older backup refuses and changes nothing
+    await db.query(`CREATE SCHEMA ${M.PARCOURS_BACKUP_SCHEMA}`);
+    await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
+    expect(await exists('public', 'parcours_versions')).toBe(true);
+    await db.query(`DROP SCHEMA ${M.PARCOURS_BACKUP_SCHEMA}`);
     await ds.undoLastMigration({ transaction: 'each' });
+    expect(await count(`${M.PARCOURS_BACKUP_SCHEMA}.parcours_adjustments`)).toBe(adjRows);
+    // an outside key with an ORPHAN (a farm purged while the tables were away) stays NOT VALID, the others are validated
+    const orphanFarm = randomUUID();
+    await db.query(`INSERT INTO ${M.PARCOURS_BACKUP_SCHEMA}.farm_baselines (id, farm_id, speculation, param_version) VALUES ($1, $2, 'volaille', 'p')`, [randomUUID(), orphanFarm]);
     await ds.runMigrations({ transaction: 'each' });
-    expect(await count('parcours_adjustments')).toBeGreaterThanOrEqual(1);
+    expect(await count('parcours_adjustments')).toBe(adjRows);
+    expect(await count('parcours')).toBe(parcoursRows);
+    expect(await count('parcours_versions')).toBe(versionRows);
+    const keys = (await db.query(`SELECT conname, convalidated FROM pg_constraint WHERE conname LIKE '%\\_fk' AND contype = 'f' AND conrelid::regclass::text IN ('farm_baselines', 'parcours_adjustments', 'parcours')`)).rows;
+    expect(keys.find((k) => k.conname === 'farm_baselines_farm_id_fk')?.convalidated).toBe(false);
+    expect(keys.find((k) => k.conname === 'parcours_adjustments_farm_id_fk')?.convalidated).toBe(true);
+    expect(keys.find((k) => k.conname === 'parcours_organisation_id_fk')?.convalidated).toBe(true);
+    await db.query(`DELETE FROM farm_baselines WHERE farm_id = $1`, [orphanFarm]);
+    await db.query(`ALTER TABLE farm_baselines VALIDATE CONSTRAINT farm_baselines_farm_id_fk`); // the runbook step
   });
 });
 
@@ -409,7 +700,14 @@ describe('EXPLAIN of the pull and report queries', () => {
         randomUUID(), orgId, i % 2 ? '2026-S1' : '2026-S2', `s${i % 7}`, `p${i}`,
       ]);
     }
-    await db.query(`ANALYZE parcours_enrollments; ANALYZE parcours_adjustments; ANALYZE parcours_impact_snapshots`);
+    // 30 000 enrollments x 5 days = 150 000 rows of task logs
+    await db.query(
+      `INSERT INTO parcours_task_logs (id, farm_id, enrollment_id, log_date, entries)
+       SELECT gen_random_uuid(), e.farm_id, e.id, date '2026-06-01' + d, jsonb_build_object(gen_random_uuid()::text, jsonb_build_object('key', 'k#1', 'state', 'fait'))
+         FROM parcours_enrollments e, generate_series(0, 4) d WHERE e.farm_id = ANY($1::uuid[])`,
+      [farms],
+    );
+    await db.query(`ANALYZE parcours_enrollments; ANALYZE parcours_adjustments; ANALYZE parcours_impact_snapshots; ANALYZE parcours_task_logs`);
   }, 120000);
 
   it('pull (sync): farms of the user, after the cursor, capped, ordered by sync_version: uses (farm_id, sync_version) (top-N sort of the page, as the other synchronised tables)', async () => {
@@ -426,6 +724,14 @@ describe('EXPLAIN of the pull and report queries', () => {
       [farms.slice(0, 3), cursor, 200, cursor + 100000000],
     );
     expect(adj).toMatch(/parcours_adjustments_farm_sync_idx/);
+  });
+  it('pull of the task logs (150 000 rows): uses (farm_id, sync_version); the day of an enrollment uses the UNIQUE', async () => {
+    expect(Number((await one(`SELECT count(*) AS n FROM parcours_task_logs WHERE farm_id = ANY($1)`, [farms])).n)).toBe(N_FARMS * 750 * 5);
+    const cursor = Number((await one(`SELECT min(sync_version) AS m FROM parcours_task_logs`)).m);
+    expect(await explain('pull task logs', `SELECT t.* FROM parcours_task_logs t WHERE t.farm_id = ANY($1) AND t.sync_version > $2 AND t.sync_version <= $4 ORDER BY t.sync_version LIMIT $3`,
+      [farms.slice(0, 3), cursor + 1000, 200, cursor + 100000000])).toMatch(/parcours_task_logs_farm_sync_idx/);
+    const row = await one(`SELECT enrollment_id FROM parcours_task_logs LIMIT 1 OFFSET 777`);
+    expect(await explain('task logs of an enrollment', `SELECT * FROM parcours_task_logs WHERE enrollment_id = $1 AND log_date BETWEEN '2026-06-01' AND '2026-06-30'`, [row.enrollment_id])).toMatch(/parcours_task_logs_day_uq/);
   });
   it('report: active plans of a farm, enrollments of a subject, journal of an enrollment in replay order, org snapshots', async () => {
     const sub = await one(`SELECT subject_type, subject_id, id FROM parcours_enrollments WHERE farm_id = $1 LIMIT 1 OFFSET 10`, [farms[0]]);

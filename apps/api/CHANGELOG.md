@@ -1,6 +1,18 @@
 # CHANGELOG de l'API RecallFarm
 
 ## Non publie — P2-parcours, BE-PARC-01 (branche feat/P2-parcours-BE01)
+## Non publie — P2-parcours, DI-PARC-01 (branche feat/P2-parcours-DI01)
+
+### Ajoute (base de donnees)
+- Migration `1761500000034-Parcours` (reversible : le down deplace les tables dans `rf_backup_parcours`, il refuse si ce schema existe) et entites
+  `entities/parcours.ts` : 11 tables du lot Parcours, triggers d'immuabilite des versions (SEC-PARC-13), journaux en ajout seul (SEC-PARC-29),
+  CHECK k >= 5 sur les agregats, entrees de `parcours_task_logs` immuables par id (B4), dates serveur forcees.
+- Effacement (EF-CON-04) : `rf_erase_parcours_farm` / `rf_purge_parcours_farm`, etat terminal seulement (ferme supprimee ET compte clos) ;
+  `executeDeletion` efface les textes libres des parcours ; le seed ferme (au lieu de supprimer) une ferme de test qui a un journal.
+- Role applicatif : pas de DELETE sur `parcours_adjustments`, `parcours_transitions`, `parcours_reviews`, `parcours_task_logs`.
+- Tests : `test/parcours-migration.e2e-spec.ts` (45) ; listes de migrations des tests existants completees.
+
+## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
 
 ### Ajoute
 - **API ferme des parcours** (contrat parcours.openapi.json 0.2.x, D-17, ADR-023) : catalogue (marge indicative, libelles resolus),
