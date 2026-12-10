@@ -1825,6 +1825,447 @@
    }
   },
   {
+   "name": "moteur B1 : elargissement d une fenetre close puis decalage du demarrage : fige (la fenetre close n est pas rouverte)",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 2,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 5
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": [],
+    "start_date_adjust": {
+     "max_days_before": 5,
+     "max_days_after": 10
+    }
+   },
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t",
+     "before_days": 0,
+     "after_days": 5,
+     "at": "2026-03-05T08:00:00Z"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-04",
+     "at": "2026-03-05T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "w"
+    ],
+    "rejected": [
+     {
+      "id": "s",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   }
+  },
+  {
+   "name": "moteur B1 variante : tache personnelle close retiree, decalage du demarrage fige, retour arriere du retrait",
+   "doc": "mini",
+   "patch": {
+    "tasks": [],
+    "health_steps": [],
+    "start_date_adjust": {
+     "max_days_before": 5,
+     "max_days_after": 10
+    }
+   },
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a",
+     "type": "task_add",
+     "task": {
+      "code": "f_x",
+      "label": "X",
+      "day": 1
+     }
+    },
+    {
+     "id": "r",
+     "type": "task_remove",
+     "code": "f_x"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-04",
+     "at": "2026-03-05T08:00:00Z"
+    },
+    {
+     "id": "v",
+     "type": "revert",
+     "target": "r",
+     "at": "2026-03-05T09:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a",
+     "r",
+     "v"
+    ],
+    "rejected": [
+     {
+      "id": "s",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   },
+   "personal_codes": [
+    "f_x"
+   ]
+  },
+  {
+   "name": "moteur A1 : ordre de adjusted.tasks = ordre du parcours (code numerique 12 apres t_j5)",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "12",
+      "phase": "b",
+      "day": 6,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 2
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": []
+   },
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "task_window",
+     "task": "12",
+     "before_days": 0,
+     "after_days": 2,
+     "at": "2026-03-01T08:00:00.000Z"
+    },
+    {
+     "id": "a2",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 2,
+     "after_days": 3,
+     "at": "2026-03-01T08:00:00.000Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1",
+     "a2"
+    ],
+    "adjusted": {
+     "params": [],
+     "tasks": [
+      "t_j5",
+      "12"
+     ],
+     "start_date": false
+    }
+   }
+  },
+  {
+   "name": "moteur A5 : retour d une tache personnelle retiree au-dela du plafond : limite",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "max_personal_tasks": 3
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "task_add",
+     "task": {
+      "code": "f_a",
+      "label": "A",
+      "day": 1
+     }
+    },
+    {
+     "id": "a2",
+     "type": "task_add",
+     "task": {
+      "code": "f_b",
+      "label": "B",
+      "day": 1
+     }
+    },
+    {
+     "id": "a3",
+     "type": "task_add",
+     "task": {
+      "code": "f_c",
+      "label": "C",
+      "day": 1
+     }
+    },
+    {
+     "id": "a4",
+     "type": "task_remove",
+     "code": "f_a"
+    },
+    {
+     "id": "a5",
+     "type": "task_add",
+     "task": {
+      "code": "f_d",
+      "label": "D",
+      "day": 1
+     }
+    },
+    {
+     "id": "a6",
+     "type": "revert",
+     "target": "a4"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1",
+     "a2",
+     "a3",
+     "a4",
+     "a5"
+    ],
+    "rejected": [
+     {
+      "id": "a6",
+      "reason": "limite"
+     }
+    ]
+   },
+   "personal_codes": [
+    "f_b",
+    "f_c",
+    "f_d"
+   ]
+  },
+  {
+   "name": "moteur A6 : ajustement antidate de plus de 7 jours avant sa reception refuse",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 2,
+     "after_days": 3,
+     "at": "2026-02-25T08:00:00Z",
+     "received_at": "2026-03-05T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "a1",
+      "reason": "antidate"
+     }
+    ],
+    "windows": {}
+   }
+  },
+  {
+   "name": "moteur A6 : date de demarrage antidatee avant la premiere realisation, recue apres : figee",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "first_realisation_at": "2026-03-01T09:00:00Z"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "start_date",
+     "date": "2026-03-02",
+     "at": "2026-03-01T08:00:00Z",
+     "received_at": "2026-03-01T10:00:00Z"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "a1",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   }
+  },
+  {
+   "name": "moteur B1 (scenario Dart) : jour 5, fenetre {0,1}, elargie a 20 le 9 mars apres fermeture puis decalage : fige",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 5,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 20
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": [],
+    "start_date_adjust": {
+     "max_days_before": 5,
+     "max_days_after": 10
+    }
+   },
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t",
+     "before_days": 0,
+     "after_days": 20,
+     "at": "2026-03-09T08:00:00Z"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-06",
+     "at": "2026-03-09T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "w"
+    ],
+    "rejected": [
+     {
+      "id": "s",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   }
+  },
+  {
+   "name": "moteur B1 jalons compris : un jalon qui avance l echeance ferme la fenetre plus tot, decalage fige",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 5,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": [],
+    "start_date_adjust": {
+     "max_days_before": 5,
+     "max_days_after": 10
+    }
+   },
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "m",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-04"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-02",
+     "at": "2026-03-06T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "m"
+    ],
+    "rejected": [
+     {
+      "id": "s",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   }
+  },
+  {
    "name": "B2 : retour arriere d une date de demarrage apres la premiere realisation refuse (fige)",
    "doc": "mini",
    "ctx": {
@@ -3887,6 +4328,242 @@
    }
   },
   {
+   "name": "moteur A6 : fenetre antidatee de 3 jours, recue apres la fermeture : date d effet = reception, l occurrence close n est pas rouverte",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t",
+     "before_days": 0,
+     "after_days": 5,
+     "at": "2026-03-02T08:00:00Z",
+     "received_at": "2026-03-05T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-05"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 2,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 5
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": []
+   },
+   "expected": {
+    "by_key": {
+     "t#0": {
+      "window_end": "2026-03-03",
+      "status": "non_realisee"
+     }
+    }
+   }
+  },
+  {
+   "name": "moteur A6 : la meme fenetre recue le jour meme (2 mars) s applique",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t",
+     "before_days": 0,
+     "after_days": 5,
+     "at": "2026-03-02T08:00:00Z",
+     "received_at": "2026-03-02T08:05:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-05"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 2,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 5
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": []
+   },
+   "expected": {
+    "by_key": {
+     "t#0": {
+      "window_end": "2026-03-08",
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "moteurs (a) adj forge : day_param non entier -> defaut du parametre",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "adj_patch": {
+    "values": {
+     "p_day": 7.5
+    }
+   },
+   "expected": {
+    "by_key": {
+     "t_param#0": {
+      "day": 7,
+      "due_date": "2026-03-08"
+     }
+    }
+   }
+  },
+  {
+   "name": "moteurs (a) adj forge : day_param hors [min, max] -> defaut du parametre",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "adj_patch": {
+    "values": {
+     "p_day": 20
+    }
+   },
+   "expected": {
+    "by_key": {
+     "t_param#0": {
+      "day": 7,
+      "due_date": "2026-03-08"
+     }
+    }
+   }
+  },
+  {
+   "name": "moteurs (a) adj forge : tache personnelle a periode 0 ou 400 -> aucune occurrence (jamais de boucle infinie)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "adj_patch": {
+    "personal_tasks": [
+     {
+      "code": "f_z",
+      "label": "Z",
+      "every_days": 0,
+      "from_day": 0,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "category": "autre"
+     },
+     {
+      "code": "f_y",
+      "label": "Y",
+      "every_days": 400,
+      "from_day": 0,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "category": "autre"
+     }
+    ]
+   },
+   "expected": {
+    "count": 11
+   }
+  },
+  {
+   "name": "moteurs (a) adj forge : fenetre invalide d une tache personnelle -> fenetre {0,0} ; code hors f_ ignore",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "adj_patch": {
+    "personal_tasks": [
+     {
+      "code": "f_w",
+      "label": "W",
+      "day": 2,
+      "window": {
+       "before_days": -1,
+       "after_days": "x"
+      },
+      "category": "autre"
+     },
+     {
+      "code": "zz",
+      "label": "Z",
+      "day": 2,
+      "category": "autre"
+     }
+    ]
+   },
+   "expected": {
+    "count": 12,
+    "by_key": {
+     "f_w#0": {
+      "window_start": "2026-03-03",
+      "window_end": "2026-03-03"
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
@@ -4053,6 +4730,99 @@
    "expected": {
     "ok": true,
     "reminders": []
+   }
+  },
+  {
+   "name": "moteurs (b) : before_open_days et escalation.after_close_days absents -> ni ouverture ni escalade (jamais NaN ni 0 implicite)",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-03"
+    }
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "reminders": {
+     "at_close": true,
+     "after_close_days": 1,
+     "critical_reminders": true,
+     "escalation": {
+      "to": [
+       "organisation"
+      ],
+      "critical_only": true
+     }
+    }
+   },
+   "today": "2026-03-03",
+   "expected": {
+    "ok": true,
+    "reminders": [
+     {
+      "key": "t_crit#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-05"
+     },
+     {
+      "key": "t_crit#0",
+      "moment": "retard",
+      "send_date": "2026-03-06"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-08"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "retard",
+      "send_date": "2026-03-09"
+     }
+    ]
+   }
+  },
+  {
+   "name": "moteurs (b) : max_relances_per_task absent -> aucune relance ni escalade",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-03"
+    }
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "limits": {
+     "max_personal_tasks": 20,
+     "external_per_farm_day": 2,
+     "quiet_hours": {
+      "from": "20:00",
+      "to": "07:00"
+     }
+    }
+   },
+   "today": "2026-03-03",
+   "expected": {
+    "ok": true,
+    "reminders": [
+     {
+      "key": "t_crit#0",
+      "moment": "ouverture",
+      "send_date": "2026-03-03"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "ouverture",
+      "send_date": "2026-03-04"
+     },
+     {
+      "key": "t_crit#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-05"
+     },
+     {
+      "key": "t_j5#0",
+      "moment": "fermeture",
+      "send_date": "2026-03-08"
+     }
+    ]
    }
   },
   {
@@ -4394,6 +5164,33 @@
    }
   },
   {
+   "name": "moteurs (b) : grave_delay_days absent -> retards graves non comptes (null)",
+   "generation": {
+    "ctx": {
+     "today": "2026-03-07"
+    },
+    "entries": [
+     {
+      "id": "e1",
+      "key": "t_rec#0",
+      "state": "fait",
+      "done_date": "2026-03-06",
+      "at": "2026-03-06T08:00:00.000Z"
+     }
+    ]
+   },
+   "policy": "policy",
+   "policy_patch": {
+    "grave_delay_days": null
+   },
+   "expected": {
+    "ok": true,
+    "grave": null,
+    "critical_missed": 2,
+    "late_mean_tenths": 20
+   }
+  },
+  {
    "name": "aucune tache close : taux nul (null), pas de division par zero",
    "generation": {
     "ctx": {
@@ -4554,6 +5351,46 @@
     "ok": false,
     "error": "overflow",
     "line": "l1"
+   }
+  },
+  {
+   "name": "moteur A2 : quantity null et quantity_param : null vaut absent, le parametre est lu",
+   "doc": "mini",
+   "patch": {
+    "budget_lines": [
+     {
+      "code": "l1",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1.5,
+      "price_param": "p_money",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "l2",
+      "kind": "recette",
+      "basis": "sujet_final",
+      "quantity_param": "p_dec",
+      "price_param": "p_money",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "quantity": null
+     }
+    ]
+   },
+   "currency": "XAF",
+   "journal": [],
+   "count": 100,
+   "expected": {
+    "ok": true,
+    "cost_minor": 15000,
+    "revenue_minor": 22500,
+    "margin_minor": 7500
    }
   },
   {
@@ -5187,6 +6024,288 @@
    }
   },
   {
+   "name": "S6 sans politique : decalage d une etape sanitaire refuse",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 6,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "health_steps.s1.offset_days",
+      "reason": "desserrement"
+     }
+    ],
+    "step": {
+     "s1": {
+      "offset_days": 4
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 : decalage d une etape sous politique bornee explicite du global : accepte dans la borne",
+   "global": "mini",
+   "global_patch": {
+    "override": {
+     "phases": {
+      "policy": "verrouillee"
+     },
+     "tasks": {
+      "policy": "ajout_seulement"
+     },
+     "tasks.critical": {
+      "policy": "verrouillee"
+     },
+     "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+     },
+     "health_steps": {
+      "policy": "ajout_seulement"
+     },
+     "health_steps.disease": {
+      "policy": "verrouillee"
+     },
+     "params": {
+      "policy": "ajout_seulement"
+     },
+     "params.min": {
+      "policy": "verrouillee"
+     },
+     "params.max": {
+      "policy": "verrouillee"
+     },
+     "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+     }
+    }
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "offset_days": 5
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [],
+    "step": {
+     "s1": {
+      "offset_days": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 sans politique : maladie d une etape changee refusee",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d2",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "health_steps.s1.disease",
+      "reason": "desserrement"
+     }
+    ],
+    "step": {
+     "s1": {
+      "disease": "d1"
+     }
+    }
+   }
+  },
+  {
+   "name": "S6 sans politique : periode d une tache critique allongee refusee, tache critique retiree restauree",
+   "global": "mini",
+   "global_patch": {
+    "override": null,
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": true
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "tasks": [
+     {
+      "code": "t_rec",
+      "every_days": 6,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": true
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "tasks.t_crit",
+      "reason": "desserrement"
+     },
+     {
+      "property": "tasks.t_rec.every_days",
+      "reason": "desserrement"
+     }
+    ],
+    "task": {
+     "t_rec": {
+      "every_days": 3
+     }
+    }
+   }
+  },
+  {
    "name": "B1 sans politique : etape sanitaire (critique par defaut) passee a critical false refusee",
    "global": "mini",
    "global_patch": {
@@ -5781,6 +6900,9 @@
     "ok": true,
     "orphans": [
      "t_daily#1"
+    ],
+    "orphan_entry_ids": [
+     "e2"
     ],
     "entries": [
      {
