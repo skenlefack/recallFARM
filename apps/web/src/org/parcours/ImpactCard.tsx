@@ -9,7 +9,7 @@ const EVO_TONE = { amelioration: 'ok', stable: 'neutral', degradation: 'crit', i
 const EVO_MARK = { amelioration: '▲', stable: '=', degradation: '▼', inconnu: '?' } as const;
 
 function cellLabel(c: OrgImpactCell & { farms: number }): string {
-  const parcours = c.parcours ?? humanize(c.speculation);
+  const parcours = c.parcours_label ?? c.parcours ?? humanize(c.speculation);
   return c.observance_class ? t('porg.chart.label', { parcours, obs: tOr(`porg.obs.${c.observance_class}`, c.observance_class) }) : t('porg.chart.label.plain', { parcours });
 }
 
@@ -33,9 +33,9 @@ function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { farms: numbe
             const w = Math.max(2, Math.round((W - labelW - 70) * v));
             return (
               <g key={`${c.parcours}-${c.observance_class ?? i}-${i}`}>
-                <text x={0} y={y + 16} fontSize="12" fill="#0B3558">{label.length > 30 ? `${label.slice(0, 29)}…` : label}</text>
-                <rect x={labelW} y={y + 4} width={w} height={16} rx={3} fill="#0567B5" />
-                <text x={labelW + w + 6} y={y + 17} fontSize="12" fill="#0B3558">{bpText(c.on_time_bp as number)}</text>
+                <text x={0} y={y + 16} fontSize="12" fill="currentColor">{label.length > 30 ? `${label.slice(0, 29)}…` : label}</text>
+                <rect x={labelW} y={y + 4} width={w} height={16} rx={3} fill="var(--blue-600, #0567B5)" />
+                <text x={labelW + w + 6} y={y + 17} fontSize="12" fill="currentColor">{bpText(c.on_time_bp as number)}</text>
               </g>
             );
           })}
@@ -51,7 +51,7 @@ function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { farms: numbe
   );
 }
 
-export function ImpactTable({ view }: { view: OrgImpactView }) {
+export function ImpactTable({ view, period }: { view: OrgImpactView; period: string }) {
   const published = view.cells.filter(isPublished);
   const hidden = view.cells.length - published.length;
   return (
@@ -75,7 +75,7 @@ export function ImpactTable({ view }: { view: OrgImpactView }) {
                 <tr key={i}>
                   <td className="mono">{c.period}</td>
                   <td>
-                    {c.parcours ?? humanize(c.speculation)}
+                    {c.parcours_label ?? c.parcours ?? humanize(c.speculation)}
                   </td>
                   <td>{c.observance_class ? tOr(`porg.obs.${c.observance_class}`, c.observance_class) : '—'}</td>
                   <td className="num">{c.farms}</td>
@@ -83,7 +83,7 @@ export function ImpactTable({ view }: { view: OrgImpactView }) {
                     <ul className="plain-list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                       {c.indicators.map((ind) => (
                         <li key={ind.kpi}>
-                          {humanize(ind.kpi)} : {valueText(ind.before)} → <b>{valueText(ind.now)}</b>{' '}
+                          {ind.label ?? humanize(ind.kpi)} : {valueText(ind.before)} → <b>{valueText(ind.now)}</b>{' '}
                           <Pill tone={EVO_TONE[ind.evolution] ?? 'neutral'}>
                             <span aria-hidden="true">{EVO_MARK[ind.evolution] ?? '?'} </span>
                             {tOr(`porg.evo.${ind.evolution}`, t('porg.evo.inconnu'))}
@@ -98,7 +98,7 @@ export function ImpactTable({ view }: { view: OrgImpactView }) {
               ) : (
                 // Masquee : le texte fixe ci-dessous est tout ce qui est rendu (ni parcours, ni classe, ni fermes, ni valeurs).
                 <tr key={i} data-masked="true">
-                  <td className="mono">{c.period}</td>
+                  <td className="mono">{period}</td>
                   <td colSpan={5}>
                     <Pill tone="neutral">{t('porg.masked')}</Pill> <span className="muted">{t('porg.masked.row', { k: String(K_MIN) })}</span>
                   </td>
@@ -127,7 +127,7 @@ export default function ImpactCard({ orgId, period, enabled }: { orgId: string; 
       ) : !q.data || q.data.cells.length === 0 ? (
         <EmptyState title={t('porg.impact.empty.title')}>{t('porg.impact.empty.body')}</EmptyState>
       ) : (
-        <ImpactTable view={q.data} />
+        <ImpactTable view={q.data} period={period} />
       )}
     </Card>
   );

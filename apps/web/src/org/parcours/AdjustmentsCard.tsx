@@ -3,13 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgAdjustmentsView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { bpText, humanize, isAggregatePublished, K_MIN, valueText } from './logic';
+import { bpText, humanize, isAggregatePublished, K_MIN, showsAdjustedValues, valueText } from './logic';
 import './i18n';
 
 const shortId = (id: string) => id.slice(0, 8);
 
 export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView; canDetail: boolean }) {
   const [detail, setDetail] = useState(false);
+  // un reglage masque ne reapparait pas dans le detail par ferme
+  const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a) || !showsAdjustedValues(a.farms, a.share_adjusted_bp)).map((a) => a.param));
   return (
     <>
       <div className="table-wrap">
@@ -28,12 +30,21 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
               isAggregatePublished(a) ? (
                 <tr key={a.param}>
                   <td>
-                    {humanize(a.param)}
+                    {a.param_label ?? humanize(a.param)}
                     <span className="cell-sub mono">{a.param}</span>
                   </td>
                   <td className="num">{a.farms}</td>
-                  <td className="num">{typeof a.share_adjusted_bp === 'number' ? bpText(a.share_adjusted_bp) : '—'}</td>
-                  <td className="num">{valueText(a.median)}</td>
+                  {showsAdjustedValues(a.farms, a.share_adjusted_bp) ? (
+                    <>
+                      <td className="num">{bpText(a.share_adjusted_bp as number)}</td>
+                      <td className="num">{valueText(a.median)}</td>
+                    </>
+                  ) : (
+                    // moins de K_MIN fermes ont ajuste : la mediane serait la valeur exacte d'une ferme (C2)
+                    <td colSpan={2}>
+                      <Pill tone="neutral">{t('porg.masked')}</Pill> <span className="muted">{t('porg.masked.long', { k: String(K_MIN) })}</span>
+                    </td>
+                  )}
                 </tr>
               ) : (
                 // Masque : ni le reglage, ni le nombre de fermes, ni la mediane ne sont rendus.
@@ -74,7 +85,7 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
                       {view.by_farm.map((f) => (
                         <tr key={f.farm_id}>
                           <td className="mono">{t('porg.adj.detail.farmid', { id: shortId(f.farm_id) })}</td>
-                          <td>{f.adjusted_params.map(humanize).join(', ') || '—'}</td>
+                          <td>{f.adjusted_params.filter((c) => !hiddenParams.has(c)).map(humanize).join(', ') || '—'}</td>
                           <td className="num">{f.reminders_off ?? 0}</td>
                           <td className="num">{f.personal_tasks ?? 0}</td>
                         </tr>

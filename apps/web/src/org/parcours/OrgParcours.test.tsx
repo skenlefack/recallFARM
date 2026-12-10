@@ -14,7 +14,9 @@ import { setLocale, t } from '../../lib/i18n';
 import type { OrgAdjustmentsView, OrgImpactView } from '../../api/parcoursConsole';
 import OrgParcours from './OrgParcours';
 import { PORG_EN, PORG_FR } from './i18n';
-import { boundsText, isAggregatePublished, isPublished, locksFrom, orgRights, periods, rowsFrom, validateRows } from './logic';
+import { money } from '../../lib/format';
+import { validateMessaging } from './MessagingCard';
+import { boundsText, isAggregatePublished, isPublished, locksFrom, orgRights, parseNum, periods, rowsFrom, showsAdjustedValues, validateRows } from './logic';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -24,6 +26,9 @@ afterEach(() => {
   setLocale('fr');
 });
 
+/** Espaces insecables et fines de Intl ramenes a une espace : comparaison du texte complet d'un montant. */
+const norm = (x: string | null) => (x ?? '').replace(/\s+/g, ' ').trim();
+const hasText = (v: string) => (_c: string, el: Element | null) => !!el && el.children.length === 0 && norm(el.textContent) === norm(v);
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
 const page = () =>
   renderApp(
@@ -73,7 +78,7 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     expect(within(table).getByText('moyenne')).toBeInTheDocument();
     expect(within(table).getByText('14')).toBeInTheDocument();
     // montants en Money : devise du serveur, jamais ecrite en dur
-    expect(table.textContent).toMatch(/270/);
+    expect(norm(table.textContent)).toContain(norm(money(270, 'XAF')));
     // les deux cellules masquees (3 et 2 fermes) : lignes de texte fixe seulement
     const masked = table.querySelectorAll('tr[data-masked="true"]');
     expect(masked).toHaveLength(2);
@@ -136,10 +141,12 @@ describe('Ajustements des membres (P-11.4)', () => {
     login('u-aicha');
     page();
     const table = await screen.findByRole('table', { name: 'Ajustements des membres, par réglage' });
-    expect(within(table).getByText('age vente j')).toBeInTheDocument();
+    expect(within(table).getByText('Âge de vente')).toBeInTheDocument();
     expect(within(table).getByText('58 %')).toBeInTheDocument();
     expect(within(table).getByText('81 %')).toBeInTheDocument();
-    expect(within(table).getByText(/3.200/)).toBeInTheDocument();
+    expect(within(table).getByText(hasText(money(3200, 'XAF')))).toBeInTheDocument(); // texte complet formate depuis Money (entier + devise)
+    // 12 fermes x 16 % = moins de 5 fermes ayant ajuste : ni part ni mediane
+    expect(within(table).queryByText('16 %')).not.toBeInTheDocument();
     expect(table.textContent).not.toContain('densite_finale');
     expect(table.textContent).not.toContain('densite finale');
     expect(within(table).getByText('Réglage masqué')).toBeInTheDocument();
@@ -196,7 +203,7 @@ describe('Verrous pour les membres (resserrer seulement, SEC-PARC-41)', () => {
     expect(within(table).getByText('Densité en fin de bande')).toBeInTheDocument();
     expect(within(table).queryByText('Délai de retrait')).not.toBeInTheDocument(); // sanitaire : jamais verrouillable
     // verrou existant : vide sanitaire verrouille a 21
-    expect(within(table).getByLabelText('Libérer Durée du vide sanitaire')).toBeChecked();
+    expect(within(table).getByLabelText('Verrouiller Durée du vide sanitaire')).toBeChecked();
     expect((within(table).getByLabelText('Valeur imposée pour Durée du vide sanitaire') as HTMLInputElement).value).toBe('21');
   });
 
@@ -252,7 +259,7 @@ describe('Verrous pour les membres (resserrer seulement, SEC-PARC-41)', () => {
     setTransport(override((m, _u, i) => (m === 'PATCH' && typeof i.body === 'string' ? (sent.push(JSON.parse(i.body)), null) : null)));
     page();
     await userEvent.click(await screen.findByLabelText("Verrouiller Prix d'un poussin"));
-    await userEvent.click(screen.getByLabelText('Libérer Durée du vide sanitaire'));
+    await userEvent.click(screen.getByLabelText('Verrouiller Durée du vide sanitaire'));
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les verrous' }));
     await screen.findByText('Verrous enregistrés.');
     expect(sent[0].content.param_locks).toEqual([{ code: 'prix_poussin', adjustable: false }]);
@@ -368,8 +375,8 @@ describe('Page : droits, a11y, i18n', () => {
       }),
     );
     page();
-    expect((await screen.findAllByText('Cette section est réservée à un autre rôle de la Structure.')).length).toBe(3);
-    expect(calls.some((u) => /parcours-impact|parcours-adjustments|studio/.test(u))).toBe(false);
+    expect((await screen.findAllByText('Cette section est réservée à un autre rôle de la Structure.')).length).toBe(4);
+    expect(calls.some((u) => /parcours-impact|parcours-adjustments|parcours-messaging|studio/.test(u))).toBe(false);
   });
 
   it('periodes : semestre courant puis les trois precedents', () => {
@@ -424,5 +431,141 @@ describe('logique des verrous', () => {
     expect(boundsText(params[0])).toBe('1 – 10 j');
     expect(boundsText(params[2])).toMatch(/1.*–.*9/);
     expect(boundsText(params[3])).toBe('x y, z');
+  });
+});
+
+
+describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quotas', () => {
+  it('C2 : une valeur ajustee par moins de 5 fermes ne montre ni mediane ni part (hostile : 6 fermes, 1 ajustee)', async () => {
+    login('u-aicha');
+    const hostile: OrgAdjustmentsView = {
+      organisation_id: ORG_ID,
+      k_min: 5,
+      aggregate: [{ param: 'reglage_rare', param_label: 'Réglage rare', farms: 6, masked: false, median: { amount_minor: 424242, currency: 'XAF' }, share_adjusted_bp: 1667 }],
+      by_farm: [],
+    };
+    setTransport(override((_m, u) => (u.includes('/parcours-adjustments') ? json(hostile) : null)));
+    const { container } = page();
+    await screen.findByText('Réglage rare');
+    expect(container.innerHTML).not.toContain('424');
+    expect(container.innerHTML).not.toContain('17 %');
+    expect(showsAdjustedValues(6, 1667)).toBe(false);
+    expect(showsAdjustedValues(30, 1667)).toBe(true);
+    expect(showsAdjustedValues(6, null)).toBe(false);
+  });
+
+  it('libelles resolus du serveur ; une cellule masquee n\'en montre aucun meme si le serveur en envoie', async () => {
+    login('u-aicha');
+    const v: OrgImpactView = { ...HOSTILE_IMPACT, cells: [{ ...HOSTILE_IMPACT.cells[0], parcours_label: 'LIBELLE-SECRET' }, { period: '2026-S2', speculation: 's', parcours: 'p_code', parcours_label: 'Libellé visible', masked: false, farms: 7, on_time_bp: 5000, indicators: [{ kpi: 'k_code', label: 'KPI lisible', kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'amelioration' }] }] };
+    setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(v) : null)));
+    const { container } = page();
+    expect(await screen.findAllByText('Libellé visible')).not.toHaveLength(0);
+    expect(screen.getByText(/KPI lisible/)).toBeInTheDocument();
+    expect(container.innerHTML).not.toContain('LIBELLE-SECRET');
+  });
+
+  it('C3 : aucune lecture de la liste globale par un administrateur de Structure ; bornes via la resolution', async () => {
+    login('u-aicha');
+    const urls: string[] = [];
+    setTransport(override((_m, u) => (urls.push(u), null)));
+    page();
+    await screen.findByRole('table', { name: 'Verrous par réglage' });
+    expect(urls.some((u) => /studio\/parcours\?level=global/.test(u))).toBe(false);
+    expect(urls.some((u) => /parcours-versions\/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2/.test(u))).toBe(true);
+  });
+
+  it('C4 : un verrou rejete par la resolution est dit, et « Verrous enregistres » n\'est pas annonce', async () => {
+    login('u-aicha');
+    setTransport(
+      override((m, u, i) => {
+        if (m === 'PATCH') {
+          return mockTransport(m, u, i).then(async (r) => {
+            const j = await r.json();
+            return json({ ...j, resolution: { ...j.resolution, rejected: [{ property: 'param_locks.densite_finale', reason: 'desserrement' }] } });
+          });
+        }
+        return null;
+      }),
+    );
+    page();
+    await screen.findByRole('table', { name: 'Verrous par réglage' });
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les verrous' }));
+    const alert = await screen.findByText(/ces verrous ne sont pas appliqués/);
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('densite_finale : Un verrou ne peut que resserrer');
+    expect(screen.queryByText('Verrous enregistrés.')).not.toBeInTheDocument();
+  });
+
+  it('C5 : virgule decimale acceptee, hexadecimal et exposant refuses', async () => {
+    expect(parseNum('2,5')).toBe(2.5);
+    expect(parseNum(' 7 ')).toBe(7);
+    for (const bad of ['0x10', '1e1', '1 000', '--2', '2,', ',5', '', 'abc', '2.5.1']) expect(parseNum(bad), bad).toBeNull();
+    login('u-aicha');
+    const sent: { content: { param_locks: { code: string; max?: number }[] } }[] = [];
+    setTransport(override((m, _u, i) => (m === 'PATCH' && typeof i.body === 'string' ? (sent.push(JSON.parse(i.body)), null) : null)));
+    page();
+    const max = await screen.findByLabelText('Maximum pour Densité en fin de bande');
+    await userEvent.clear(max);
+    await userEvent.type(max, '0x10');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les verrous' }));
+    expect(await screen.findByText('Saisissez un nombre.')).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    await userEvent.clear(max);
+    await userEvent.type(max, '12,5');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les verrous' }));
+    await screen.findByText('Verrous enregistrés.');
+    expect(sent[0].content.param_locks.find((l) => l.code === 'densite_finale')).toEqual({ code: 'densite_finale', max: 12.5 });
+  });
+
+  it('messages et quotas : consommation et couts en Money, plafonds, enregistrement', async () => {
+    login('u-aicha');
+    const puts: { limits: { external_per_farm_day: number } }[] = [];
+    setTransport(override((m, _u, i) => (m === 'PUT' && typeof i.body === 'string' ? (puts.push(JSON.parse(i.body)), null) : null)));
+    page();
+    const table = await screen.findByRole('table', { name: 'Messages envoyés et coût par canal' });
+    expect(within(table).getByText(hasText(money(20600, 'XAF')))).toBeInTheDocument();
+    expect(within(table).getByText(hasText(money(25400, 'XAF')))).toBeInTheDocument();
+    expect(screen.getByText(/Budget utilisé : 51 % sur/)).toBeInTheDocument();
+    expect(screen.getByText('Envois refusés ce mois-ci : 3')).toBeInTheDocument();
+    const perDay = screen.getByLabelText(/Messages externes par ferme et par jour/);
+    await userEvent.clear(perDay);
+    await userEvent.type(perDay, '1');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les règles' }));
+    expect(await screen.findByText('Règles enregistrées.')).toBeInTheDocument();
+    expect(puts[0].limits.external_per_farm_day).toBe(1);
+  });
+
+  it('messages et quotas : plafond depasse refuse en local ; refus 422 PARC-QUOTA-PLAFOND du serveur affiche', async () => {
+    login('u-aicha');
+    page();
+    const perDay = await screen.findByLabelText(/Messages externes par ferme et par jour/);
+    await userEvent.clear(perDay);
+    await userEvent.type(perDay, '5');
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les règles' }));
+    expect(await screen.findByText('Au plus 2.')).toBeInTheDocument();
+    logout();
+    login('u-aicha');
+    setTransport(override((m) => (m === 'PUT' ? json({ error: { code: 'PARC-QUOTA-PLAFOND', message: 'Plafond', details: { issues: [{ path: 'limits.external_per_farm_day', code: 'plafond', message: 'Plafond de la plateforme dépassé.' }] } } }, 422) : null)));
+    page();
+    const b = await screen.findAllByRole('button', { name: 'Enregistrer les règles' });
+    await userEvent.click(b[b.length - 1]);
+    expect(await screen.findByText('Plafond de la plateforme dépassé.')).toBeInTheDocument();
+    expect(screen.getByText('Plafond refusé par la plateforme')).toBeInTheDocument();
+  });
+
+  it('validateMessaging : heures, plage vide, nombres entiers', () => {
+    const ceil = { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours_default: {} };
+    const ok = { before: '2', atClose: true, after: '3', perDay: '2', relances: '3', from: '20:00', to: '07:00', budget: '' };
+    expect(validateMessaging(ok, ceil)).toEqual({});
+    const e = validateMessaging({ ...ok, before: 'x', after: '31', perDay: '3', relances: '4', from: '25:00', to: '07:00', budget: '1,5' }, ceil);
+    expect(Object.keys(e).sort()).toEqual(['after', 'before', 'budget', 'from', 'perDay', 'relances']);
+    expect(validateMessaging({ ...ok, from: '07:00', to: '07:00' }, ceil).from).toBeTruthy();
+  });
+
+  it('detail par ferme : un reglage masque n\'y reapparait pas', async () => {
+    login('u-aicha');
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir le détail par ferme' }));
+    const detail = await screen.findByRole('table', { name: 'Réglages ajustés par ferme' });
+    expect(detail.textContent).toContain('age vente j');
   });
 });

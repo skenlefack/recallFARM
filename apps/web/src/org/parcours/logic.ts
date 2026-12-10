@@ -103,6 +103,22 @@ export interface LockRow {
   value: string;
 }
 
+/** Nombre strict : « 2,5 » et « 2.5 » acceptes ; 0x10, 1e1, espaces internes, signes multiples refuses (C5). */
+export function parseNum(raw: string): number | null {
+  const v = raw.trim();
+  if (!/^-?\d+([.,]\d+)?$/.test(v)) return null;
+  return Number(v.replace(',', '.'));
+}
+
+/** Une mediane ou une part ne se montre que si au moins K_MIN fermes ont ajuste : farms x part / 10000 (C2). */
+export function adjustersCount(farms: number, shareBp: number | null): number | null {
+  return shareBp === null ? null : (farms * shareBp) / 10_000;
+}
+export const showsAdjustedValues = (farms: number, shareBp: number | null): boolean => {
+  const n = adjustersCount(farms, shareBp);
+  return n !== null && n >= K_MIN;
+};
+
 export function rowsFrom(params: ParamBounds[], locks: ParamLock[] | undefined): LockRow[] {
   return params.map((p) => {
     const l = locks?.find((x) => x.code === p.code);
@@ -126,7 +142,7 @@ export function validateRows(params: ParamBounds[], rows: LockRow[]): RowErrors 
     const p = params.find((x) => x.code === r.code);
     if (!p || (p.type !== 'integer' && p.type !== 'decimal')) continue;
     const e: RowErrors[string] = {};
-    const parse = (s: string) => (s.trim() === '' || Number.isNaN(Number(s)) ? null : Number(s));
+    const parse = parseNum;
     const bound = (n: number | undefined) => String(n);
     if (r.locked) {
       const v = parse(r.value);
@@ -160,11 +176,13 @@ export function locksFrom(params: ParamBounds[], rows: LockRow[]): ParamLock[] {
     if (!r) continue;
     const numeric = p.type === 'integer' || p.type === 'decimal';
     if (r.locked) {
-      out.push(numeric ? { code: p.code, adjustable: false, value: Number(r.value) } : { code: p.code, adjustable: false });
+      out.push(numeric ? { code: p.code, adjustable: false, value: parseNum(r.value) ?? 0 } : { code: p.code, adjustable: false });
     } else if (numeric) {
       const lock: ParamLock = { code: p.code };
-      if (Number(r.min) > (p.min ?? -Infinity)) lock.min = Number(r.min);
-      if (Number(r.max) < (p.max ?? Infinity)) lock.max = Number(r.max);
+      const lo = parseNum(r.min);
+      const hi = parseNum(r.max);
+      if (lo !== null && lo > (p.min ?? -Infinity)) lock.min = lo;
+      if (hi !== null && hi < (p.max ?? Infinity)) lock.max = hi;
       if (lock.min !== undefined || lock.max !== undefined) out.push(lock);
     }
   }

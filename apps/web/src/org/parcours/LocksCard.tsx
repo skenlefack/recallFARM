@@ -14,11 +14,11 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
   const toast = useToast();
   const versionId = parcours.open_version?.id;
   const version = useQuery({ queryKey: ['porg-version', versionId], queryFn: () => parcoursConsole.version(versionId as string), enabled: !!versionId });
-  const globals = useQuery({ queryKey: ['porg-globals'], queryFn: () => parcoursConsole.parcoursList('global'), enabled: parcours.mode === 'surcharge' });
-  const base = globals.data?.data.find((g) => g.code === parcours.code);
-  const baseDetail = useQuery({ queryKey: ['porg-base', base?.id], queryFn: () => parcoursConsole.parcoursDetail(base!.id), enabled: !!base });
-  const baseVersion = baseDetail.data?.versions.find((v) => v.version === base?.published_version);
-  const baseDoc = baseVersion?.content;
+  // Decision de l'architecte : le document stocke ne contient que la surcharge ; les bornes du parent se lisent sur la version de base.
+  const baseId = version.data?.resolution?.base_version_id ?? undefined;
+  const baseQ = useQuery({ queryKey: ['porg-base', baseId], queryFn: () => parcoursConsole.version(baseId as string), enabled: !!baseId });
+  // Bornes de la plateforme : version de base si lisible, sinon bornes effectives de la resolution (le serveur refuse tout desserrement).
+  const baseDoc = baseQ.data?.content ?? version.data?.resolution?.content;
   const params = useMemo(() => lockableParams(baseDoc), [baseDoc]);
 
   const [rows, setRows] = useState<LockRow[]>([]);
@@ -36,17 +36,21 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
       return parcoursConsole.patchVersion(v.id, { content: { ...v.content, param_locks: [...foreign, ...locksFrom(params, rows)] }, expected_content_hash: v.content_hash });
     },
     onSuccess: (v) => {
-      toast(t('porg.locks.saved'));
       qc.setQueryData(['porg-version', v.id], v);
       qc.invalidateQueries({ queryKey: ['porg-parcours'] });
+      // le serveur peut enregistrer le brouillon et rejeter un verrou : on ne dit « enregistres » que s'il n'y a aucun rejet
+      const rej = (v.resolution?.rejected ?? []).filter((r) => r.property.startsWith('param_locks'));
+      setRejected(rej);
+      if (rej.length === 0) toast(t('porg.locks.saved'));
     },
   });
+  const [rejected, setRejected] = useState<{ property: string; reason: string }[]>([]);
 
   if (parcours.mode !== 'surcharge') return <p className="muted">{t('porg.locks.copy')}</p>;
   if (!versionId) return <EmptyState title={t('porg.locks.empty.title')}>{t('porg.locks.empty.body')}</EmptyState>;
-  if (version.isLoading || globals.isLoading || baseDetail.isLoading) return <SkeletonRows rows={4} cols={4} />;
-  const failed = version.error ?? globals.error ?? baseDetail.error;
-  if (failed) return <ErrorState error={failed} onRetry={() => (version.refetch(), globals.refetch(), baseDetail.refetch())} />;
+  if (version.isLoading || (baseQ.isLoading && !!baseId)) return <SkeletonRows rows={4} cols={4} />;
+  const failed = version.error;
+  if (failed) return <ErrorState error={failed} onRetry={() => version.refetch()} />;
   if (!baseDoc) return <EmptyState title={t('porg.locks.nobase.title')}>{t('porg.locks.nobase.body')}</EmptyState>;
 
   const editable = version.data?.status === 'brouillon';
@@ -54,6 +58,7 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setShown(true);
+    setRejected([]);
     if (Object.keys(errors).length === 0) save.mutate();
   };
   const conflict = save.error instanceof ApiError && save.error.code === 'PARC-EMPREINTE';
@@ -61,8 +66,8 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
 
   return (
     <form onSubmit={submit} noValidate>
-      {parcours.base_incompatible && <p className="notice" role="alert">{t('porg.locks.incompatible')}</p>}
-      {!editable && <p className="notice" role="note">{t('porg.locks.readonly', { status: version.data?.status ?? '' })}</p>}
+      {(parcours.base_incompatible || version.data?.resolution?.base_incompatible) && <p className="notice" role="alert">{t('porg.locks.incompatible')}</p>}
+      {!editable && <p className="notice" role="note">{t('porg.locks.readonly', { status: tOr(`porg.vstatus.${version.data?.status}`, version.data?.status ?? '') })}</p>}
       <div className="table-wrap">
         <table className="table table-stack">
           <caption className="sr-only">{t('porg.locks.caption')}</caption>
@@ -95,7 +100,7 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
                           <label htmlFor={`${fieldId}-v`} className="sr-only">{t('porg.locks.value', { param: label })}</label>
                           <input id={`${fieldId}-v`} className="input input-sm mono" style={{ width: 90 }} inputMode="decimal" value={r.value} disabled={!editable} onChange={(ev) => set(p.code, { value: ev.target.value })} aria-invalid={!!e.value} aria-describedby={e.value ? `${fieldId}-err` : undefined} />
                           {p.unit && <span className="cell-sub">{t('porg.locks.fixed', { v: `${r.value} ${p.unit}` })}</span>}
-                          {e.value && <span id={`${fieldId}-err`} className="field-err" role="alert">{e.value}</span>}
+                          {e.value && <span id={`${fieldId}-err`} className="field-err">{e.value}</span>}
                         </>
                       ) : (
                         <>
@@ -107,7 +112,7 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
                             <input id={`${fieldId}-max`} className="input input-sm mono" style={{ width: 80 }} inputMode="decimal" value={r.max} disabled={!editable} onChange={(ev) => set(p.code, { max: ev.target.value })} aria-invalid={!!e.max} aria-describedby={e.max ? `${fieldId}-err` : undefined} />
                             {p.unit && <span className="muted">{p.unit}</span>}
                           </span>
-                          {(e.min || e.max) && <span id={`${fieldId}-err`} className="field-err" role="alert">{e.min ?? e.max}</span>}
+                          {(e.min || e.max) && <span id={`${fieldId}-err`} className="field-err">{[e.min, e.max].filter(Boolean).join(' ')}</span>}
                         </>
                       )
                     ) : (
@@ -116,7 +121,7 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
                   </td>
                   <td>
                     <label className="method">
-                      <input type="checkbox" checked={r.locked} disabled={!editable} onChange={(ev) => set(p.code, { locked: ev.target.checked })} aria-label={r.locked ? t('porg.locks.unlock', { param: label }) : t('porg.locks.lock', { param: label })} />
+                      <input type="checkbox" checked={r.locked} disabled={!editable} onChange={(ev) => set(p.code, { locked: ev.target.checked })} aria-label={t('porg.locks.lock', { param: label })} />
                       <Pill tone={r.locked ? 'warn' : 'neutral'}>{r.locked ? t('porg.locks.locked') : t('porg.locks.free')}</Pill>
                     </label>
                   </td>
@@ -126,6 +131,21 @@ function LocksEditor({ parcours, orgId: _orgId }: { parcours: ParcoursLite; orgI
           </tbody>
         </table>
       </div>
+      {shown && Object.keys(errors).length > 0 && (
+        <p className="form-error" role="alert">{t('porg.locks.errors', { n: String(Object.keys(errors).length) })}</p>
+      )}
+      {rejected.length > 0 && (
+        <div className="form-error" role="alert">
+          <p>{t('porg.locks.rejected')}</p>
+          <ul>
+            {rejected.map((r) => (
+              <li key={r.property}>
+                {r.property.replace(/^param_locks\./, '')} : {tOr(`porg.locks.rule.${r.reason}`, r.reason)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {conflict ? (
         <p className="form-error" role="alert">
           {t('porg.locks.conflict')}{' '}

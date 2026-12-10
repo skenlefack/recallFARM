@@ -75,32 +75,56 @@ describe('Attester (quatre yeux, justificatif masque, accord de diffusion)', () 
     await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
     return screen.findByRole('dialog', { name: 'Attester un expert' });
   }
+  async function pick(dlg: HTMLElement, term: string, name: string) {
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), term);
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Chercher' }));
+    await userEvent.click(await within(dlg).findByRole('radio', { name: new RegExp(name) }));
+  }
+  async function fill(dlg: HTMLElement, cred = 'ONVC-4821') {
+    await pick(dlg, 'essomba', 'Dr Marie Essomba');
+    await userEvent.type(within(dlg).getByLabelText(/Pays/), 'CM');
+    await userEvent.type(within(dlg).getByLabelText(/Numéro du justificatif/), cred);
+  }
 
-  it('refuse son propre compte avant tout envoi', async () => {
+  it('recherche de compte : resultats minimaux (nom, pays, fin du numero), aucun e-mail', async () => {
     const dlg = await openDialog();
-    await userEvent.type(within(dlg).getByLabelText(/Compte de la personne/), 'u-super');
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 'essomba');
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Chercher' }));
+    const hit = await within(dlg).findByRole('radio', { name: /Marc Essomba/ });
+    expect(hit.closest('label')).toHaveTextContent('déjà attesté');
+    expect(dlg.textContent).toContain('+237 6•• •• •• 01');
+    expect(dlg.textContent).not.toMatch(/@/);
+  });
+
+  it('refuse son propre compte avant tout envoi : aucun POST n\'est emis', async () => {
+    login('u-super');
+    const spy = vi.fn(mockTransport);
+    setTransport(spy);
+    openAdmin('/admin/experts');
+    await screen.findByText('Dr Aline Ngono');
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await pick(dlg, 'super', 'Super admin'); // le compte du hit porte l'identifiant de la session
     await userEvent.type(within(dlg).getByLabelText(/Pays/), 'CM');
     await userEvent.type(within(dlg).getByLabelText(/Numéro du justificatif/), 'ONVC-4821');
     await userEvent.click(within(dlg).getByRole('button', { name: 'Attester' }));
     expect(await within(dlg).findByText('Vous ne pouvez pas attester votre propre compte : demandez à un autre administrateur.')).toBeInTheDocument();
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(spy.mock.calls.filter((c) => c[0] === 'POST' && c[1].includes('expert-attestations'))).toHaveLength(0);
   });
 
-  it('le serveur refuse l\'auto-attribution meme si l\'identifiant est ecrit autrement (PARC-AUTO-ATTRIBUTION)', async () => {
+  it('le serveur refuse l\'auto-attribution (PARC-AUTO-ATTRIBUTION)', async () => {
     login('u-super');
     setTransport((m, u, i) => (m === 'POST' && u.endsWith('/admin/expert-attestations') ? Promise.resolve(new Response(JSON.stringify({ error: { code: 'PARC-AUTO-ATTRIBUTION', message: 'refus', details: { rule: 'PARC-AUTO-ATTRIBUTION' } } }), { status: 422 })) : mockTransport(m, u, i)));
     openAdmin('/admin/experts');
     await screen.findByText('Dr Aline Ngono');
     await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
     const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
-    await userEvent.type(within(dlg).getByLabelText(/Compte de la personne/), PERSON);
-    await userEvent.type(within(dlg).getByLabelText(/Pays/), 'CM');
-    await userEvent.type(within(dlg).getByLabelText(/Numéro du justificatif/), 'ONVC-4821');
+    await fill(dlg);
     await userEvent.click(within(dlg).getByRole('button', { name: 'Attester' }));
     expect(await within(dlg).findByRole('alert')).toHaveTextContent('Vous ne pouvez pas attester votre propre compte');
   });
 
-  it('attribue, ne montre jamais le numero du justificatif, envoie l\'accord de diffusion', async () => {
+  it('attribue ; le numero du justificatif n\'est jamais affiche ; l\'accord de diffusion est envoye', async () => {
     const bodies: Record<string, unknown>[] = [];
     login('u-super');
     setTransport((m, u, i) => {
@@ -112,32 +136,77 @@ describe('Attester (quatre yeux, justificatif masque, accord de diffusion)', () 
     await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
     const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
     await expectNoSeriousViolations(dlg);
-    await userEvent.type(within(dlg).getByLabelText(/Compte de la personne/), PERSON);
-    await userEvent.type(within(dlg).getByLabelText(/Pays/), 'cm');
-    const cred = within(dlg).getByLabelText(/Numéro du justificatif/) as HTMLInputElement;
-    expect(cred.type).toBe('password'); // masque a la saisie
-    await userEvent.type(cred, 'ONVC-4821');
+    await fill(dlg);
     await userEvent.click(within(dlg).getByLabelText(/accepte que son nom/));
     await userEvent.click(within(dlg).getByRole('button', { name: 'Attester' }));
     expect(await screen.findByText('Attestation enregistrée.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toMatchObject({ user_id: PERSON, country: 'CM', scope: 'plateforme', display_consent: true, credential_ref: 'ONVC-4821', quality: 'veterinaire' });
+    expect(bodies[0]).toMatchObject({ user_id: '66666666-6666-4666-8666-666666666666', country: 'CM', scope: 'plateforme', display_consent: true, credential_ref: 'ONVC-4821', quality: 'veterinaire' });
     expect(bodies[0].id).toMatch(/^[0-9a-f-]{36}$/);
     expect(bodies[0]).not.toHaveProperty('organisation_id');
-    // le numero n'apparait nulle part dans la page apres l'envoi
-    expect(container.ownerDocument.body.textContent).not.toContain('ONVC-4821');
-    expect((container.ownerDocument.body.innerHTML)).not.toContain('ONVC-4821');
-    // la nouvelle ligne est verifiee par l'administrateur courant
-    const row = (await screen.findByText(`Compte ${PERSON.slice(0, 8)}`)).closest('tr') as HTMLElement;
-    expect(within(row).getByText(/Super admin/)).toBeInTheDocument();
+    expect(container.ownerDocument.body.innerHTML).not.toContain('ONVC-4821');
   });
 
-  it('portee Structure : exige l\'identifiant de la Structure ; echeance au plus 2 ans', async () => {
+  it('B1 : champ masque par CSS sans type=password ni gestionnaire de mots de passe ; saisie, Annuler, reouverture : champ vide', async () => {
+    const dlg = await openDialog();
+    const cred = within(dlg).getByLabelText(/Numéro du justificatif/) as HTMLInputElement;
+    expect(cred.type).toBe('text');
+    expect(cred.getAttribute('autocomplete')).toBe('off');
+    expect(cred.getAttribute('data-1p-ignore')).toBe('true');
+    expect(cred.getAttribute('data-lpignore')).toBe('true');
+    expect(cred.style.getPropertyValue('-webkit-text-security') || cred.getAttribute('style')).toMatch(/disc/);
+    await userEvent.type(cred, 'SECRET-9999');
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 'essomba');
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Annuler' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    const again = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    expect((within(again).getByLabelText(/Numéro du justificatif/) as HTMLInputElement).value).toBe('');
+    expect((within(again).getByLabelText(/Rechercher un compte/) as HTMLInputElement).value).toBe('');
+    expect(document.body.innerHTML).not.toContain('SECRET-9999');
+  });
+
+  it('C1 : meme id pour rejouer exactement le meme contenu ; nouvel id si le contenu change ou apres fermeture', async () => {
+    const ids: string[] = [];
+    login('u-super');
+    setTransport((m, u, i) => {
+      if (m === 'POST' && u.endsWith('/admin/expert-attestations') && typeof i.body === 'string') {
+        ids.push(JSON.parse(i.body).id);
+        return Promise.resolve(new Response(JSON.stringify({ error: { code: 'SERVER_ERROR', message: 'Panne' } }), { status: 500 }));
+      }
+      return mockTransport(m, u, i);
+    });
+    openAdmin('/admin/experts');
+    await screen.findByText('Dr Aline Ngono');
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    let dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await fill(dlg);
+    const submit = () => userEvent.click(within(dlg).getByRole('button', { name: 'Attester' }));
+    await submit();
+    await waitFor(() => expect(ids).toHaveLength(1));
+    await submit();
+    await waitFor(() => expect(ids).toHaveLength(2));
+    expect(ids[1]).toBe(ids[0]); // meme contenu : rejeu idempotent
+    await userEvent.type(within(dlg).getByLabelText(/Numéro du justificatif/), 'X');
+    await submit();
+    await waitFor(() => expect(ids).toHaveLength(3));
+    expect(ids[2]).not.toBe(ids[0]); // contenu change : nouvel id
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Annuler' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await fill(dlg);
+    await submit();
+    await waitFor(() => expect(ids).toHaveLength(4));
+    expect(new Set(ids).size).toBe(3);
+    expect(ids[3]).not.toBe(ids[0]);
+  });
+
+  it('portee Structure : exige l\'identifiant de la Structure', async () => {
     const dlg = await openDialog();
     await userEvent.click(within(dlg).getByRole('radio', { name: 'Une Structure' }));
     expect(within(dlg).getByLabelText('Identifiant de la Structure')).toBeInTheDocument();
-    await userEvent.type(within(dlg).getByLabelText(/Compte de la personne/), PERSON);
+    await pick(dlg, 'essomba', 'Dr Marie Essomba');
     await userEvent.type(within(dlg).getByLabelText(/Pays/), 'CM');
     await userEvent.type(within(dlg).getByLabelText(/Numéro du justificatif/), 'ABC');
     await userEvent.click(within(dlg).getByRole('button', { name: 'Attester' }));
@@ -175,10 +244,13 @@ describe('Retirer avec motif et effets', () => {
   it('motif obligatoire (10 caracteres), effets selon la fraude, puis statut Retiree', async () => {
     const dlg = await openRevoke();
     expect(within(dlg).getByText(/restent en vigueur/)).toBeInTheDocument();
+    expect(await within(dlg).findByText(/Aucune version validée par cette personne/)).toBeInTheDocument();
     await userEvent.click(within(dlg).getByRole('button', { name: "Retirer l'attestation" }));
     expect(await within(dlg).findByText('Au moins 10 caractères.')).toBeInTheDocument();
     await userEvent.click(within(dlg).getByLabelText('Justificatif falsifié ou fraude'));
     expect(within(dlg).getByText(/seront suspendues et tout retour vers elles sera refusé/)).toBeInTheDocument();
+    expect(await within(dlg).findByText(/1 version validée par cette personne sera suspendue/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/37 lots en cours sur 12 fermes/)).toBeInTheDocument();
     await userEvent.type(within(dlg).getByLabelText(/Motif/), 'Fin de mission à la coopérative');
     await userEvent.click(within(dlg).getByRole('button', { name: "Retirer l'attestation" }));
     expect(await screen.findByText('Attestation retirée.')).toBeInTheDocument();

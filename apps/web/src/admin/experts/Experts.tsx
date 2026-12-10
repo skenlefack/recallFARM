@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../api/client';
-import { parcoursConsole, type AttestationScope, type AttestationStatus, type ExpertAttestationView, type ExpertQuality } from '../../api/parcoursConsole';
+import { parcoursConsole, type AccountHit, type AttestationScope, type AttestationStatus, type ExpertAttestationView, type ExpertQuality } from '../../api/parcoursConsole';
 import { Card, Dialog, EmptyState, ErrorState, FieldErrors, Pill, Seg, SkeletonRows, useToast } from '../../components/ui';
 import { daysBetween, todayISO } from '../../lib/format';
 import { newPaymentId } from '../../lib/payment';
@@ -36,13 +36,23 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const toast = useToast();
   const [form, setForm] = useState(() => initialForm());
   const [errs, setErrs] = useState<AttestErrors>({});
-  const [id, setId] = useState(newPaymentId);
+  // Identifiant d'idempotence : le meme seulement pour rejouer EXACTEMENT le meme contenu (C1) ; neuf a la fermeture et a tout changement.
+  const idRef = useRef<{ sig: string; id: string } | null>(null);
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<AccountHit | null>(null);
+  const search = useMutation({ mutationFn: (term: string) => parcoursConsole.searchAccounts(term) });
+  const runSearch = () => {
+    if (q.trim().length >= 2) search.mutate(q.trim());
+  };
+  const pick = (h: AccountHit) => {
+    setPicked(h);
+    set('user_id', h.id);
+  };
   const set = <K extends keyof ReturnType<typeof initialForm>>(k: K, v: ReturnType<typeof initialForm>[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const m = useMutation({
-    mutationFn: () =>
-      parcoursConsole.attest({
-        id,
+    mutationFn: () => {
+      const dto = {
         user_id: form.user_id.trim(),
         quality: form.quality,
         country: form.country.trim().toUpperCase(),
@@ -51,16 +61,27 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
         credential_ref: form.credential_ref.trim(),
         expires_on: form.expires_on,
         display_consent: form.display_consent,
-      }),
+      };
+      const sig = JSON.stringify(dto);
+      if (!idRef.current || idRef.current.sig !== sig) idRef.current = { sig, id: newPaymentId() };
+      return parcoursConsole.attest({ id: idRef.current.id, ...dto });
+    },
     onSuccess: () => {
       toast(t('pexp.new.done'));
       qc.invalidateQueries({ queryKey: ['parcours-attestations'] });
-      setForm(initialForm());
-      setId(newPaymentId());
-      setErrs({});
+      reset();
       onClose();
     },
   });
+  /** Remet tout a zero (justificatif compris) : rien ne survit a la fermeture (B1). */
+  function reset() {
+    setForm(initialForm());
+    setPicked(null);
+    setQ('');
+    search.reset();
+    setErrs({});
+    idRef.current = null;
+  }
   const ruleMsg = m.error instanceof ApiError && m.error.rule ? tOr(`pexp.rule.${m.error.rule}`, '') : '';
   const serverCode = m.error instanceof ApiError ? m.error.code : '';
   const selfRule = serverCode === 'PARC-AUTO-ATTRIBUTION' || (m.error instanceof ApiError && m.error.rule === 'PARC-AUTO-ATTRIBUTION');
@@ -73,7 +94,7 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
   };
   const close = () => {
     m.reset();
-    setErrs({});
+    reset();
     onClose();
   };
   const err = (k: keyof AttestErrors) => (errs[k] ? t(errs[k] as string) : undefined);
@@ -100,9 +121,45 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
       <form id="pexp-form" className="stack" onSubmit={submit} noValidate autoComplete="off">
         <div className="field">
           <label htmlFor="pexp-user">{t('pexp.new.person')}</label>
-          <input id="pexp-user" className="input mono" value={form.user_id} onChange={(e) => set('user_id', e.target.value)} {...fieldProps('user_id', 'pexp-user-help')} data-autofocus />
+          <span className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+            <input
+              id="pexp-user"
+              className="input"
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  runSearch();
+                }
+              }}
+              {...fieldProps('user_id', 'pexp-user-help')}
+              data-autofocus
+            />
+            <button type="button" className="btn btn-ghost" onClick={runSearch} disabled={search.isPending || q.trim().length < 2}>
+              {search.isPending ? t('pexp.new.searching') : t('pexp.new.search')}
+            </button>
+          </span>
           <span id="pexp-user-help" className="cell-sub">{t('pexp.new.person.help')}</span>
           <FieldErr k="user_id" />
+          {search.isError && <FieldErrors error={search.error} />}
+          {search.data && (
+            <fieldset className="stack" style={{ border: 0, padding: 0, margin: '8px 0 0', gap: 6 }}>
+              <legend className="sr-only">{t('pexp.new.hits')}</legend>
+              {search.data.data.length === 0 && <span className="muted" role="status">{t('pexp.new.nohits')}</span>}
+              {search.data.data.map((h) => (
+                <label key={h.id} className="method">
+                  <input type="radio" name="pexp-hit" checked={picked?.id === h.id} onChange={() => pick(h)} />
+                  <span>
+                    {h.display_name}
+                    <span className="cell-sub">{[h.country, h.phone_masked, h.has_attestation ? t('pexp.new.hit.has') : null].filter(Boolean).join(' · ')}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {picked && <span className="small" role="status">{t('pexp.new.picked', { name: picked.display_name })}</span>}
         </div>
         <div className="field">
           <label htmlFor="pexp-quality">{t('pexp.new.quality')}</label>
@@ -135,8 +192,8 @@ function AttestDialog({ open, onClose }: { open: boolean; onClose: () => void })
         )}
         <div className="field">
           <label htmlFor="pexp-cred">{t('pexp.new.credential')}</label>
-          {/* Masque a la saisie et jamais reaffiche : la reference ne sert qu'a l'envoi (D-17 P-12). */}
-          <input id="pexp-cred" className="input mono" type="password" autoComplete="off" spellCheck={false} value={form.credential_ref} onChange={(e) => set('credential_ref', e.target.value)} {...fieldProps('credential_ref', 'pexp-cred-help')} />
+          {/* Masque par CSS (pas type=password : le gestionnaire de mots de passe ne doit pas l'enregistrer), jamais reaffiche (D-17 P-12). */}
+          <input id="pexp-cred" className="input mono cred-mask" type="text" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-1p-ignore="true" data-lpignore="true" data-form-type="other" style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties} value={form.credential_ref} onChange={(e) => set('credential_ref', e.target.value)} {...fieldProps('credential_ref', 'pexp-cred-help')} />
           <span id="pexp-cred-help" className="cell-sub">{t('pexp.new.credential.help')}</span>
           <FieldErr k="credential_ref" />
         </div>
@@ -181,6 +238,7 @@ function RevokeDialog({ target, onClose }: { target: ExpertAttestationView | nul
   const [fraud, setFraud] = useState(false);
   const [touched, setTouched] = useState(false);
   const bad = reason.trim().length < 10;
+  const preview = useQuery({ queryKey: ['parcours-revoke-preview', target?.id, fraud], queryFn: () => parcoursConsole.revokePreview(target!.id, fraud), enabled: !!target, retry: false });
   const m = useMutation({
     mutationFn: () => parcoursConsole.revoke(target!.id, { reason: reason.trim(), fraud }),
     onSuccess: () => {
@@ -222,6 +280,19 @@ function RevokeDialog({ target, onClose }: { target: ExpertAttestationView | nul
         <div role="note" className="notice" aria-live="polite">
           <b>{t('pexp.revoke.effects')}</b>
           <p style={{ margin: '4px 0 0' }}>{fraud ? t('pexp.revoke.effects.fraud') : t('pexp.revoke.effects.plain')}</p>
+          {preview.isLoading && <p className="muted small" style={{ margin: '4px 0 0' }}>{t('pexp.revoke.preview.loading')}</p>}
+          {preview.isError && <p className="muted small" style={{ margin: '4px 0 0' }}>{t('pexp.revoke.preview.error')}</p>}
+          {preview.data && (
+            <p className="small" style={{ margin: '4px 0 0' }}>
+              {preview.data.versions_suspended === 0
+                ? t('pexp.revoke.preview.none')
+                : preview.data.versions_suspended === 1
+                  ? t('pexp.revoke.preview.fraud.one')
+                  : t('pexp.revoke.preview.fraud.many', { n: String(preview.data.versions_suspended) })}
+              {preview.data.versions.length > 0 && ` (${preview.data.versions.map((v) => (v.title ? `${v.title} ${v.stamp}` : v.stamp)).join(', ')})`}
+              {preview.data.enrollments_affected > 0 && ` ${t('pexp.revoke.preview.farms', { lots: String(preview.data.enrollments_affected), farms: String(preview.data.farms_affected) })}`}
+            </p>
+          )}
         </div>
         <div className="field">
           <label htmlFor="pexp-reason">{t('pexp.revoke.reason')}</label>

@@ -6,6 +6,7 @@ import { t } from '../../lib/i18n';
 import AdjustmentsCard from './AdjustmentsCard';
 import ImpactCard from './ImpactCard';
 import LocksCard from './LocksCard';
+import MessagingCard from './MessagingCard';
 import { orgRights, periodLabel, periods } from './logic';
 import './i18n';
 
@@ -39,6 +40,7 @@ export default function OrgParcours() {
         <LocksCard orgId={orgId} enabled={rights.locks} />
         <ImpactCard orgId={orgId} period={period} enabled={rights.impact} />
         <AdjustmentsCard orgId={orgId} period={period} enabled={rights.adjustments} />
+        <MessagingCard orgId={orgId} period={period} enabled={rights.locks} />
       </div>
     </>
   );

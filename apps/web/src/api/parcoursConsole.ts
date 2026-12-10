@@ -3,7 +3,7 @@
  * membres d'une Structure, verrous. Types d'apres docs/contracts/parcours.openapi.json 0.2.0 (D-17 P-12, P-13).
  * Fichier separe du client partage : le studio (WEB-PARC-01) a le sien.
  */
-import { http } from './client';
+import { http, request } from './client';
 
 export type UUID = string;
 
@@ -31,10 +31,7 @@ export interface ExpertAttestationView {
   expires_on: string;
   status: AttestationStatus;
   revoked_reason?: string | null;
-  /**
-   * Noms lisibles : NON PRESENTS dans le contrat 0.2.0 (demande d'ajout dans docs/plan/requests.md, R-WEB02-01).
-   * Tant qu'ils manquent, l'ecran affiche l'identifiant abrege.
-   */
+  /** Noms lisibles de la console (R-WEB02-01) ; jamais le numero du justificatif. */
   user_name?: string | null;
   verified_by_name?: string | null;
   organisation_name?: string | null;
@@ -51,6 +48,22 @@ export interface ExpertAttestationDto {
   credential_ref: string;
   expires_on: string;
   display_consent: boolean;
+}
+
+export interface AccountHit {
+  id: UUID;
+  display_name: string;
+  phone_masked: string | null;
+  country: string | null;
+  has_attestation?: boolean;
+}
+
+export interface RevokeEffects {
+  fraud: boolean;
+  versions_suspended: number;
+  enrollments_affected: number;
+  farms_affected: number;
+  versions: { version_id: UUID; stamp: string; title?: string | null }[];
 }
 
 export interface Page<T> {
@@ -70,6 +83,7 @@ export type Gap = 'atteint' | 'proche' | 'ecart' | 'inconnu';
 
 export interface ImpactIndicator {
   kpi: string;
+  label?: string | null;
   kind: 'nombre' | 'montant';
   direction: 'max' | 'min';
   before: number | Money | null;
@@ -84,6 +98,7 @@ export interface OrgImpactCell {
   period: string;
   speculation: string;
   parcours: string | null;
+  parcours_label?: string | null;
   observance_class?: 'faible' | 'moyenne' | 'forte';
   masked: boolean;
   farms: number | null;
@@ -100,6 +115,7 @@ export interface OrgImpactView {
 
 export interface OrgAdjustmentAggregate {
   param: string;
+  param_label?: string | null;
   farms: number | null;
   masked: boolean;
   median: number | Money | null;
@@ -118,6 +134,34 @@ export interface OrgAdjustmentsView {
   k_min: 5;
   aggregate: OrgAdjustmentAggregate[];
   by_farm: OrgAdjustmentByFarm[];
+}
+
+/* ------------------------------------------- messages et quotas (C10) */
+
+export interface OrgMessagingDto {
+  reminders: {
+    before_open_days: number;
+    at_close: boolean;
+    after_close_days: number;
+    escalation?: { after_close_days: number; to: ('organisation' | 'veterinaire')[]; critical_only: boolean } | null;
+  };
+  limits: { external_per_farm_day: number; max_relances_per_task: number; quiet_hours: { from: string; to: string } };
+  monthly_budget?: Money | null;
+}
+
+export interface OrgMessagingView {
+  organisation_id: UUID;
+  effective: OrgMessagingDto;
+  ceilings: { external_per_farm_day: number; max_relances_per_task: number; quiet_hours_default: { from?: string; to?: string } };
+  source: { level: 'pays' | 'org'; pack_version: string | null; status: 'brouillon' | 'en_revue' | 'teste' | 'publie' | null; draft_version_id?: UUID | null };
+  usage: {
+    month: string;
+    by_channel: { channel: 'sms' | 'whatsapp' | 'voix' | 'email'; messages: number; cost: Money }[];
+    total_cost: Money;
+    budget: Money | null;
+    budget_used_bp: number | null;
+    refused: number;
+  };
 }
 
 /* --------------------------------------------- verrous (surcharge d'une Structure) */
@@ -153,7 +197,17 @@ export interface ParcoursDocLite {
   [k: string]: unknown;
 }
 
+export interface OverlayResolution {
+  base_version_id: UUID | null;
+  base_stamp: string | null;
+  base_incompatible: boolean;
+  content: ParcoursDocLite;
+  stamp: string;
+  rejected: { property: string; reason: string }[];
+}
+
 export interface VersionLite {
+  resolution?: OverlayResolution | null;
   id: UUID;
   parcours_id: UUID;
   version: string;
@@ -178,11 +232,16 @@ export interface ParcoursLite {
 export const parcoursConsole = {
   attestations: (q: { status?: AttestationStatus; cursor?: string | null } = {}) =>
     http.get<Page<ExpertAttestationView>>('/admin/expert-attestations', { status: q.status, cursor: q.cursor ?? undefined, limit: 50 }),
+  searchAccounts: (q: string) => http.get<{ data: AccountHit[] }>('/admin/accounts/search', { q }),
+  revokePreview: (id: UUID, fraud: boolean) => http.get<RevokeEffects>(`/admin/expert-attestations/${id}/revoke-preview`, { fraud }),
   attest: (dto: ExpertAttestationDto) => http.post<ExpertAttestationView>('/admin/expert-attestations', dto),
   revoke: (id: UUID, dto: RevokeDto) => http.post<ExpertAttestationView>(`/admin/expert-attestations/${id}/revoke`, dto),
 
   orgImpact: (orgId: UUID, period: string, speculation?: string) => http.get<OrgImpactView>(`/organisations/${orgId}/parcours-impact`, { period, speculation }),
   orgAdjustments: (orgId: UUID, period: string, parcours?: string) => http.get<OrgAdjustmentsView>(`/organisations/${orgId}/parcours-adjustments`, { period, parcours }),
+
+  messaging: (orgId: UUID, month?: string) => http.get<OrgMessagingView>(`/organisations/${orgId}/parcours-messaging`, { month }),
+  putMessaging: (orgId: UUID, dto: OrgMessagingDto) => request<OrgMessagingView>('PUT', `/organisations/${orgId}/parcours-messaging`, { body: dto }),
 
   parcoursList: (level: 'global' | 'org') => http.get<Page<ParcoursLite>>('/studio/parcours', { level, limit: 100 }),
   parcoursDetail: (id: UUID) => http.get<{ parcours: ParcoursLite; versions: VersionLite[] }>(`/studio/parcours/${id}`),

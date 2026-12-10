@@ -8,7 +8,11 @@ import type { MockUser } from './db';
 import { ORG_ID } from './db';
 import { fakeSha } from './aggregators';
 import type {
+  AccountHit,
   ExpertAttestationView,
+  OrgMessagingDto,
+  OrgMessagingView,
+  RevokeEffects,
   OrgAdjustmentsView,
   OrgImpactCell,
   OrgImpactView,
@@ -59,19 +63,20 @@ function impact(period: string, speculation: string | null): OrgImpactView {
   const cells: OrgImpactCell[] = RAW_CELLS.filter((c) => !speculation || c.speculation === speculation).map((c) => {
     if (c.farms < K_MIN) {
       // masquee : AUCUNE valeur (ni nom de parcours, ni classe, ni nombre de fermes)
-      return { period, speculation: c.speculation, parcours: null, masked: true, farms: null, indicators: null, on_time_bp: null };
+      return { period, speculation: c.speculation, parcours: null, parcours_label: null, masked: true, farms: null, indicators: null, on_time_bp: null };
     }
     return {
       period,
       speculation: c.speculation,
-      parcours: c.parcours,
+      parcours: c.parcours.toLowerCase().replace(' ', '_'),
+      parcours_label: c.parcours,
       ...(c.obs ? { observance_class: c.obs } : {}),
       masked: false,
       farms: c.farms,
       on_time_bp: c.on_time,
       indicators: [
-        { kpi: 'mortalite_pct', kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
-        { kpi: 'marge_par_sujet', kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
+        { kpi: 'mortalite_pct', label: 'Mortalité (%)', kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
+        { kpi: 'marge_par_sujet', label: 'Marge par sujet', kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
       ],
     };
   });
@@ -83,10 +88,10 @@ function adjustments(): OrgAdjustmentsView {
     organisation_id: ORG_ID,
     k_min: 5,
     aggregate: [
-      { param: 'age_vente_j', farms: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
-      { param: 'prix_vente_poulet', farms: 23, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8100 },
-      { param: 'reminder_off', farms: 12, masked: false, median: null, share_adjusted_bp: 1600 },
-      { param: 'densite_finale', farms: null, masked: true, median: null, share_adjusted_bp: null },
+      { param: 'age_vente_j', param_label: 'Âge de vente', farms: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
+      { param: 'prix_vente_poulet', param_label: 'Prix de vente d’un poulet', farms: 23, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8100 },
+      { param: 'reminder_off', param_label: 'Rappel coupé', farms: 12, masked: false, median: null, share_adjusted_bp: 1600 },
+      { param: 'densite_finale', param_label: null, farms: null, masked: true, median: null, share_adjusted_bp: null },
     ],
     by_farm: [
       { farm_id: 'c1c1c1c1-0001-4000-8000-000000000001', adjusted_params: ['age_vente_j', 'prix_vente_poulet'], reminders_off: 1, personal_tasks: 2 },
@@ -122,6 +127,53 @@ let orgVersion = freshOrgVersion();
 export function resetParcoursMock(): void {
   attestations = seedAttestations();
   orgVersion = freshOrgVersion();
+  messaging = freshMessaging();
+}
+
+const ACCOUNTS: AccountHit[] = [
+  { id: '66666666-6666-4666-8666-666666666666', display_name: 'Dr Marie Essomba', phone_masked: '+237 6•• •• •• 01', country: 'CM', has_attestation: false },
+  { id: '77777777-7777-4777-8777-777777777777', display_name: 'Marc Essomba', phone_masked: '+237 6•• •• •• 02', country: 'CM', has_attestation: true },
+  { id: 'u-super', display_name: 'Super admin', phone_masked: '+237 6•• •• •• 09', country: 'CM' },
+];
+
+const freshMessaging = (): OrgMessagingDto => ({
+  reminders: { before_open_days: 2, at_close: true, after_close_days: 3, escalation: null },
+  limits: { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours: { from: '20:00', to: '07:00' } },
+  monthly_budget: { amount_minor: 50000, currency: 'XAF' },
+});
+let messaging = freshMessaging();
+const messagingView = (): OrgMessagingView => ({
+  organisation_id: ORG_ID,
+  effective: messaging,
+  ceilings: { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours_default: { from: '20:00', to: '07:00' } },
+  source: { level: 'org', pack_version: '1.0.0', status: 'publie', draft_version_id: null },
+  usage: {
+    month: new Date().toISOString().slice(0, 7),
+    by_channel: [
+      { channel: 'sms', messages: 412, cost: { amount_minor: 20600, currency: 'XAF' } },
+      { channel: 'whatsapp', messages: 96, cost: { amount_minor: 4800, currency: 'XAF' } },
+    ],
+    total_cost: { amount_minor: 25400, currency: 'XAF' },
+    budget: messaging.monthly_budget ?? null,
+    budget_used_bp: messaging.monthly_budget ? Math.round((25400 / messaging.monthly_budget.amount_minor) * 10_000) : null,
+    refused: 3,
+  },
+});
+
+type Lock = NonNullable<VersionLite['content']['param_locks']>[number];
+const GLOBAL_PARAMS = GLOBAL_DOC.params as { code: string; type: string; min?: number; max?: number }[];
+/** Rejets de verrous (ENGINES.md 9.3) : inconnu ou desserrement ; le verrou rejete n'est pas applique. */
+function rejects(locks: Lock[]): { property: string; reason: string }[] {
+  const out: { property: string; reason: string }[] = [];
+  for (const l of locks) {
+    const b = GLOBAL_PARAMS.find((x) => x.code === l.code);
+    if (!b) out.push({ property: `param_locks.${l.code}`, reason: 'inconnu' });
+    else if ((l.min !== undefined && b.min !== undefined && l.min < b.min) || (l.max !== undefined && b.max !== undefined && l.max > b.max)) out.push({ property: `param_locks.${l.code}`, reason: 'desserrement' });
+  }
+  return out;
+}
+function withResolution(v: VersionLite): VersionLite {
+  return { ...v, resolution: { base_version_id: ids.versionGlobal, base_stamp: 'global:poulet_chair_45j@1.0.0', base_incompatible: false, content: GLOBAL_DOC as unknown as VersionLite['content'], stamp: 'global:poulet_chair_45j@1.0.0+org:poulet_chair_45j@1.0.0', rejected: rejects(v.content.param_locks ?? []) } };
 }
 
 export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platformRole: (u: MockUser | null, ...roles: string[]) => MockUser): void {
@@ -184,6 +236,37 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platfor
     return a;
   });
 
+  on('GET', '/admin/accounts/search', ({ user, query }) => {
+    platformRole(user, 'platform_admin');
+    const q = (query.get('q') ?? '').trim().toLowerCase();
+    if (q.length < 2) throw new HttpError(422, 'VALIDATION_ERROR', 'Entrée invalide.', { q: '2 caractères au moins' });
+    return { data: ACCOUNTS.filter((a) => a.display_name.toLowerCase().includes(q)).slice(0, 10) };
+  });
+  on('GET', '/admin/expert-attestations/:id/revoke-preview', ({ user, query }, p) => {
+    platformRole(user, 'platform_admin');
+    if (!attestations.some((x) => x.id === p.id)) throw new HttpError(404, 'NOT_FOUND', 'Élément introuvable.');
+    const fraud = query.get('fraud') === 'true';
+    const eff: RevokeEffects = fraud
+      ? { fraud, versions_suspended: 1, enrollments_affected: 37, farms_affected: 12, versions: [{ version_id: ids.versionGlobal, stamp: 'global:poulet_chair_45j@1.0.0', title: 'Poulet de chair en 45 jours' }] }
+      : { fraud, versions_suspended: 0, enrollments_affected: 0, farms_affected: 0, versions: [] };
+    return eff;
+  });
+
+  on('GET', '/organisations/:orgId/parcours-messaging', ({ user }, p) => {
+    allow(memberRole(user, p.orgId), 'admin');
+    return messagingView();
+  });
+  on('PUT', '/organisations/:orgId/parcours-messaging', ({ user, body }, p) => {
+    allow(memberRole(user, p.orgId), 'admin');
+    const b = body as OrgMessagingDto;
+    const issues: { path: string; code: string; message: string }[] = [];
+    if (b.limits.external_per_farm_day > 2) issues.push({ path: 'limits.external_per_farm_day', code: 'plafond', message: 'Au plus 2 messages externes par ferme et par jour.' });
+    if (b.limits.max_relances_per_task > 3) issues.push({ path: 'limits.max_relances_per_task', code: 'plafond', message: 'Au plus 3 relances par tâche.' });
+    if (issues.length) throw new HttpError(422, 'PARC-QUOTA-PLAFOND', 'Plafond dépassé.', undefined, { issues });
+    messaging = b;
+    return messagingView();
+  });
+
   /* ---- apport et ajustements d'une Structure */
   on('GET', '/organisations/:orgId/parcours-impact', ({ user, query }, p) => {
     allow(memberRole(user, p.orgId), 'admin', 'veterinaire');
@@ -201,7 +284,12 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platfor
   /* ---- studio : seulement ce que l'ecran des verrous lit et ecrit */
   on('GET', '/studio/parcours', ({ user, query }) => {
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Jeton absent ou invalide.');
-    return { data: query.get('level') === 'global' ? [globalParcours] : user.memberships.some((m) => m.organisation_id === ORG_ID) ? [orgParcours()] : [], next_cursor: null };
+    if (query.get('level') === 'global') {
+      // la liste globale n'est pas servie a un administrateur de Structure (portee)
+      if (!user.platform_roles.some((r) => ['platform_admin', 'param_author', 'param_publisher'].includes(r))) throw new HttpError(403, 'PARC-ROLE', "Vous n'avez pas accès à cette fonction.");
+      return { data: [globalParcours], next_cursor: null };
+    }
+    return { data: user.memberships.some((m) => m.organisation_id === ORG_ID) ? [orgParcours()] : [], next_cursor: null };
   });
   on('GET', '/studio/parcours/:id', ({ user }, p) => {
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Jeton absent ou invalide.');
@@ -211,7 +299,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platfor
   });
   on('GET', '/studio/parcours-versions/:id', ({ user }, p) => {
     if (!user) throw new HttpError(401, 'UNAUTHENTICATED', 'Jeton absent ou invalide.');
-    if (p.id === ids.versionOrg) return orgVersion;
+    if (p.id === ids.versionOrg) return withResolution(orgVersion);
     if (p.id === ids.versionGlobal) return globalVersion;
     throw new HttpError(404, 'NOT_FOUND', 'Élément introuvable.');
   });
@@ -222,14 +310,12 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, platfor
     const b = (body ?? {}) as { content?: VersionLite['content']; expected_content_hash?: string };
     if (b.expected_content_hash !== orgVersion.content_hash) throw new HttpError(409, 'PARC-EMPREINTE', 'Ce brouillon a changé depuis votre ouverture.');
     if (!b.content) throw new HttpError(422, 'VALIDATION_ERROR', 'Entrée invalide.', { content: 'requis' });
-    for (const l of b.content.param_locks ?? []) {
-      const base = GLOBAL_DOC.params.find((x) => x.code === l.code);
-      if (!base) throw new HttpError(422, 'PARC-SURCHARGE', 'Verrou refusé.', undefined, { rule: 'inconnu', code: l.code });
-      if (base.type === 'integer' || base.type === 'decimal') {
-        if ((l.min !== undefined && l.min < (base.min ?? -Infinity)) || (l.max !== undefined && l.max > (base.max ?? Infinity))) throw new HttpError(422, 'PARC-SURCHARGE', 'Un verrou ne peut que resserrer.', undefined, { rule: 'desserrement', code: l.code });
-      }
-    }
+    const rejectedOut = rejects(b.content.param_locks ?? []);
+    const rej = new Set(rejectedOut.map((r) => r.property));
+    const kept = (b.content.param_locks ?? []).filter((l) => !rej.has(`param_locks.${l.code}`));
+    b.content = { ...b.content, param_locks: kept };
     orgVersion = { ...orgVersion, content: b.content, content_hash: fakeSha(JSON.stringify(b.content)) };
-    return orgVersion;
+    const out = withResolution(orgVersion);
+    return { ...out, resolution: out.resolution ? { ...out.resolution, rejected: rejectedOut } : out.resolution };
   });
 }
