@@ -12,6 +12,7 @@ import '../../core/util/dates.dart';
 import '../../core/widgets/common.dart';
 import 'parcours_models.dart';
 import 'parcours_repository.dart';
+import 'parcours_tabs.dart';
 import 'parcours_widgets.dart';
 import 'postpone_sheet.dart';
 
@@ -58,6 +59,7 @@ class _PlanState extends ConsumerState<BatchPlanScreen> {
     final hidden = p.upcoming.length - shown.length;
     return Column(children: [
       ScreenHeader(title: p.batchTitle, subtitle: p.subtitle),
+      if (ref.watch(parcoursAdjustRoutesProvider)) ParcoursTabs(batchId: widget.batchId, current: ParcoursTab.tasks),
       Expanded(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(kParcoursGutter, 4, kParcoursGutter, 24),

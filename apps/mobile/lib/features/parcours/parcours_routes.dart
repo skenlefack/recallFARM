@@ -2,10 +2,14 @@
 import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
+import 'baseline_screen.dart';
 import 'batch_plan_screen.dart';
 import 'choose_parcours_screen.dart';
 import 'complete_task_screen.dart';
 import 'parcours_widgets.dart';
+import 'personal_task_screen.dart';
+import 'results_screen.dart';
+import 'settings_screen.dart';
 import 'start_batch_screen.dart';
 
 List<RouteBase> parcoursRoutes(GlobalKey<NavigatorState> rootKey) => [
@@ -35,6 +39,30 @@ List<RouteBase> parcoursRoutes(GlobalKey<NavigatorState> rootKey) => [
           taskKey: s.pathParameters['taskKey']!,
           batchLabel: s.uri.queryParameters['label'] ?? '',
         ),
+      ),
+      // ME-PARC-02 : réglages, situation de départ, tâches personnelles, résultats
+      GoRoute(
+        path: '/parcours/settings/:batchId',
+        parentNavigatorKey: rootKey,
+        builder: (_, s) => SettingsScreen(
+          batchId: s.pathParameters['batchId']!,
+          showTabs: s.uri.queryParameters['tabs'] != '0',
+        ),
+      ),
+      GoRoute(
+        path: '/parcours/baseline/:batchId',
+        parentNavigatorKey: rootKey,
+        builder: (_, s) => BaselineScreen(batchId: s.pathParameters['batchId']!),
+      ),
+      GoRoute(
+        path: '/parcours/personal/:batchId',
+        parentNavigatorKey: rootKey,
+        builder: (_, s) => PersonalTaskScreen(batchId: s.pathParameters['batchId']!),
+      ),
+      GoRoute(
+        path: '/parcours/results/:batchId',
+        parentNavigatorKey: rootKey,
+        builder: (_, s) => ResultsScreen(batchId: s.pathParameters['batchId']!),
       ),
       GoRoute(
         path: '/parcours/legend',

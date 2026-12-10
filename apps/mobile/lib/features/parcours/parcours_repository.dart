@@ -95,6 +95,6 @@ final parcoursPreviewProvider = FutureProvider.autoDispose
     .family<StartPreview, ({String batchId, String ref, String startDate})>((ref, a) =>
         ref.watch(parcoursRepositoryProvider).preview(batchId: a.batchId, ref: a.ref, startDate: a.startDate));
 
-/// Les routes des réglages et de la situation de départ (ME-PARC-02) sont-elles montées ? Faux tant qu'elles ne le
-/// sont pas : l'écran n'affiche alors pas de lien vers une page inexistante.
-final parcoursAdjustRoutesProvider = Provider<bool>((ref) => false);
+/// Les routes des réglages, de la situation de départ, des tâches personnelles et des résultats (ME-PARC-02) sont
+/// montées : vrai. Le drapeau reste pour couper les liens et les onglets si besoin (tests, déploiement progressif).
+final parcoursAdjustRoutesProvider = Provider<bool>((ref) => true);

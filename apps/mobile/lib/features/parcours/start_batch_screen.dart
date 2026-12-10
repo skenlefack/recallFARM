@@ -149,7 +149,7 @@ class _StartState extends ConsumerState<StartBatchScreen> {
                 const SizedBox(height: 12),
                 if (ref.watch(parcoursAdjustRoutesProvider)) ...[
                   _link(context, Icons.tune, context.tr('parcours_start_settings'), context.tr('parcours_start_settings_sub'),
-                    () => context.push('/parcours/settings/${widget.batchId}')),
+                    () => context.push('/parcours/settings/${widget.batchId}?tabs=0')),
                   _link(context, Icons.history, context.tr('parcours_start_baseline'), context.tr('parcours_start_baseline_sub'),
                     () => context.push('/parcours/baseline/${widget.batchId}')),
                 ],

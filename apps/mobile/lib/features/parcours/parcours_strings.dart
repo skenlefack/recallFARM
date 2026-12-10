@@ -2,7 +2,10 @@
 // Libellés de statut : D-17 P-13 (« En retard » rattrapable, « Pas faite » au-delà). Les titres, consignes et motifs
 // des tâches viennent du pack ; ces clés ne portent que le gabarit des écrans.
 // ignore_for_file: lines_longer_than_80_chars
+import 'parcours_adjust_strings.dart';
+
 const Map<String, String> kParcoursStringsFr = {
+  ...kParcoursAdjustStringsFr, // ME-PARC-02
   // Statuts (M00) : icône + mot, jamais la couleur seule
   'parcours_status_a_venir': 'À venir',
   'parcours_status_a_faire': 'À faire',
@@ -144,6 +147,7 @@ const Map<String, String> kParcoursStringsFr = {
 };
 
 const Map<String, String> kParcoursStringsEn = {
+  ...kParcoursAdjustStringsEn, // ME-PARC-02
   'parcours_status_a_venir': 'Upcoming',
   'parcours_status_a_faire': 'To do',
   'parcours_status_en_retard': 'Late',
