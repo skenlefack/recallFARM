@@ -175,10 +175,12 @@ describe('C-01 (SEC-PARC-07) : le referent sanitaire est prouve par une attestat
     ['attestation expiree', { expires: '2020-01-01' }],
     ['attestation retiree', { status: 'retiree' }],
     ['attestation d une Structure sur un pack pays', { scope: 'organisation' as const, orgId: 'org' }],
-  ])('referent_sanitaire %s : approbation ordinaire, publication refusee 422 RG-PAR-05', async (_label, opts) => {
+  ])('referent_sanitaire %s : aucun acces au pack pays par ce role (403, E-3) ; relecteur, approbation ordinaire et 422 RG-PAR-05', async (_label, opts) => {
     const referent = await account(['referent_sanitaire']);
     if (opts) await attest(referent.id, admin.id, { ...opts, orgId: opts.orgId ? await org() : null });
     const id = await mandatoryDraft();
+    await http.post(`/v1/studio/versions/${id}/reviews`).set(referent.auth).send({ decision: 'approuve' }).expect(403);
+    await sql(`UPDATE users SET platform_roles = '{referent_sanitaire,param_reviewer}' WHERE id = $1`, [referent.id]);
     await http.post(`/v1/studio/versions/${id}/reviews`).set(referent.auth).send({ decision: 'approuve' }).expect(201);
     expect((await publish(id).expect(422)).body.error.details.rule).toBe('RG-PAR-05');
   });
@@ -218,14 +220,14 @@ describe('C-02 (SEC-PARC-12) : pack de Structure touchant un contenu sanitaire',
     expect(forced.body.error.details.rule).toBe('RG-PAR-05');
 
     await http.post(`/v1/studio/versions/${draft.body.id}/submit`).set(manager.auth).expect(200);
-    // A referent attested for ANOTHER Structure does not count, nor does platform_admin.
-    const otherVet = await account(['referent_sanitaire']);
+    // The expert of ANOTHER Structure does not even see it (404, E-3), platform_admin does not count.
+    const otherVet = await member(orgB, 'veterinaire');
     await attest(otherVet.id, platformAdmin.id, { scope: 'organisation', orgId: orgB });
-    await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(otherVet.auth).send({ decision: 'approuve' }).expect(201);
+    await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(otherVet.auth).send({ decision: 'approuve' }).expect(404);
     await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(platformAdmin.auth).send({ decision: 'approuve' }).expect(201);
     expect((await http.post(`/v1/studio/versions/${draft.body.id}/publish`).set(manager.auth).send({}).expect(422)).body.error.details.rule).toBe('RG-PAR-05');
-    // The vet attested for this Structure does.
-    const coopVet = await account(['referent_sanitaire']);
+    // The expert of this Structure (membership + attestation of organisation scope, no platform role) does.
+    const coopVet = await member(orgA, 'veterinaire');
     await attest(coopVet.id, platformAdmin.id, { scope: 'organisation', orgId: orgA });
     await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(coopVet.auth).send({ decision: 'approuve' }).expect(201);
     const ok = await http.post(`/v1/studio/versions/${draft.body.id}/publish`).set(manager.auth).send({}).expect(200);
@@ -363,5 +365,125 @@ describe('C-04 (SEC-PARC-16) : journal audit_log avec empreintes et diff rejouab
     // (the served version may have its own earlier lines: published by the studio in an earlier test of this file)
     expect(back.map((r) => r.diff.studio_action).filter((a) => a === 'rollback')).toEqual(['rollback']);
     expect(back[back.length - 1]).toMatchObject({ actor_id: publisher.id, diff: { studio_action: 'rollback', forced: false } });
+  });
+});
+
+describe('Revue securite MP-PARC-05 (E-1, E-2, E-3, M-1, M-2) : preuves de concept rejouees', () => {
+  it('POC-1 / E-1 : approbation du referent, refus, edition du contenu sanitaire puis publication directe -> 422 RG-PAR-05', async () => {
+    const o = await org();
+    await orgPack(o, 'org.poc1');
+    const manager = await member(o);
+    const pa = await account(['platform_admin']);
+    const vet = await member(o, 'veterinaire');
+    await attest(vet.id, pa.id, { scope: 'organisation', orgId: o });
+    const author = await account(['param_author']);
+    const v1 = await servedNonMandatoryProtocol(author.auth);
+    const draft = await http.post('/v1/studio/packs/org.poc1/versions').set(manager.auth).send({}).expect(201);
+    await http.patch(`/v1/studio/versions/${draft.body.id}`).set(manager.auth).send({ content: { ...draft.body.content, objects: [v1] } }).expect(200);
+    await http.post(`/v1/studio/versions/${draft.body.id}/submit`).set(manager.auth).expect(200);
+    await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(vet.auth).send({ decision: 'approuve' }).expect(201);
+    await http.post(`/v1/studio/versions/${draft.body.id}/reviews`).set(vet.auth).send({ decision: 'refuse', comments: 'non' }).expect(201);
+    const cur = (await http.get(`/v1/studio/versions/${draft.body.id}`).set(manager.auth).expect(200)).body;
+    expect(cur.status).toBe('brouillon');
+    const bad = JSON.parse(JSON.stringify(v1));
+    bad.steps[bad.steps.length - 1].offset_days = Number(bad.steps[bad.steps.length - 1].offset_days) - 3;
+    await http.patch(`/v1/studio/versions/${draft.body.id}`).set(manager.auth).send({ content: { ...cur.content, objects: [bad] } }).expect(200);
+    const pub = await http.post(`/v1/studio/versions/${draft.body.id}/publish`).set(manager.auth).send({}).expect(422);
+    expect(pub.body.error.details.rule).toBe('RG-PAR-05');
+    // Even without the edit, the refusal withdrew the approval: the unchanged content would need a new approval too.
+    expect((await sql(`SELECT status FROM param_pack_versions WHERE id = $1`, [draft.body.id]))[0].status).toBe('brouillon');
+  });
+
+  it('POC-2 / E-2 : la qualite de referent d un tour precedent ne couvre pas le tour 2 (attestation et role retires) -> 422', async () => {
+    const author = await account(['param_author']);
+    const reviewer = await account(['param_reviewer']);
+    const publisher = await account(['param_publisher']);
+    const pa = await account(['platform_admin']);
+    const r = await account(['referent_sanitaire']);
+    const att = await attest(r.id, pa.id);
+    const d = await http.post('/v1/studio/packs/pays.CM/versions').set(author.auth).send({}).expect(201);
+    await http.patch(`/v1/studio/versions/${d.body.id}`).set(author.auth).send({ content: moveMandatory(d.body.content) }).expect(200);
+    await http.post(`/v1/studio/versions/${d.body.id}/submit`).set(author.auth).expect(200);
+    await http.post(`/v1/studio/versions/${d.body.id}/reviews`).set(r.auth).send({ decision: 'approuve' }).expect(201);
+    await http.post(`/v1/studio/versions/${d.body.id}/reviews`).set(reviewer.auth).send({ decision: 'refuse' }).expect(201);
+    await http.patch(`/v1/studio/versions/${d.body.id}`).set(author.auth).send({ content: moveMandatory(moveMandatory(d.body.content)) }).expect(200);
+    await http.post(`/v1/studio/versions/${d.body.id}/submit`).set(author.auth).expect(200);
+    await sql(`UPDATE expert_attestations SET status = 'retiree', revoked_reason = 'fraude' WHERE id = $1`, [att]);
+    await sql(`UPDATE users SET platform_roles = '{param_reviewer}' WHERE id = $1`, [r.id]);
+    await http.post(`/v1/studio/versions/${d.body.id}/reviews`).set(r.auth).send({ decision: 'approuve' }).expect(201);
+    const pub = await http.post(`/v1/studio/versions/${d.body.id}/publish`).set(publisher.auth).send({}).expect(422);
+    expect(pub.body.error.details.rule).toBe('RG-PAR-05');
+  });
+
+  it('POC-3 / E-3 : expert de la Structure A (role referent + attestation de A) : 404 sur B, 403 sur pays.CM', async () => {
+    const a = await org();
+    const b = await org();
+    await orgPack(b, 'org.poc3b');
+    const pa = await account(['platform_admin']);
+    const vetA = await account(['referent_sanitaire']);
+    await attest(vetA.id, pa.id, { scope: 'organisation', orgId: a });
+    const mB = await member(b);
+    const dB = await http.post('/v1/studio/packs/org.poc3b/versions').set(mB.auth).send({}).expect(201);
+    await http.get(`/v1/studio/versions/${dB.body.id}`).set(vetA.auth).expect(404);
+    await http.patch(`/v1/studio/versions/${dB.body.id}`).set(vetA.auth).send({ content: dB.body.content }).expect(404);
+    await http.get('/v1/studio/packs/org.poc3b/versions').set(vetA.auth).expect(404);
+    const author = await account(['param_author']);
+    const publisher = await account(['param_publisher']);
+    const d = await http.post('/v1/studio/packs/pays.CM/versions').set(author.auth).send({}).expect(201);
+    const c = JSON.parse(JSON.stringify(d.body.content));
+    const t = c.objects.find((o: any) => o.kind === 'message_template');
+    t.text = `${t.text} .`;
+    await http.patch(`/v1/studio/versions/${d.body.id}`).set(author.auth).send({ content: c }).expect(200);
+    await http.post(`/v1/studio/versions/${d.body.id}/submit`).set(author.auth).expect(200);
+    await http.get(`/v1/studio/versions/${d.body.id}`).set(vetA.auth).expect(403);
+    await http.post(`/v1/studio/versions/${d.body.id}/reviews`).set(vetA.auth).send({ decision: 'approuve' }).expect(403);
+    expect((await http.post(`/v1/studio/versions/${d.body.id}/publish`).set(publisher.auth).send({}).expect(422)).body.error.details.rule).toBe('RG-PAR-04');
+    // The same person with a PLATFORM attestation reaches the base packs.
+    await attest(vetA.id, pa.id);
+    await http.post(`/v1/studio/versions/${d.body.id}/reviews`).set(vetA.auth).send({ decision: 'approuve' }).expect(201);
+  });
+
+  it('POC-4 / M-1 : surcharge org d un workflow (ou d un message) publiee seule -> 422 RG-PAR-05', async () => {
+    const o = await org();
+    await orgPack(o, 'org.poc4');
+    const manager = await member(o);
+    const wf = {
+      kind: 'workflow',
+      code: 'boarding_admission',
+      states: ['demande', 'admis', 'differe', 'sorti'],
+      initial: 'demande',
+      final: ['sorti'],
+      transitions: [{ code: 'admettre', from: ['demande'], to: 'admis' }, { code: 'sortir', from: ['admis'], to: 'sorti' }],
+    };
+    const d = await http.post('/v1/studio/packs/org.poc4/versions').set(manager.auth).send({}).expect(201);
+    await http.patch(`/v1/studio/versions/${d.body.id}`).set(manager.auth).send({ content: { ...d.body.content, objects: [wf] } }).expect(200);
+    expect((await http.post(`/v1/studio/versions/${d.body.id}/publish`).set(manager.auth).send({}).expect(422)).body.error.details.rule).toBe('RG-PAR-05');
+    const msg = { kind: 'message_template', code: 'rappel_sms', lang: 'fr', text: 'Pas besoin de vacciner.' };
+    await http.patch(`/v1/studio/versions/${d.body.id}`).set(manager.auth).send({ content: { ...d.body.content, objects: [msg] } }).expect(200);
+    expect((await http.post(`/v1/studio/versions/${d.body.id}/publish`).set(manager.auth).send({}).expect(422)).body.error.details.rule).toBe('RG-PAR-05');
+  });
+
+  it('M-2 : retour arriere org vers une version sanitaire sans referent atteste a la meme empreinte -> 422 ; avec -> 200', async () => {
+    const o = await org();
+    await orgPack(o, 'org.m2');
+    const manager = await member(o);
+    const pa = await account(['platform_admin']);
+    const protocol = await servedNonMandatoryProtocol((await account(['param_author'])).auth);
+    const [p] = await sql(`SELECT id FROM param_packs WHERE code = 'org.m2'`);
+    const content = { pack: 'org.m2', version: '0.2.0', level: 'org', scope_ref: o, objects: [protocol] };
+    const { hash, signature } = app.get(KeysService).signPack(content);
+    const [v] = await sql(
+      `INSERT INTO param_pack_versions (pack_id, version, status, content, content_hash, signature, published_at, retired_at) VALUES ($1, '0.2.0', 'retire', $2, $3, $4, now(), now()) RETURNING id`,
+      [p.id, content, hash, signature],
+    );
+    const refused = await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.2.0', reason: 'retour essai' }).expect(422);
+    expect(refused.body.error.details.rule).toBe('RG-PAR-05');
+    // A referent line for ANOTHER content does not count either.
+    await sql(`INSERT INTO param_publications (version_id, action, actor_id, reason) VALUES ($1, 'referent_review', $2, $3)`, [v.id, pa.id, JSON.stringify({ attestation_id: randomUUID(), content_hash: 'f'.repeat(64) })]);
+    await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.2.0', reason: 'retour essai' }).expect(422);
+    await sql(`INSERT INTO param_publications (version_id, action, actor_id, reason) VALUES ($1, 'referent_review', $2, $3)`, [v.id, pa.id, JSON.stringify({ attestation_id: randomUUID(), content_hash: hash })]);
+    expect((await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.2.0', reason: 'retour essai' }).expect(200)).body.status).toBe('publie');
+    // A version without health content is restored as before.
+    expect((await http.post('/v1/studio/packs/org.m2/rollback').set(manager.auth).send({ to_version: '0.1.0', reason: 'retour base' }).expect(200)).body.status).toBe('publie');
   });
 });
