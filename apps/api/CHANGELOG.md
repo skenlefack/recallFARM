@@ -20,6 +20,17 @@
 - Tests : `src/studio/studio-guards.spec.ts`, `src/studio/studio.service.spec.ts`, `test/studio-securite-parcours.e2e-spec.ts` ; alignes :
   `test/studio-security.e2e-spec.ts` (403 -> 404 entre Structures), `test/sec-droits.e2e-spec.ts` et `test/params-upgrade.e2e-spec.ts`
   (referent avec attestation active).
+### Corrige (revue de securite de MP-PARC-05)
+- **E-1, E-2** : une approbation de referent ne vaut que pour le tour en cours (apres la derniere soumission, edition ou refus),
+  pour l'empreinte exacte du contenu publie, et si son auteur ne l'a pas refusee ensuite.
+- **E-3** (Q-PARC-SEC-04) : `referent_sanitaire` n'ouvre le studio hors d'une Structure qu'avec une attestation de portee plateforme ;
+  expert de Structure = adhesion active + attestation de portee organisation (expert de A : 404 sur B, 403 sur `pays.CM`).
+- **M-1** : contenu sanitaire d'un pack org en liste fermee inversee (`NON_HEALTH_KINDS` : unit, currency, payment_method, plan,
+  plan_price, trial, entitlement_policy, kpi) ; workflows, messages, regles d'alerte, `i18n`... exigent le referent.
+- **M-2** : retour arriere org vers une version sanitaire refuse (422 RG-PAR-05) sans referent atteste a la meme empreinte.
+- **M-3** : `NEVER_INHERITED` (`referent_sanitaire`, `expert_elevage`) dans `hasPlatformRole` et le garde `@PlatformRoles`
+  (`src/common/auth.ts`, exception de perimetre accordee) ; spec `src/common/auth.spec.ts`.
+- e2e : les 4 preuves de concept de la revue et le retour arriere dans `test/studio-securite-parcours.e2e-spec.ts` (17 cas).
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
