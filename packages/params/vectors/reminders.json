@@ -11,9 +11,9 @@
       ],
       "today": "2026-10-27",
       "expected": [
-        { "step": "gumboro_j12", "disease": "gumboro", "due_date": "2026-10-20", "status": "en_retard", "priority": "normale", "kind": "protocole" },
+        { "step": "gumboro_j12", "disease": "gumboro", "due_date": "2026-10-20", "status": "en_retard", "priority": "haute", "kind": "protocole" },
         { "step": "newcastle_rappel_j19", "disease": "newcastle", "due_date": "2026-10-27", "status": "aujourdhui", "priority": "haute", "kind": "protocole" },
-        { "step": "gumboro_rappel_j21", "disease": "gumboro", "due_date": "2026-10-29", "status": "a_venir", "priority": "normale", "kind": "protocole" }
+        { "step": "gumboro_rappel_j21", "disease": "gumboro", "due_date": "2026-10-29", "status": "a_venir", "priority": "haute", "kind": "protocole" }
       ]
     },
     {
