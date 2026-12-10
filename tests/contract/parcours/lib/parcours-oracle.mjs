@@ -799,7 +799,8 @@ export function taskReminders(occurrences, policy, today, closedOn) {
     if (esc && o.kind !== 'perso' && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
     const seen = new Set();
     for (const [moment, d, cls] of cand) {
-      if (d < t || d > t + 7 || seen.has(d) || (closed !== null && d > closed)) continue;
+      // Lot clos : aucun envoi apres closed_on ; ni relance ni escalade le jour meme (contre-relecture v2 point 5).
+      if (d < t || d > t + 7 || seen.has(d) || (closed !== null && (d > closed || (d === closed && (moment === 'retard' || moment === 'escalade'))))) continue;
       seen.add(d);
       out.push({ key: o.key, moment, send_date: dateOf(d), channel_class: cls, critical: o.critical, _i: idx, _m: MOMENTS.indexOf(moment) });
     }

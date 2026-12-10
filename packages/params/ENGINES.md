@@ -1055,7 +1055,8 @@ Pour les occurrences dont `reminder` vaut `app` ou `externe`, dont le statut est
 `fermeture` (fin de fenetre, si `at_close` et fenetre de plus d'un jour), `retard` (fin + `after_close_days` si > 0),
 `escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, jamais pour une tache personnelle (`kind: perso`, D-17 P-12, point 5), classe
 `externe`) ; `retard` et
-`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), sont rendues (une par
+`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), ni le jour
+meme de `closed_on` pour `retard` et `escalade` (contre-relecture v2 point 5), sont rendues (une par
 date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
 `reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
 

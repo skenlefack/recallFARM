@@ -4061,7 +4061,7 @@
    }
   },
   {
-   "name": "point 4 : lot clos le 6 mars : aucun envoi apres la cloture",
+   "name": "point 4 : lot clos le 6 mars : aucun envoi apres la cloture, ni relance le jour meme (contre-relecture point 5)",
    "generation": {
     "enrollment": {
      "start_date": "2026-03-01",
@@ -4073,6 +4073,26 @@
     }
    },
    "closed_on": "2026-03-06",
+   "policy": "policy",
+   "today": "2026-03-06",
+   "expected": {
+    "ok": true,
+    "reminders": []
+   }
+  },
+  {
+   "name": "contre-relecture point 5 : lot clos le 7 mars, relance du 6 envoyee, escalade du 7 non",
+   "generation": {
+    "enrollment": {
+     "start_date": "2026-03-01",
+     "start_day": 0,
+     "closed_on": "2026-03-07"
+    },
+    "ctx": {
+     "today": "2026-03-06"
+    }
+   },
+   "closed_on": "2026-03-07",
    "policy": "policy",
    "today": "2026-03-06",
    "expected": {
