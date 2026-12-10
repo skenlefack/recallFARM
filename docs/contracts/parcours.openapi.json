@@ -1,0 +1,7667 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "RecallFarm — Parcours d elevage (D-17)",
+  "version": "0.1.0",
+  "description": "Contrat du programme Parcours : studio (statuts, versions, derivation, diff, simulation, attestations d expert), catalogue et manifeste signes, inscriptions, ajustements journalises, taches generees et realisations, rapport d execution, situation de depart, apport (ferme et Structure agregee k >= 5). Fait foi avant le code (CLAUDE.md, contrat d abord). ADR-023, ENGINES.md §9, modele de menace docs/security/modele-menace-parcours.md (SEC-PARC-01 a 44)."
+ },
+ "servers": [
+  {
+   "url": "https://api.recallfarm.app"
+  }
+ ],
+ "paths": {
+  "/v1/studio/parcours": {
+   "get": {
+    "operationId": "ParcoursStudio_list",
+    "summary": "Parcours visibles dans la portee de l appelant",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "level",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "global",
+        "org"
+       ]
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "brouillon",
+        "en_revision",
+        "valide",
+        "publie",
+        "archive"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "x-scope": "global : roles de plateforme ; org : sa Structure seulement",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "next_cursor"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ParcoursSummary"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "ParcoursStudio_create",
+    "summary": "Creer, deriver (surcharge ou copie) ou dupliquer un parcours (premier brouillon)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateParcoursDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "admin_structure"
+    ],
+    "x-scope": "level global : roles de plateforme ; level org : admin de cette Structure",
+    "x-rate-limit": "StudioRunThrottlerGuard + par utilisateur et par Structure (SEC-PARC-21)",
+    "responses": {
+     "201": {
+      "description": "Cree (ou meme ressource si rejoue)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParcoursVersionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "Code deja pris dans cette portee",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-CODE-PRIS"
+      ]
+     },
+     "413": {
+      "description": "Contenu > 256 Kio (SEC-PARC-20)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-TAILLE"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-PROVENANCE",
+       "PARC-SOURCE-INTERDITE",
+       "PARC-BASE-INCOMPATIBLE"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours/{parcoursId}": {
+   "get": {
+    "operationId": "ParcoursStudio_get",
+    "summary": "Parcours et ses versions",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "parcoursId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "parcours",
+          "versions"
+         ],
+         "properties": {
+          "parcours": {
+           "$ref": "#/components/schemas/ParcoursSummary"
+          },
+          "versions": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ParcoursVersionView"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours/{parcoursId}/versions": {
+   "post": {
+    "operationId": "ParcoursStudio_newVersion",
+    "summary": "Nouveau brouillon depuis la version publiee (sinon la plus haute archivee)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "parcoursId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewVersionDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "admin_structure"
+    ],
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParcoursVersionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "Un brouillon ou une revision est deja ouvert",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-BROUILLON-OUVERT"
+      ]
+     },
+     "422": {
+      "description": "Version non strictement superieure a toutes les versions",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-VERSION"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours/{parcoursId}/diff": {
+   "get": {
+    "operationId": "ParcoursStudio_diff",
+    "summary": "Diff entre deux versions lisibles par l appelant",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "parcoursId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DiffView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours-versions/{versionId}": {
+   "get": {
+    "operationId": "ParcoursStudio_getVersion",
+    "summary": "Version (contenu, empreinte, attestation, actions permises)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParcoursVersionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "patch": {
+    "operationId": "ParcoursStudio_patchVersion",
+    "summary": "Editer un brouillon (contenu complet)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PatchVersionDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "admin_structure"
+    ],
+    "x-rules": [
+     "role et portee reverifies a chaque appel, auteur compris (SEC-PARC-05)",
+     "provenance et marques a_valider posees par le serveur : leur retrait ou modification est refuse (PARC-PROVENANCE, SEC-PARC-23)",
+     "diff RFC 6902 et empreintes ecrits dans audit_log (SEC-PARC-16)"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParcoursVersionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "Contenu modifie par un autre editeur depuis la lecture",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-EMPREINTE"
+      ]
+     },
+     "413": {
+      "description": "Contenu > 256 Kio",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-TAILLE"
+      ]
+     },
+     "422": {
+      "description": "Version hors brouillon (immuable, trigger en base, SEC-PARC-13) ou marque retiree",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-IMMUABLE",
+       "PARC-PROVENANCE"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "delete": {
+    "operationId": "ParcoursStudio_deleteVersion",
+    "summary": "Supprimer (logiquement) un brouillon",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "admin_structure"
+    ],
+    "responses": {
+     "204": {
+      "description": "Supprime"
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Seul un brouillon se supprime",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-IMMUABLE"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours-versions/{versionId}/validate": {
+   "post": {
+    "operationId": "ParcoursStudio_validate",
+    "summary": "Controles du moteur (§9.2) et du studio (§9.14) sur le document resolu",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "x-rate-limit": "StudioTestThrottlerGuard",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ValidationResult"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours-versions/{versionId}/transitions": {
+   "post": {
+    "operationId": "ParcoursStudio_transition",
+    "summary": "Changer le statut (machine fixe x-transitions ; le client n envoie jamais un statut)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TransitionDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "x-scope": "x-role-matrix du document",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ParcoursVersionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "409": {
+      "description": "content_hash different du contenu en base",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-EMPREINTE"
+      ]
+     },
+     "422": {
+      "description": "Regle metier (details.rule)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-TRANSITION",
+       "PARC-QUATRE-YEUX",
+       "PARC-EXPERT-REQUIS",
+       "PARC-ATTESTATION",
+       "PARC-A-VALIDER",
+       "PARC-INVALIDE",
+       "PARC-RETOUR",
+       "PARC-SANITAIRE-REQUIS",
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours-versions/{versionId}/history": {
+   "get": {
+    "operationId": "ParcoursStudio_history",
+    "summary": "Journal des actions de la version (creation, editions, transitions)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     }
+    ],
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "next_cursor"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/TransitionRecord"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/studio/parcours-versions/{versionId}/simulate": {
+   "post": {
+    "operationId": "ParcoursStudio_simulate",
+    "summary": "Simuler un lot fictif (taches, statuts, rappels, budget) avec les moteurs du serveur",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SimulateDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "param_author",
+     "param_publisher",
+     "expert_elevage",
+     "admin_structure",
+     "expert_structure"
+    ],
+    "x-rate-limit": "StudioRunThrottlerGuard",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SimulationView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/admin/expert-attestations": {
+   "get": {
+    "operationId": "ExpertAttestations_list",
+    "summary": "Attestations d expert",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "user_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "active",
+        "expiree",
+        "retiree"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     }
+    ],
+    "x-roles": [
+     "platform_admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "next_cursor"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ExpertAttestationView"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "ExpertAttestations_create",
+    "summary": "Attester un expert (justificatif verifie par un platform_admin qui n est pas le beneficiaire)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExpertAttestationDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "platform_admin"
+    ],
+    "x-rules": [
+     "attributeur != beneficiaire (PARC-AUTO-ATTRIBUTION)",
+     "expiration <= 2 ans",
+     "ligne audit_log",
+     "platform_admin n herite jamais du role expert (SEC-PARC-07, C-01)"
+    ],
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExpertAttestationView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Regle metier",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-AUTO-ATTRIBUTION"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/admin/expert-attestations/{attestationId}/revoke": {
+   "post": {
+    "operationId": "ExpertAttestations_revoke",
+    "summary": "Retirer une attestation (fraude : versions validees suspendues, retour arriere refuse)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "attestationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "reason",
+         "fraud"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1000
+         },
+         "fraud": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "platform_admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExpertAttestationView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-catalogue": {
+   "get": {
+    "operationId": "FarmParcours_catalogue",
+    "summary": "Parcours publies proposes a la ferme (ses speculations, globaux + sa Structure active)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     },
+     {
+      "name": "subject_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "batch",
+        "dog",
+        "animal"
+       ]
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "x-scope": "ferme visible (agent : farmer_scope) ; Structures dont la ferme est membre active (SEC-PARC-06)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/CatalogueEntry"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-manifest": {
+   "get": {
+    "operationId": "FarmParcours_manifest",
+    "summary": "Manifeste signe : catalogue + versions epinglees par les lots ouverts (archivees comprises)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "entries"
+         ],
+         "properties": {
+          "entries": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ManifestEntry"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-documents/{versionId}": {
+   "get": {
+    "operationId": "FarmParcours_document",
+    "summary": "Enveloppe signee d une version presente dans le manifeste de la ferme",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "versionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "envelope",
+          "signature"
+         ],
+         "properties": {
+          "envelope": {
+           "$ref": "#/components/schemas/SignedParcoursEnvelope"
+          },
+          "signature": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-enrollments": {
+   "get": {
+    "operationId": "Enrollments_list",
+    "summary": "Inscriptions de la ferme",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "subject_type",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "batch",
+        "dog",
+        "animal"
+       ]
+      }
+     },
+     {
+      "name": "subject_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "en_cours",
+        "clos",
+        "abandonne"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "next_cursor"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/EnrollmentView"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "Enrollments_create",
+    "summary": "Choisir un parcours a l ouverture d un lot ou d un cycle (idempotent par id)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EnrollmentDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "x-rules": [
+     "version publiee du catalogue de la ferme a la reception",
+     "type de sujet = subject.type du parcours",
+     "plusieurs inscriptions actives par sujet permises (cycles qui se chevauchent)"
+    ],
+    "responses": {
+     "200": {
+      "description": "Deja cree (rejoue)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnrollmentView"
+        }
+       }
+      }
+     },
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnrollmentView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Regle metier",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-HORS-CATALOGUE",
+       "PARC-SUJET",
+       "PARC-ANCRE"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}": {
+   "get": {
+    "operationId": "Enrollments_get",
+    "summary": "Inscription",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent",
+     "veterinaire"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnrollmentView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/close": {
+   "post": {
+    "operationId": "Enrollments_close",
+    "summary": "Clore le lot sur ce parcours (taches non closes : sans_objet)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "closed_on",
+         "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "closed_on": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+         },
+         "reason": {
+          "enum": [
+           "lot_vendu",
+           "lot_cloture",
+           "sujet_mort",
+           "produit_indisponible",
+           "materiel_indisponible",
+           "avis_veterinaire",
+           "meteo",
+           "deja_fait_ailleurs",
+           "autre"
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EnrollmentView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/upgrade": {
+   "post": {
+    "operationId": "Enrollments_upgrade",
+    "summary": "Accepter la nouvelle version proposee (journal rejoue sur la nouvelle version)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "version_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "version_id": {
+          "type": "string",
+          "format": "uuid"
+         }
+        }
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "enrollment",
+          "rejected"
+         ],
+         "properties": {
+          "enrollment": {
+           "$ref": "#/components/schemas/EnrollmentView"
+          },
+          "rejected": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Aucune proposition pour cette version",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-PAS-DE-PROPOSITION"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/adjustments": {
+   "get": {
+    "operationId": "Adjustments_list",
+    "summary": "Journal des ajustements (visible par la ferme)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 50
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data",
+          "next_cursor"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/AdjustmentView"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "Adjustments_create",
+    "summary": "Ajouter une entree au journal (jugee a la reception avec la version suivie et les verrous en vigueur)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AdjustmentDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "x-rules": [
+     "ENGINES.md §9.4 ; refus = 422 PARC-AJUSTEMENT avec details.reason et details.current_value ; l entree refusee est gardee au journal (outcome refuse)",
+     "verrou de Structure : details.reason verrouille_structure (Q-PARC-SEC-13)",
+     "date de demarrage figee : details.reason fige (D-17 P-12)"
+    ],
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdjustmentView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Ajustement refuse par le moteur",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-AJUSTEMENT"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/tasks": {
+   "get": {
+    "operationId": "Tasks_list",
+    "summary": "Occurrences generees et statuts (calcul serveur, identique au mobile)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "a_venir",
+        "en_cours",
+        "reportee",
+        "realisee_dans_les_delais",
+        "realisee_hors_delais",
+        "non_realisee",
+        "annulee",
+        "sans_objet"
+       ]
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent",
+     "veterinaire"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TasksView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/task-entries": {
+   "post": {
+    "operationId": "Tasks_record",
+    "summary": "Realiser, annuler ou reporter une occurrence",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TaskEntryDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "x-rules": [
+     "done_date dans le futur ou avant le demarrage : 422 (SEC-PARC-39)",
+     "critique : ni annulation, report dans la fenetre seulement (SEC-PARC-38)",
+     "received_at serveur journalise avec at"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TaskOccurrence"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree ignoree par le moteur (details.reason)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-REALISATION"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/report": {
+   "get": {
+    "operationId": "Report_enrollment",
+    "summary": "Rapport d execution du lot",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent",
+     "veterinaire"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExecutionReport"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-report": {
+   "get": {
+    "operationId": "Report_farm",
+    "summary": "Rapport d execution de la ferme par periode",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "date",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExecutionReport"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/baselines": {
+   "get": {
+    "operationId": "Baselines_list",
+    "summary": "Situations de depart",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/BaselineView"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "post": {
+    "operationId": "Baselines_upsert",
+    "summary": "Saisir la situation de depart (formulaire farm_baseline, idempotent par id)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BaselineDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BaselineView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/farms/{farmId}/parcours-impact": {
+   "get": {
+    "operationId": "Impact_farm",
+    "summary": "Apport : avant / maintenant et reel / objectif",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "farmId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FarmImpactView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/organisations/{orgId}/parcours-impact": {
+   "get": {
+    "operationId": "Impact_org",
+    "summary": "Apport agrege pour la Structure (k >= 5 fermes consentantes)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "period",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "admin",
+     "veterinaire"
+    ],
+    "x-scope": "membre actif de l organisation ; consentement partage_organisation lu a chaque calcul (SEC-PARC-32)",
+    "x-rules": [
+     "periodes et filtres fixes (trimestre, semestre, speculation) ; aucune ligne par ferme ; suppression complementaire"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgImpactView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/organisations/{orgId}/parcours-adjustments": {
+   "get": {
+    "operationId": "Adjustments_org",
+    "summary": "Ajustements des membres : agreges, ou par ferme sous consentement",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "parcours",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     },
+     {
+      "name": "period",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
+      }
+     }
+    ],
+    "x-roles": [
+     "admin",
+     "agent"
+    ],
+    "x-scope": "agent : farmer_scope",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgAdjustmentsView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "type": "object",
+      "required": [
+       "code",
+       "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "fields": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "details": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+         "rule": {
+          "type": "string"
+         },
+         "issues": {
+          "type": "array",
+          "items": {
+           "$ref": "#/components/schemas/Issue"
+          }
+         },
+         "reason": {
+          "type": "string"
+         },
+         "current_value": true
+        }
+       }
+      }
+     }
+    }
+   },
+   "Money": {
+    "type": "object",
+    "required": [
+     "amount_minor",
+     "currency"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "amount_minor": {
+      "type": "integer"
+     },
+     "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+     }
+    }
+   },
+   "Issue": {
+    "type": "object",
+    "required": [
+     "path",
+     "code",
+     "message"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string",
+      "maxLength": 2000
+     }
+    }
+   },
+   "ParcoursDocument": {
+    "$ref": "../../packages/params/schemas/parcours.schema.json",
+    "description": "Document de saisie (schema du depot)."
+   },
+   "Attestation": {
+    "type": "object",
+    "required": [
+     "validator_display",
+     "quality",
+     "validated_at",
+     "content_hash"
+    ],
+    "additionalProperties": false,
+    "description": "Bloc d'attestation experte ecrit par le serveur a la validation et signe avec le contenu (SEC-PARC-11, 18). Nom et qualite distribues aux fermes avec l'accord de l'expert ; jamais le numero du justificatif (D-17 P-12).",
+    "properties": {
+     "validator_display": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "quality": {
+      "enum": [
+       "veterinaire",
+       "zootechnicien"
+      ]
+     },
+     "validated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    }
+   },
+   "ParcoursSummary": {
+    "type": "object",
+    "required": [
+     "id",
+     "code",
+     "level",
+     "speculation",
+     "mode",
+     "title",
+     "published_version",
+     "open_version",
+     "updated_at"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "level": {
+      "enum": [
+       "global",
+       "org"
+      ]
+     },
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Niveau org seulement ; jamais celui d une autre Structure (404)."
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "subject_type": {
+      "enum": [
+       "batch",
+       "dog",
+       "animal"
+      ]
+     },
+     "mode": {
+      "enum": [
+       "nouveau",
+       "surcharge",
+       "copie",
+       "duplication"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "published_version": {
+      "oneOf": [
+       {
+        "type": "string",
+        "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "open_version": {
+      "oneOf": [
+       {
+        "type": "object",
+        "required": [
+         "id",
+         "version",
+         "status"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+         },
+         "status": {
+          "enum": [
+           "brouillon",
+           "en_revision",
+           "valide",
+           "publie",
+           "archive"
+          ]
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "suspended": {
+      "type": "boolean"
+     },
+     "base_incompatible": {
+      "type": "boolean"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     }
+    }
+   },
+   "ParcoursVersionView": {
+    "type": "object",
+    "required": [
+     "id",
+     "parcours_id",
+     "version",
+     "status",
+     "content",
+     "content_hash",
+     "author_id",
+     "editors",
+     "markers",
+     "created_at"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "parcours_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+     },
+     "status": {
+      "enum": [
+       "brouillon",
+       "en_revision",
+       "valide",
+       "publie",
+       "archive"
+      ]
+     },
+     "suspended": {
+      "type": "boolean"
+     },
+     "content": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "author_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "editors": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "description": "Toute personne ayant ecrit cette version (import compris, SEC-PARC-10)."
+     },
+     "markers": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Nombre de marques a_valider restantes."
+     },
+     "attestation": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Attestation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "stamp": {
+      "type": "string",
+      "description": "global:<code>@<v>[+org:<code>@<v>]"
+     },
+     "upgrade": {
+      "enum": [
+       "nouveaux_lots",
+       "proposee",
+       "imposee_sanitaire"
+      ]
+     },
+     "changelog": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 2000
+     },
+     "published_at": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "archived_at": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "allowed_actions": {
+      "type": "array",
+      "items": {
+       "enum": [
+        "soumettre",
+        "valider",
+        "refuser",
+        "renvoyer",
+        "publier",
+        "archiver",
+        "suspendre",
+        "lever_suspension",
+        "retour_arriere"
+       ]
+      },
+      "description": "Actions permises a l'appelant maintenant (aide a l'ecran ; le serveur revalide toujours)."
+     }
+    }
+   },
+   "ValidationResult": {
+    "type": "object",
+    "required": [
+     "valid",
+     "errors",
+     "warnings"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "valid": {
+      "type": "boolean"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      }
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Issue"
+      }
+     }
+    }
+   },
+   "CreateParcoursDto": {
+    "type": "object",
+    "required": [
+     "id",
+     "level",
+     "mode",
+     "code",
+     "title"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Cree par le client ; rejouer le meme corps rend la meme ressource (idempotent)."
+     },
+     "version_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identifiant du premier brouillon (cree par le client)."
+     },
+     "level": {
+      "enum": [
+       "global",
+       "org"
+      ]
+     },
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "mode": {
+      "enum": [
+       "nouveau",
+       "surcharge",
+       "copie",
+       "duplication"
+      ]
+     },
+     "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 200
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "source_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "surcharge, copie, duplication : version source lisible par l'appelant (sinon 404, SEC-PARC-44). La copie est un brouillon sans attestation, marques et provenance conservees, derived_from pose par le serveur."
+     },
+     "content": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     }
+    },
+    "description": "nouveau : content requis ; surcharge : level org, meme code que la source globale publiee ; copie et duplication : nouveau code ; level org : organisation_id de la Structure de l appelant."
+   },
+   "NewVersionDto": {
+    "type": "object",
+    "required": [
+     "id"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+     },
+     "changelog": {
+      "type": "string",
+      "maxLength": 2000
+     }
+    }
+   },
+   "PatchVersionDto": {
+    "type": "object",
+    "required": [
+     "content",
+     "expected_content_hash"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "content": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     },
+     "expected_content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Empreinte du contenu lu : 409 PARC-EMPREINTE si un autre editeur a ecrit entre-temps."
+     },
+     "changelog": {
+      "type": "string",
+      "maxLength": 2000
+     }
+    }
+   },
+   "TransitionDto": {
+    "type": "object",
+    "required": [
+     "action",
+     "content_hash"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "action": {
+      "enum": [
+       "soumettre",
+       "valider",
+       "refuser",
+       "renvoyer",
+       "publier",
+       "archiver",
+       "suspendre",
+       "lever_suspension",
+       "retour_arriere"
+      ]
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Empreinte du contenu sur lequel l'acteur agit (valider, publier : SEC-PARC-11)."
+     },
+     "comment": {
+      "type": "string",
+      "maxLength": 4000
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 1000,
+      "description": "Obligatoire pour refuser, renvoyer, archiver, suspendre, retour_arriere."
+     },
+     "acknowledged_markers": {
+      "oneOf": [
+       {
+        "const": "tous"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "maxLength": 200
+        },
+        "maxItems": 5000
+       }
+      ],
+      "description": "valider : marques a_valider effacees par l'expert (element par element ou toutes) ; chaque effacement est journalise (SEC-PARC-23)."
+     },
+     "to_version_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "retour_arriere : version deja publiee, signee et attestee (SEC-PARC-14)."
+     },
+     "upgrade": {
+      "enum": [
+       "nouveaux_lots",
+       "proposee",
+       "imposee_sanitaire"
+      ],
+      "description": "publier : effet sur les lots en cours (ADR-023 point 11)."
+     }
+    }
+   },
+   "TransitionRecord": {
+    "type": "object",
+    "required": [
+     "id",
+     "version_id",
+     "action",
+     "from",
+     "to",
+     "actor_id",
+     "actor_roles",
+     "at",
+     "content_hash_before",
+     "content_hash_after"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "action": {
+      "enum": [
+       "soumettre",
+       "valider",
+       "refuser",
+       "renvoyer",
+       "publier",
+       "archiver",
+       "suspendre",
+       "lever_suspension",
+       "retour_arriere",
+       "creer",
+       "editer",
+       "importer"
+      ]
+     },
+     "from": {
+      "oneOf": [
+       {
+        "enum": [
+         "brouillon",
+         "en_revision",
+         "valide",
+         "publie",
+         "archive"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "to": {
+      "enum": [
+       "brouillon",
+       "en_revision",
+       "valide",
+       "publie",
+       "archive"
+      ]
+     },
+     "actor_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "actor_roles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Roles et attestation detenus a cet instant."
+     },
+     "organisation_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "content_hash_before": {
+      "oneOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "content_hash_after": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "diff": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "description": "RFC 6902, 64 Kio au plus ; au-dela null (contenu retrouve par la version) (SEC-PARC-16)."
+     }
+    }
+   },
+   "DiffView": {
+    "type": "object",
+    "required": [
+     "from",
+     "to",
+     "operations",
+     "summary"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+     },
+     "operations": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "op",
+        "path"
+       ],
+       "properties": {
+        "op": {
+         "enum": [
+          "add",
+          "remove",
+          "replace",
+          "move"
+         ]
+        },
+        "path": {
+         "type": "string"
+        },
+        "from": {
+         "type": "string"
+        },
+        "value": true
+       }
+      }
+     },
+     "summary": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "added": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,50}$"
+         }
+        },
+        "removed": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,50}$"
+         }
+        },
+        "changed": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,50}$"
+         }
+        }
+       }
+      },
+      "description": "Par liste (phases, tasks, health_steps...) : codes ajoutes, retires, modifies."
+     },
+     "sanitary_changed": {
+      "type": "boolean",
+      "description": "Vrai si health_steps, biosecurity ou une tache critique/sanitaire change (conditions de imposee_sanitaire)."
+     }
+    }
+   },
+   "SimulateDto": {
+    "type": "object",
+    "required": [
+     "start_date",
+     "today",
+     "count",
+     "currency"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "start_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "start_day": {
+      "type": "integer",
+      "minimum": -90,
+      "maximum": 3649
+     },
+     "today": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000000
+     },
+     "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+     },
+     "journal": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+       "$ref": "#/components/schemas/AdjustmentDto"
+      }
+     },
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     }
+    }
+   },
+   "SimulationView": {
+    "type": "object",
+    "required": [
+     "phase",
+     "occurrences",
+     "budget",
+     "reminders",
+     "adjustments"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "phase": {
+      "type": "object"
+     },
+     "occurrences": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TaskOccurrence"
+      }
+     },
+     "budget": {
+      "type": "object"
+     },
+     "reminders": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "adjustments": {
+      "type": "object"
+     }
+    }
+   },
+   "ExpertAttestationDto": {
+    "type": "object",
+    "required": [
+     "id",
+     "user_id",
+     "quality",
+     "country",
+     "scope",
+     "credential_ref",
+     "expires_on",
+     "display_consent"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "user_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "quality": {
+      "enum": [
+       "veterinaire",
+       "zootechnicien"
+      ]
+     },
+     "country": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+     },
+     "scope": {
+      "enum": [
+       "plateforme",
+       "organisation"
+      ]
+     },
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "credential_ref": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 100,
+      "writeOnly": true,
+      "description": "Numero d inscription a l Ordre ou du diplome ; seule la reference est gardee, jamais la piece ; jamais distribuee."
+     },
+     "expires_on": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Au plus 2 ans apres la verification (D-17 P-12)."
+     },
+     "display_consent": {
+      "type": "boolean",
+      "description": "Accord de l expert pour distribuer son nom et sa qualite aux fermes."
+     }
+    }
+   },
+   "ExpertAttestationView": {
+    "type": "object",
+    "required": [
+     "id",
+     "user_id",
+     "quality",
+     "country",
+     "scope",
+     "verified_by",
+     "verified_at",
+     "expires_on",
+     "status"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "user_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "quality": {
+      "enum": [
+       "veterinaire",
+       "zootechnicien"
+      ]
+     },
+     "country": {
+      "type": "string"
+     },
+     "scope": {
+      "enum": [
+       "plateforme",
+       "organisation"
+      ]
+     },
+     "organisation_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "verified_by": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "verified_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "expires_on": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "status": {
+      "enum": [
+       "active",
+       "expiree",
+       "retiree"
+      ]
+     },
+     "revoked_reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   },
+   "CatalogueEntry": {
+    "type": "object",
+    "required": [
+     "ref",
+     "stamp",
+     "title",
+     "speculation",
+     "subject_type",
+     "duration_days",
+     "level",
+     "attestation",
+     "content_hash"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "ref": {
+      "type": "object",
+      "required": [
+       "code",
+       "version_id"
+      ],
+      "properties": {
+       "code": {
+        "type": "string",
+        "pattern": "^[a-z0-9_]{1,50}$"
+       },
+       "version_id": {
+        "type": "string",
+        "format": "uuid"
+       },
+       "org_version_id": {
+        "oneOf": [
+         {
+          "type": "string",
+          "format": "uuid"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "summary": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "production_type": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "subject_type": {
+      "enum": [
+       "batch",
+       "dog",
+       "animal"
+      ]
+     },
+     "duration_days": {
+      "type": "integer"
+     },
+     "level": {
+      "enum": [
+       "global",
+       "org"
+      ]
+     },
+     "anchor": {
+      "enum": [
+       "debut",
+       "cible"
+      ]
+     },
+     "attestation": {
+      "$ref": "#/components/schemas/Attestation"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "budget_preview": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "margin_per_subject": {
+          "$ref": "#/components/schemas/Money"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "ManifestEntry": {
+    "type": "object",
+    "required": [
+     "version_id",
+     "stamp",
+     "content_hash",
+     "signature",
+     "status",
+     "suspended",
+     "reason"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "version_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "signature": {
+      "type": "string",
+      "description": "Ed25519 (KeysService.signPack) de l enveloppe signee."
+     },
+     "status": {
+      "enum": [
+       "publie",
+       "archive"
+      ]
+     },
+     "suspended": {
+      "type": "boolean"
+     },
+     "reason": {
+      "enum": [
+       "catalogue",
+       "lot_en_cours"
+      ],
+      "description": "catalogue : publie pour une speculation de la ferme ; lot_en_cours : epinglee par un lot ouvert (archivee comprise)."
+     }
+    }
+   },
+   "SignedParcoursEnvelope": {
+    "type": "object",
+    "required": [
+     "kind",
+     "code",
+     "version",
+     "level",
+     "scope_ref",
+     "stamp",
+     "attestation",
+     "document"
+    ],
+    "additionalProperties": false,
+    "description": "Contenu signe (SEC-PARC-18) : le mobile refuse une enveloppe dont la signature echoue, dont code/version/scope_ref different de l'entree du manifeste ou de la ferme, sans attestation, ou qui porte une marque a_valider (SEC-PARC-24).",
+    "properties": {
+     "kind": {
+      "const": "parcours_signe"
+     },
+     "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+     },
+     "level": {
+      "enum": [
+       "global",
+       "org"
+      ]
+     },
+     "scope_ref": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "derived_from": {
+      "oneOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "attestation": {
+      "$ref": "#/components/schemas/Attestation"
+     },
+     "base": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/ParcoursDocument"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Surcharge : document global signe sur lequel elle s applique."
+     },
+     "document": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     }
+    }
+   },
+   "EnrollmentDto": {
+    "type": "object",
+    "required": [
+     "id",
+     "subject_type",
+     "subject_id",
+     "version_id",
+     "start_date",
+     "client_rev"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "subject_type": {
+      "enum": [
+       "batch",
+       "dog",
+       "animal"
+      ]
+     },
+     "subject_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "version_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "org_version_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "start_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "start_day": {
+      "type": "integer",
+      "minimum": -90,
+      "maximum": 3649,
+      "default": 0
+     },
+     "target_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Ancre cible : le serveur calcule start_date (startFromTarget) et refuse un ecart."
+     },
+     "parent_enrollment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Parcours enfant (jeunes nes pendant le parcours de la mere, scission de lot)."
+     },
+     "client_rev": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   },
+   "EnrollmentView": {
+    "type": "object",
+    "required": [
+     "id",
+     "farm_id",
+     "subject_type",
+     "subject_id",
+     "stamp",
+     "version_id",
+     "start_date",
+     "start_day",
+     "status",
+     "sync_version",
+     "updated_at"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "farm_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "subject_type": {
+      "enum": [
+       "batch",
+       "dog",
+       "animal"
+      ]
+     },
+     "subject_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "version_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "org_version_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "start_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "start_day": {
+      "type": "integer"
+     },
+     "effective_start_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Derive du journal (ignore en ecriture)."
+     },
+     "status": {
+      "enum": [
+       "en_cours",
+       "clos",
+       "abandonne"
+      ]
+     },
+     "closed_on": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "date",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "close_reason": {
+      "oneOf": [
+       {
+        "enum": [
+         "lot_vendu",
+         "lot_cloture",
+         "sujet_mort",
+         "produit_indisponible",
+         "materiel_indisponible",
+         "avis_veterinaire",
+         "meteo",
+         "deja_fait_ailleurs",
+         "autre"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "upgrade_offer": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "version_id": {
+          "type": "string",
+          "format": "uuid"
+         },
+         "stamp": {
+          "type": "string"
+         },
+         "mode": {
+          "enum": [
+           "proposee",
+           "imposee_sanitaire"
+          ]
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "parent_enrollment_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "first_realisation_at": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "sync_version": {
+      "type": "integer"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     }
+    }
+   },
+   "AdjustmentDto": {
+    "type": "object",
+    "required": [
+     "id",
+     "type",
+     "at"
+    ],
+    "additionalProperties": false,
+    "description": "Entree du journal des ajustements (ENGINES.md §9.4), ajout seul.",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "type": {
+      "enum": [
+       "param",
+       "start_date",
+       "task_window",
+       "task_add",
+       "task_remove",
+       "reminder_off",
+       "reminder_on",
+       "milestone",
+       "revert"
+      ]
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "code": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "value": true,
+     "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "task": {
+      "oneOf": [
+       {
+        "type": "string",
+        "pattern": "^[a-z0-9_]{1,50}$"
+       },
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "code",
+         "label"
+        ],
+        "properties": {
+         "code": {
+          "type": "string",
+          "pattern": "^f_[a-z0-9_]{1,48}$"
+         },
+         "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280,
+          "description": "Texte brut (SEC-PARC-19, 40)."
+         },
+         "day": {
+          "type": "integer"
+         },
+         "every_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+         },
+         "from_day": {
+          "type": "integer"
+         },
+         "to_day": {
+          "type": "integer"
+         },
+         "window": {
+          "type": "object"
+         },
+         "category": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,50}$"
+         }
+        }
+       }
+      ]
+     },
+     "before_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365
+     },
+     "after_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365
+     },
+     "target": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "device_id": {
+      "type": "string",
+      "maxLength": 100
+     }
+    }
+   },
+   "AdjustmentView": {
+    "type": "object",
+    "required": [
+     "id",
+     "enrollment_id",
+     "type",
+     "at",
+     "received_at",
+     "actor_id",
+     "outcome"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "enrollment_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "type": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "received_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "actor_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "payload": {
+      "type": "object"
+     },
+     "outcome": {
+      "enum": [
+       "accepte",
+       "refuse"
+      ]
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Raison du moteur (inconnu, non_ajustable, verrouille_structure, type, devise, hors_bornes, fige, doublon, limite, revert_invalide, type_inconnu)."
+     },
+     "version_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     },
+     "sync_version": {
+      "type": "integer"
+     }
+    }
+   },
+   "TaskEntryDto": {
+    "type": "object",
+    "required": [
+     "key",
+     "state",
+     "at"
+    ],
+    "additionalProperties": false,
+    "description": "Realisation, annulation ou report d une occurrence (cle stable). Le serveur la range dans parcours_task_logs (log_date = date metier de l action).",
+    "properties": {
+     "key": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}#[0-9]{1,5}$"
+     },
+     "state": {
+      "enum": [
+       "fait",
+       "annule",
+       "reporte"
+      ]
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "done_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "new_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "reason": {
+      "enum": [
+       "lot_vendu",
+       "lot_cloture",
+       "sujet_mort",
+       "produit_indisponible",
+       "materiel_indisponible",
+       "avis_veterinaire",
+       "meteo",
+       "deja_fait_ailleurs",
+       "autre"
+      ]
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 280,
+      "description": "Texte brut, jamais montre a une Structure (SEC-PARC-43)."
+     },
+     "value": {
+      "oneOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "string",
+        "maxLength": 280
+       }
+      ]
+     },
+     "link": {
+      "type": "object",
+      "required": [
+       "kind",
+       "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "kind": {
+        "enum": [
+         "daily_log",
+         "health_event",
+         "weighing",
+         "stock_movement"
+        ]
+       },
+       "id": {
+        "type": "string",
+        "format": "uuid"
+       }
+      }
+     },
+     "proof_ref": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Reference d un media deja televerse (facultatif)."
+     },
+     "window_snapshot": {
+      "type": "object",
+      "required": [
+       "start",
+       "end",
+       "due"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "start": {
+        "type": "string",
+        "format": "date",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       },
+       "end": {
+        "type": "string",
+        "format": "date",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       },
+       "due": {
+        "type": "string",
+        "format": "date",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+       }
+      }
+     }
+    }
+   },
+   "TaskOccurrence": {
+    "type": "object",
+    "required": [
+     "key",
+     "code",
+     "kind",
+     "day",
+     "due_date",
+     "window_start",
+     "window_end",
+     "status",
+     "critical",
+     "ajuste"
+    ],
+    "properties": {
+     "key": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string"
+     },
+     "n": {
+      "type": "integer"
+     },
+     "kind": {
+      "enum": [
+       "tache",
+       "soin",
+       "perso"
+      ]
+     },
+     "day": {
+      "type": "integer"
+     },
+     "due_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "window_start": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "window_end": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "phase": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "critical": {
+      "type": "boolean"
+     },
+     "category": {
+      "type": "string"
+     },
+     "reminder": {
+      "enum": [
+       "aucun",
+       "app",
+       "externe",
+       "protocole"
+      ]
+     },
+     "ajuste": {
+      "type": "boolean"
+     },
+     "status": {
+      "enum": [
+       "a_venir",
+       "en_cours",
+       "reportee",
+       "realisee_dans_les_delais",
+       "realisee_hors_delais",
+       "non_realisee",
+       "annulee",
+       "sans_objet"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     },
+     "done_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "ecart_jours": {
+      "type": "integer"
+     },
+     "trop_tard": {
+      "type": "boolean"
+     },
+     "reportee": {
+      "type": "boolean"
+     }
+    }
+   },
+   "TasksView": {
+    "type": "object",
+    "required": [
+     "day0_date",
+     "occurrences",
+     "ignored_entries",
+     "orphans"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "day0_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "occurrences": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/TaskOccurrence"
+      }
+     },
+     "ignored_entries": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "orphans": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "ExecutionReport": {
+    "type": "object",
+    "required": [
+     "total",
+     "by_status",
+     "on_time_bp",
+     "late_mean_tenths",
+     "critical_missed",
+     "grave",
+     "adjusted"
+    ],
+    "properties": {
+     "total": {
+      "type": "integer"
+     },
+     "by_status": {
+      "type": "object",
+      "required": [
+       "a_venir",
+       "en_cours",
+       "reportee",
+       "realisee_dans_les_delais",
+       "realisee_hors_delais",
+       "non_realisee",
+       "annulee",
+       "sans_objet"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "a_venir": {
+        "type": "integer"
+       },
+       "en_cours": {
+        "type": "integer"
+       },
+       "reportee": {
+        "type": "integer"
+       },
+       "realisee_dans_les_delais": {
+        "type": "integer"
+       },
+       "realisee_hors_delais": {
+        "type": "integer"
+       },
+       "non_realisee": {
+        "type": "integer"
+       },
+       "annulee": {
+        "type": "integer"
+       },
+       "sans_objet": {
+        "type": "integer"
+       }
+      }
+     },
+     "on_time_bp": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "late_mean_tenths": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "critical_missed": {
+      "type": "integer"
+     },
+     "grave": {
+      "type": "integer"
+     },
+     "adjusted": {
+      "type": "integer"
+     },
+     "by_phase": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "by_category": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "trend": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "week": {
+         "type": "string",
+         "format": "date",
+         "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "on_time_bp": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "BaselineDto": {
+    "type": "object",
+    "required": [
+     "id",
+     "speculation",
+     "attributes",
+     "period_months",
+     "client_rev"
+    ],
+    "additionalProperties": false,
+    "description": "Situation de depart (P-8, SEC-PARC-30) : champs du formulaire farm_baseline du pack filiere seulement, aucun texte libre ; montants Money.",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "production_type": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "attributes": {
+      "type": "object",
+      "additionalProperties": {
+       "oneOf": [
+        {
+         "type": "number"
+        },
+        {
+         "$ref": "#/components/schemas/Money"
+        }
+       ]
+      },
+      "maxProperties": 30
+     },
+     "period_months": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 36
+     },
+     "client_rev": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   },
+   "BaselineView": {
+    "type": "object",
+    "required": [
+     "id",
+     "farm_id",
+     "speculation",
+     "attributes",
+     "period_months",
+     "param_version",
+     "sync_version"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "farm_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "production_type": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "attributes": {
+      "type": "object"
+     },
+     "period_months": {
+      "type": "integer"
+     },
+     "param_version": {
+      "type": "string"
+     },
+     "sync_version": {
+      "type": "integer"
+     }
+    }
+   },
+   "ImpactIndicator": {
+    "type": "object",
+    "required": [
+     "kpi",
+     "direction",
+     "before",
+     "now",
+     "evolution"
+    ],
+    "properties": {
+     "kpi": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "direction": {
+      "enum": [
+       "max",
+       "min"
+      ]
+     },
+     "before": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "now": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "target": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "evolution": {
+      "enum": [
+       "amelioration",
+       "stable",
+       "degradation",
+       "inconnu"
+      ]
+     },
+     "gap": {
+      "enum": [
+       "atteint",
+       "proche",
+       "ecart",
+       "inconnu"
+      ]
+     },
+     "provisional": {
+      "type": "boolean"
+     }
+    }
+   },
+   "FarmImpactView": {
+    "type": "object",
+    "required": [
+     "farm_id",
+     "speculation",
+     "baseline_id",
+     "cycles_closed",
+     "indicators",
+     "execution"
+    ],
+    "properties": {
+     "farm_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "baseline_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "cycles_closed": {
+      "type": "integer"
+     },
+     "indicators": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ImpactIndicator"
+      }
+     },
+     "execution": {
+      "$ref": "#/components/schemas/ExecutionReport"
+     },
+     "margin_per_subject": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "before": {
+          "$ref": "#/components/schemas/Money"
+         },
+         "now": {
+          "$ref": "#/components/schemas/Money"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "OrgImpactCell": {
+    "type": "object",
+    "required": [
+     "period",
+     "speculation",
+     "parcours",
+     "masked",
+     "farms"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "period": {
+      "type": "string",
+      "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "parcours": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "observance_class": {
+      "enum": [
+       "faible",
+       "moyenne",
+       "forte"
+      ],
+      "description": "Classe de taux dans les delais (lien observance / resultats, P-10)."
+     },
+     "masked": {
+      "type": "boolean",
+      "description": "Moins de 5 fermes consentantes distinctes, ou suppression complementaire (SEC-PARC-31) ; aucune valeur alors."
+     },
+     "farms": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "indicators": {
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "$ref": "#/components/schemas/ImpactIndicator"
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "on_time_bp": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    }
+   },
+   "OrgImpactView": {
+    "type": "object",
+    "required": [
+     "organisation_id",
+     "k_min",
+     "generated_at",
+     "cells"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "k_min": {
+      "const": 5
+     },
+     "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "cells": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/OrgImpactCell"
+      }
+     }
+    }
+   },
+   "OrgAdjustmentsView": {
+    "type": "object",
+    "required": [
+     "organisation_id",
+     "k_min",
+     "aggregate",
+     "by_farm"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "k_min": {
+      "const": 5
+     },
+     "aggregate": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "param",
+        "farms",
+        "masked"
+       ],
+       "properties": {
+        "param": {
+         "type": "string",
+         "pattern": "^[a-z0-9_]{1,50}$"
+        },
+        "farms": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "masked": {
+         "type": "boolean"
+        },
+        "median": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "share_adjusted_bp": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        }
+       }
+      }
+     },
+     "by_farm": {
+      "type": "array",
+      "description": "Seulement les fermes sous partage_organisation en vigueur (agent : son farmer_scope) ; jamais les textes libres (motifs, taches personnelles).",
+      "items": {
+       "type": "object",
+       "required": [
+        "farm_id",
+        "adjusted_params"
+       ],
+       "properties": {
+        "farm_id": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "adjusted_params": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,50}$"
+         }
+        },
+        "reminders_off": {
+         "type": "integer"
+        },
+        "personal_tasks": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "x-transitions": [
+  {
+   "from": "brouillon",
+   "action": "soumettre",
+   "to": "en_revision",
+   "checks": [
+    "zero erreur de validation"
+   ]
+  },
+  {
+   "from": "en_revision",
+   "action": "valider",
+   "to": "valide",
+   "checks": [
+    "attestation d expert active a cet instant, dans sa portee",
+    "validateur hors des editeurs et de l importeur",
+    "content_hash = contenu en base",
+    "marques a_valider toutes effacees par acknowledged_markers",
+    "zero erreur"
+   ]
+  },
+  {
+   "from": "en_revision",
+   "action": "refuser",
+   "to": "brouillon",
+   "checks": [
+    "reason"
+   ]
+  },
+  {
+   "from": "valide",
+   "action": "renvoyer",
+   "to": "brouillon",
+   "checks": [
+    "reason",
+    "attestation annulee"
+   ]
+  },
+  {
+   "from": "valide",
+   "action": "publier",
+   "to": "publie",
+   "checks": [
+    "attestation presente et empreinte identique",
+    "publieur hors des editeurs",
+    "aucune dispense review_required (SEC-PARC-12)",
+    "version publiee precedente -> archive",
+    "signature de l enveloppe"
+   ]
+  },
+  {
+   "from": "publie",
+   "action": "archiver",
+   "to": "archive",
+   "checks": [
+    "reason",
+    "lots en cours conserves"
+   ]
+  },
+  {
+   "from": "archive",
+   "action": "retour_arriere",
+   "to": "publie",
+   "checks": [
+    "version deja publiee, signee, attestee par un expert dont l attestation etait valide et non retiree pour fraude",
+    "reason",
+    "version publiee courante -> archive",
+    "aucune bascule silencieuse des lots"
+   ]
+  },
+  {
+   "from": "publie",
+   "action": "suspendre",
+   "to": "publie",
+   "checks": [
+    "reason",
+    "drapeau suspended dans le manifeste"
+   ]
+  },
+  {
+   "from": "publie",
+   "action": "lever_suspension",
+   "to": "publie",
+   "checks": [
+    "reason"
+   ]
+  }
+ ],
+ "x-role-matrix": {
+  "actors": [
+   "param_author",
+   "param_publisher",
+   "expert_plateforme",
+   "platform_admin",
+   "admin_structure",
+   "expert_structure",
+   "membre_structure",
+   "eleveur"
+  ],
+  "values": [
+   "autorise",
+   "autorise_si_non_editeur",
+   403,
+   404
+  ],
+  "matrix": {
+   "global": {
+    "lire_publie": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": "autorise",
+     "platform_admin": "autorise",
+     "admin_structure": "autorise",
+     "expert_structure": "autorise",
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "lire_brouillon": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": "autorise",
+     "platform_admin": "autorise",
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "creer": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "deriver": {
+     "param_author": 403,
+     "param_publisher": 403,
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "editer": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "soumettre": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "valider": {
+     "param_author": 403,
+     "param_publisher": 403,
+     "expert_plateforme": "autorise_si_non_editeur",
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "refuser": {
+     "param_author": 403,
+     "param_publisher": "autorise",
+     "expert_plateforme": "autorise",
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "publier": {
+     "param_author": 403,
+     "param_publisher": "autorise_si_non_editeur",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "archiver": {
+     "param_author": 403,
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "retour_arriere": {
+     "param_author": 403,
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "suspendre": {
+     "param_author": 403,
+     "param_publisher": "autorise",
+     "expert_plateforme": "autorise",
+     "platform_admin": 403,
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "simuler": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": "autorise",
+     "platform_admin": "autorise",
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "dupliquer": {
+     "param_author": "autorise",
+     "param_publisher": "autorise",
+     "expert_plateforme": 403,
+     "platform_admin": 403,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    }
+   },
+   "org_propre": {
+    "lire": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": "autorise",
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "creer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "editer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "soumettre": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "valider": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise_si_non_editeur",
+     "platform_admin": 404,
+     "admin_structure": 403,
+     "expert_structure": "autorise_si_non_editeur",
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "refuser": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": 403,
+     "expert_structure": "autorise",
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "publier": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "archiver": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "retour_arriere": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "suspendre": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": "autorise",
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "simuler": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": "autorise",
+     "membre_structure": 403,
+     "eleveur": 404
+    },
+    "dupliquer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 403,
+     "platform_admin": 404,
+     "admin_structure": "autorise",
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 404
+    }
+   },
+   "org_autre": {
+    "lire": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "creer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "editer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "soumettre": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "valider": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise_si_non_editeur",
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "refuser": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "publier": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "archiver": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "retour_arriere": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "suspendre": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "simuler": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": "autorise",
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    },
+    "dupliquer": {
+     "param_author": 404,
+     "param_publisher": 404,
+     "expert_plateforme": 404,
+     "platform_admin": 404,
+     "admin_structure": 404,
+     "expert_structure": 404,
+     "membre_structure": 404,
+     "eleveur": 404
+    }
+   },
+   "attestation": {
+    "attribuer": {
+     "param_author": 403,
+     "param_publisher": 403,
+     "expert_plateforme": 403,
+     "platform_admin": "autorise_si_non_editeur",
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    },
+    "retirer": {
+     "param_author": 403,
+     "param_publisher": 403,
+     "expert_plateforme": 403,
+     "platform_admin": "autorise",
+     "admin_structure": 403,
+     "expert_structure": 403,
+     "membre_structure": 403,
+     "eleveur": 403
+    }
+   }
+  },
+  "note": "SEC-PARC-01 : refus par defaut ; une cellule absente est un defaut du contrat. platform_admin sans attestation n est jamais expert (C-01). Acteur d une autre Structure : 404 identique a une ressource inexistante."
+ },
+ "x-sync": {
+  "entities": {
+   "parcours_enrollments": {
+    "schema": "EnrollmentView",
+    "push": true,
+    "pull": true,
+    "derived": [
+     "effective_start_date",
+     "upgrade_offer",
+     "first_realisation_at",
+     "stamp"
+    ],
+    "indexes": [
+     "(farm_id, sync_version)",
+     "(subject_type, subject_id) WHERE deleted_at IS NULL",
+     "(farm_id, status) WHERE deleted_at IS NULL",
+     "(version_id)"
+    ]
+   },
+   "parcours_adjustments": {
+    "schema": "AdjustmentView",
+    "push": true,
+    "pull": true,
+    "append_only": true,
+    "derived": [
+     "outcome",
+     "reason",
+     "received_at"
+    ],
+    "indexes": [
+     "(enrollment_id, at)",
+     "(farm_id, sync_version)"
+    ]
+   },
+   "parcours_task_logs": {
+    "push": true,
+    "pull": true,
+    "key": "(enrollment_id, log_date) unique",
+    "merge": "par cle d occurrence dans entries (jsonb), la plus grande at l emporte ; une cle n est jamais supprimee",
+    "indexes": [
+     "(farm_id, sync_version)",
+     "UNIQUE (enrollment_id, log_date)"
+    ]
+   },
+   "farm_baselines": {
+    "schema": "BaselineView",
+    "push": true,
+    "pull": true,
+    "indexes": [
+     "(farm_id, speculation) WHERE deleted_at IS NULL",
+     "(farm_id, sync_version)"
+    ]
+   }
+  },
+  "order": [
+   "farms",
+   "batches",
+   "dogs",
+   "animals",
+   "parcours_enrollments",
+   "parcours_adjustments",
+   "parcours_task_logs",
+   "farm_baselines"
+  ],
+  "params_manifest": "les documents publies descendent par GET /v1/farms/{farmId}/parcours-manifest puis parcours-documents (signes), comme les packs (ENGINES.md §4.6) ; jamais par la synchro des donnees",
+  "server_only": [
+   "parcours",
+   "parcours_versions",
+   "parcours_reviews",
+   "parcours_transitions",
+   "parcours_impact_snapshots",
+   "parcours_execution_stats",
+   "expert_attestations"
+  ]
+ },
+ "x-error-codes": {
+  "PARC-ROLE": 403,
+  "PARC-CODE-PRIS": 409,
+  "PARC-BROUILLON-OUVERT": 409,
+  "PARC-EMPREINTE": 409,
+  "PARC-TAILLE": 413,
+  "PARC-VERSION": 422,
+  "PARC-IMMUABLE": 422,
+  "PARC-PROVENANCE": 422,
+  "PARC-SOURCE-INTERDITE": 422,
+  "PARC-BASE-INCOMPATIBLE": 422,
+  "PARC-TRANSITION": 422,
+  "PARC-QUATRE-YEUX": 422,
+  "PARC-EXPERT-REQUIS": 422,
+  "PARC-ATTESTATION": 422,
+  "PARC-A-VALIDER": 422,
+  "PARC-INVALIDE": 422,
+  "PARC-RETOUR": 422,
+  "PARC-SANITAIRE-REQUIS": 422,
+  "PARC-AUTO-ATTRIBUTION": 422,
+  "PARC-HORS-CATALOGUE": 422,
+  "PARC-SUJET": 422,
+  "PARC-ANCRE": 422,
+  "PARC-PAS-DE-PROPOSITION": 422,
+  "PARC-AJUSTEMENT": 422,
+  "PARC-REALISATION": 422
+ },
+ "x-changelog": [
+  {
+   "version": "0.1.0",
+   "date": "2026-12-10",
+   "note": "Premiere version (architecte, D-17 P-1 a P-12, SEC-PARC-01 a 44)."
+  }
+ ]
+}
