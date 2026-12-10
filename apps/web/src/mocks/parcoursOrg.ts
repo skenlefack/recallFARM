@@ -121,6 +121,7 @@ function adjustments(): OrgAdjustmentsView {
       { param: 'reminder_off', param_label: 'Rappel coupé', share_contributors: 12, contributors: 2, masked: false, median: null, share_adjusted_bp: 1500 },
       { param: 'densite_finale', param_label: null, share_contributors: null, contributors: null, masked: true, median: null, share_adjusted_bp: null },
     ],
+    next_cursor: null,
     by_farm: [
       { farm_id: 'c1c1c1c1-0001-4000-8000-000000000001', adjusted_params: ['age_vente_j', 'prix_vente_poulet'], reminders_off: 1, personal_tasks: 2 },
       { farm_id: 'c1c1c1c1-0002-4000-8000-000000000002', adjusted_params: ['age_vente_j'], reminders_off: 0, personal_tasks: 0 },

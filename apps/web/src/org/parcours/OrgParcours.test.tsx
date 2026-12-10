@@ -719,4 +719,27 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     expect(norm(table.textContent)).toContain('85 %'); // seul taux valide au pas de 500, >= 5 proprietaires
     expect(within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[1].textContent).toBe('10'); // 13 -> 10
   });
+
+  it('detail par ferme pagine : Voir plus charge la page suivante avec le curseur', async () => {
+    login('u-aicha');
+    const cursors: (string | null)[] = [];
+    const agg: OrgAdjustmentsView['aggregate'] = [{ param: 'age_vente_j', param_label: 'Âge de vente', contributors: 8, share_contributors: 30, masked: false, median: 42, share_adjusted_bp: 6000 }];
+    const farm = (n: string) => ({ farm_id: `c2c2c2c2-0000-4000-8000-0000000000${n}`, adjusted_params: ['age_vente_j'] });
+    setTransport(
+      override((_m, u) => {
+        if (!u.includes('/parcours-adjustments')) return null;
+        const cur = new URL(u, 'http://x').searchParams.get('cursor');
+        cursors.push(cur);
+        return json(cur ? { organisation_id: ORG_ID, k_min: 5, aggregate: agg, next_cursor: null, by_farm: [farm('22')] } : { organisation_id: ORG_ID, k_min: 5, aggregate: agg, next_cursor: 'c-2', by_farm: [farm('11')] });
+      }),
+    );
+    page();
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir le détail par ferme' }));
+    const detail = await screen.findByRole('table', { name: 'Réglages ajustés par ferme' });
+    expect(within(detail).getAllByRole('row')).toHaveLength(2);
+    await userEvent.click(screen.getByRole('button', { name: 'Voir plus de fermes' }));
+    await waitFor(() => expect(within(screen.getByRole('table', { name: 'Réglages ajustés par ferme' })).getAllByRole('row')).toHaveLength(3));
+    expect(cursors).toEqual([null, 'c-2']);
+    expect(screen.queryByRole('button', { name: 'Voir plus de fermes' })).not.toBeInTheDocument();
+  });
 });
