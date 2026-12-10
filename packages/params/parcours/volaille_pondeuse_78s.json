@@ -1,0 +1,2222 @@
+{
+  "kind": "parcours",
+  "code": "volaille_pondeuse_78s",
+  "version": "0.1.0",
+  "level": "global",
+  "title_key": "parcours.volaille_pondeuse_78s.titre",
+  "summary_key": "parcours.volaille_pondeuse_78s.resume",
+  "speculation": "volaille",
+  "production_type": "ponte",
+  "subject": {
+    "type": "batch",
+    "species": "volaille"
+  },
+  "difficulte": "exigeant",
+  "duration_days": 567,
+  "lead_days": 21,
+  "upgrade": "nouveaux_lots",
+  "a_valider": true,
+  "start_date_adjust": {
+    "max_days_before": 30,
+    "max_days_after": 90
+  },
+  "allow_personal_tasks": true,
+  "milestones": [
+    {
+      "code": "reforme",
+      "day": 546,
+      "max_shift_days": 130,
+      "label_key": "jalon.reforme",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur",
+        "conversion_mp07"
+      ],
+      "a_valider": true
+    }
+  ],
+  "phases": [
+    {
+      "code": "preparation",
+      "from_day": -21,
+      "to_day": -1,
+      "label_key": "phase.preparation",
+      "goal_key": "phase.preparation.but",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "poussin",
+      "from_day": 0,
+      "to_day": 55,
+      "label_key": "phase.poussin",
+      "goal_key": "phase.poussin.but",
+      "sources": [
+        "lohmann_lb_classic_2021"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "poulette",
+      "from_day": 56,
+      "to_day": 111,
+      "label_key": "phase.poulette",
+      "goal_key": "phase.poulette.but",
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pre_ponte",
+      "from_day": 112,
+      "to_day": 125,
+      "label_key": "phase.pre_ponte",
+      "goal_key": "phase.pre_ponte.but",
+      "sources": [
+        "lohmann_lb_classic_2021"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "production",
+      "from_day": 126,
+      "to_day": 545,
+      "label_key": "phase.production",
+      "goal_key": "phase.production.but",
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "reforme_vide",
+      "from_day": 546,
+      "to_day": 566,
+      "label_key": "phase.reforme_vide",
+      "goal_key": "phase.reforme_vide.but",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "tasks": [
+    {
+      "code": "lavage_desinfection",
+      "phase": "preparation",
+      "day": -21,
+      "category": "biosecurite",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "sanitary": true,
+      "measure": {
+        "type": "nombre",
+        "unit": "j",
+        "min": 0,
+        "max": 90
+      },
+      "label_key": "tache.lavage_desinfection",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prechauffage",
+      "phase": "preparation",
+      "day": -1,
+      "category": "ambiance",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45
+      },
+      "label_key": "tache.prechauffage",
+      "sources": [
+        "ross_pocket_2015"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "reception_poussins",
+      "phase": "poussin",
+      "day": 0,
+      "category": "suivi",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "sujets",
+        "min": 0,
+        "max": 200000
+      },
+      "label_key": "tache.reception_poussins",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "releve_quotidien",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 545,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "category": "suivi",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "aucune",
+        "link": "daily_log"
+      },
+      "label_key": "tache.releve_quotidien",
+      "sources": [
+        "pack_filiere_volaille"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nettoyage_abreuvoirs",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 545,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "category": "hygiene",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.nettoyage_abreuvoirs",
+      "sources": [
+        "pack_filiere_volaille"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "controle_temperature_demarrage",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 14,
+      "category": "ambiance",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45
+      },
+      "label_key": "tache.controle_temperature_demarrage",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "controle_temperature",
+      "every_days": 1,
+      "from_day": 15,
+      "to_day": 42,
+      "category": "ambiance",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45
+      },
+      "label_key": "tache.controle_temperature",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_poulettes",
+      "every_days": 7,
+      "from_day": 7,
+      "to_day": 140,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 4000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_poulettes",
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "pesee_mensuelle",
+      "every_days": 28,
+      "from_day": 168,
+      "to_day": 545,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 4000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_mensuelle",
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "debecquage",
+      "phase": "poussin",
+      "day": 8,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "soin",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "sujets",
+        "min": 0,
+        "max": 200000
+      },
+      "label_key": "tache.debecquage",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "controle_prise_variole",
+      "phase": "poulette",
+      "day": 63,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "%",
+        "min": 0,
+        "max": 100
+      },
+      "label_key": "tache.controle_prise_variole",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "changement_aliment_poulette",
+      "phase": "poulette",
+      "day": 56,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 4000
+      },
+      "label_key": "tache.changement_aliment_poulette",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "changement_aliment_preponte",
+      "phase": "pre_ponte",
+      "day": 112,
+      "window": {
+        "before_days": 7,
+        "after_days": 3
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 4000
+      },
+      "label_key": "tache.changement_aliment_preponte",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "transfert_ponte",
+      "day_param": "age_transfert_j",
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "category": "logement",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "sujets",
+        "min": 0,
+        "max": 200000
+      },
+      "label_key": "tache.transfert_ponte",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "stimulation_lumineuse",
+      "every_days": 7,
+      "from_day": 119,
+      "to_day": 161,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "ambiance",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "h",
+        "min": 0,
+        "max": 24
+      },
+      "label_key": "tache.stimulation_lumineuse",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "to_day": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "changement_aliment_ponte",
+      "phase": "production",
+      "day": 136,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "%",
+        "min": 0,
+        "max": 100
+      },
+      "label_key": "tache.changement_aliment_ponte",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "ramassage_oeufs",
+      "phase": "production",
+      "every_days": 1,
+      "category": "production",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "oeufs",
+        "min": 0,
+        "max": 1000000,
+        "link": "daily_log"
+      },
+      "label_key": "tache.ramassage_oeufs",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "poids_oeuf",
+      "phase": "production",
+      "every_days": 7,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "category": "production",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 100
+      },
+      "label_key": "tache.poids_oeuf",
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "controle_stock",
+      "every_days": 7,
+      "from_day": 0,
+      "to_day": 545,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "category": "stock",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "kg",
+        "min": 0,
+        "max": 1000000
+      },
+      "label_key": "tache.controle_stock",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "controle_delai_attente_oeufs",
+      "phase": "production",
+      "every_days": 7,
+      "category": "sante",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "sanitary": true,
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.controle_delai_attente_oeufs",
+      "sources": [
+        "rcp_toltrazuril",
+        "acia_amprolium"
+      ],
+      "field_sources": {
+        "every_days": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "bilan_mensuel",
+      "every_days": 28,
+      "from_day": 154,
+      "to_day": 545,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "gestion",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "aucune"
+      },
+      "label_key": "tache.bilan_mensuel",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "decision_reforme",
+      "phase": "production",
+      "day": 504,
+      "window": {
+        "before_days": 28,
+        "after_days": 41
+      },
+      "category": "gestion",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.decision_reforme",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "reforme",
+      "day_param": "age_reforme_j",
+      "window": {
+        "before_days": 56,
+        "after_days": 20
+      },
+      "category": "vente",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "sujets",
+        "min": 0,
+        "max": 200000
+      },
+      "label_key": "tache.reforme",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "curage_vide",
+      "phase": "reforme_vide",
+      "day": 547,
+      "window": {
+        "before_days": 0,
+        "after_days": 3
+      },
+      "category": "biosecurite",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "sanitary": true,
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.curage_vide",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "health_steps": [
+    {
+      "code": "marek_j0",
+      "disease": "marek",
+      "offset_days": 0,
+      "route": "injection",
+      "critical": false,
+      "label_key": "soin.marek_j0",
+      "sources": [
+        "pack_pays_cm",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "nd_bi_j0",
+      "disease": "newcastle",
+      "offset_days": 0,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "route": "nebulisation",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_bi_j0",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "newcastle_bi_j7",
+      "disease": "newcastle",
+      "offset_days": 7,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "route": "oculaire",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.newcastle_bi_j7",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "gumboro_j12",
+      "disease": "gumboro",
+      "offset_days": 12,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_gumboro",
+      "label_key": "soin.gumboro_j12",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "pack_pays_cm"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "newcastle_rappel_j19",
+      "disease": "newcastle",
+      "offset_days": 19,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.newcastle_rappel_j19",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "gumboro_rappel_j21",
+      "disease": "gumboro",
+      "offset_days": 21,
+      "window": {
+        "before_days": 0,
+        "after_days": 3
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_gumboro",
+      "label_key": "soin.gumboro_rappel_j21",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_bi_s6",
+      "disease": "newcastle",
+      "offset_days": 42,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_bi_s6",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "variole_s8",
+      "disease": "variole_aviaire",
+      "offset_days": 56,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "transfixion",
+      "label_key": "soin.variole_s8",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_bi_s12",
+      "disease": "newcastle",
+      "offset_days": 84,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_bi_s12",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_s16",
+      "disease": "vermifugation",
+      "offset_days": 108,
+      "window": {
+        "before_days": 3,
+        "after_days": 4
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vermifuge",
+      "critical": false,
+      "label_key": "soin.vermifuge_s16",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "newcastle_s16",
+      "disease": "newcastle",
+      "offset_days": 112,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "injection",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.newcastle_s16",
+      "sources": [
+        "pack_pays_cm",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_rappel_ponte_1",
+      "disease": "newcastle",
+      "offset_days": 202,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_rappel_ponte_1",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_rappel_ponte_2",
+      "disease": "newcastle",
+      "offset_days": 292,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_rappel_ponte_2",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_rappel_ponte_3",
+      "disease": "newcastle",
+      "offset_days": 382,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_rappel_ponte_3",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "nd_rappel_ponte_4",
+      "disease": "newcastle",
+      "offset_days": 472,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vaccin_newcastle",
+      "withdrawal_eggs_days": 0,
+      "label_key": "soin.nd_rappel_ponte_4",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "withdrawal_eggs_days": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_ponte_1",
+      "disease": "vermifugation",
+      "offset_days": 216,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vermifuge",
+      "critical": false,
+      "label_key": "soin.vermifuge_ponte_1",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_ponte_2",
+      "disease": "vermifugation",
+      "offset_days": 306,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vermifuge",
+      "critical": false,
+      "label_key": "soin.vermifuge_ponte_2",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_ponte_3",
+      "disease": "vermifugation",
+      "offset_days": 396,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vermifuge",
+      "critical": false,
+      "label_key": "soin.vermifuge_ponte_3",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_ponte_4",
+      "disease": "vermifugation",
+      "offset_days": 486,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "route": "eau_de_boisson",
+      "stock_item": "vermifuge",
+      "critical": false,
+      "label_key": "soin.vermifuge_ponte_4",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ],
+        "offset_days": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "feeding": [
+    {
+      "code": "ration_ponte",
+      "phase": "production",
+      "stock_item": "aliment_ponte",
+      "ration_g_per_subject_day": 110,
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "ration_g_per_subject_day": [
+          "lefisk_2026"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "biosecurity": [
+    {
+      "code": "bande_unique",
+      "critical": true,
+      "label_key": "bio.bande_unique",
+      "sources": [
+        "fao_small_scale_poultry",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pediluve",
+      "critical": true,
+      "label_key": "bio.pediluve",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "tenue_ferme",
+      "label_key": "bio.tenue_ferme",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "morts_detruits",
+      "critical": true,
+      "label_key": "bio.morts_detruits",
+      "sources": [
+        "cm_loi_2001_006"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "oeufs_malades",
+      "critical": true,
+      "label_key": "bio.oeufs_malades",
+      "sources": [
+        "cm_loi_2001_006"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "antimicrobiens_prescription",
+      "critical": true,
+      "label_key": "bio.antimicrobiens_prescription",
+      "sources": [
+        "rcp_toltrazuril",
+        "acia_amprolium"
+      ],
+      "a_valider": true
+    }
+  ],
+  "kpis": [
+    {
+      "code": "mortalite",
+      "kpi": "mortalite_cumulee",
+      "unit": "%",
+      "direction": "max",
+      "target": 11,
+      "tolerance_pct": 10,
+      "baseline": true,
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "target": [
+          "conversion_mp07"
+        ],
+        "tolerance_pct": [
+          "conversion_mp07"
+        ],
+        "baseline": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "taux_ponte",
+      "kpi": "taux_ponte",
+      "unit": "%",
+      "direction": "min",
+      "target": 80,
+      "tolerance_pct": 5,
+      "baseline": true,
+      "sources": [
+        "lohmann_lb_classic_2021",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "target": [
+          "conversion_mp07"
+        ],
+        "tolerance_pct": [
+          "conversion_mp07"
+        ],
+        "baseline": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "alerts": [
+    {
+      "code": "ponte_basse",
+      "kpi": "taux_ponte",
+      "op": "<",
+      "threshold": 60,
+      "severity": "attention",
+      "phases": [
+        "production"
+      ],
+      "propose": "service_request",
+      "label_key": "alerte.ponte_basse",
+      "sources": [
+        "pack_filiere_volaille"
+      ],
+      "field_sources": {
+        "propose": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "mortalite_critique",
+      "kpi": "mortalite",
+      "op": ">",
+      "threshold": 11,
+      "severity": "critique",
+      "propose": "service_request",
+      "label_key": "alerte.mortalite_critique",
+      "sources": [
+        "estimation_redacteur",
+        "conversion_mp07"
+      ],
+      "field_sources": {
+        "propose": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "params": [
+    {
+      "code": "souche",
+      "type": "choice",
+      "default": "lohmann_brown_classic",
+      "values": [
+        "lohmann_brown_classic",
+        "isa_brown",
+        "hy_line_brown",
+        "autre"
+      ],
+      "adjustable": true,
+      "label_key": "param.souche",
+      "sources": [
+        "lohmann_lb_classic_2021"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "age_reforme_j",
+      "type": "integer",
+      "default": 546,
+      "min": 420,
+      "max": 546,
+      "adjustable": true,
+      "unit": "j",
+      "label_key": "param.age_reforme_j",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "max": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "age_transfert_j",
+      "type": "integer",
+      "default": 112,
+      "min": 98,
+      "max": 126,
+      "adjustable": true,
+      "unit": "j",
+      "label_key": "param.age_transfert_j",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "duree_eclairage_ponte_h",
+      "type": "integer",
+      "default": 16,
+      "min": 14,
+      "max": 17,
+      "adjustable": true,
+      "unit": "h",
+      "label_key": "param.duree_eclairage_ponte_h",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "seuil_ponte_pct",
+      "type": "integer",
+      "default": 60,
+      "min": 30,
+      "max": 90,
+      "adjustable": true,
+      "unit": "%",
+      "label_key": "param.seuil_ponte_pct",
+      "sources": [
+        "pack_filiere_volaille"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ecart_ponte_alerte_points",
+      "type": "integer",
+      "default": 5,
+      "min": 3,
+      "max": 10,
+      "adjustable": true,
+      "unit": "points",
+      "label_key": "param.ecart_ponte_alerte_points",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "duree_vide_sanitaire_j",
+      "type": "integer",
+      "default": 21,
+      "min": 14,
+      "max": 90,
+      "adjustable": true,
+      "unit": "j",
+      "label_key": "param.duree_vide_sanitaire_j",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "mortalite_cible_pct",
+      "type": "decimal",
+      "default": 12,
+      "min": 3,
+      "max": 25,
+      "step": 500,
+      "adjustable": true,
+      "unit": "%",
+      "label_key": "param.mortalite_cible_pct",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "default": [
+          "conversion_mp07"
+        ],
+        "min": [
+          "conversion_mp07"
+        ],
+        "max": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "prix_poussin",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 700,
+          "min": 300,
+          "max": 1500
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_poussin",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_aliment_poulette",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 330,
+          "min": 150,
+          "max": 900
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_aliment_poulette",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_aliment_ponte",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 300,
+          "min": 150,
+          "max": 900
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_aliment_ponte",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_soins_sujet",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 350,
+          "min": 0,
+          "max": 2000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_soins_sujet",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur",
+        "conversion_mp07"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "prix_divers_sujet",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 300,
+          "min": 0,
+          "max": 2000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_divers_sujet",
+      "sources": [
+        "lefisk_2026",
+        "conversion_mp07"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "main_oeuvre_cycle",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 1260000,
+          "min": 0,
+          "max": 20000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.main_oeuvre_cycle",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "plateaux_energie_cycle",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 900000,
+          "min": 0,
+          "max": 20000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.plateaux_energie_cycle",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "amortissement_cycle",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 600000,
+          "min": 0,
+          "max": 20000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.amortissement_cycle",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "prix_plateau",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 2000,
+          "min": 1000,
+          "max": 4000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_plateau",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_reforme",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 2000,
+          "min": 1000,
+          "max": 5000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_reforme",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vente_fientes_cycle",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 200000,
+          "min": 0,
+          "max": 5000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.vente_fientes_cycle",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "by_currency": [
+          "conversion_mp07"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "budget_loss_param": "mortalite_cible_pct",
+  "budget_lines": [
+    {
+      "code": "poussins",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1,
+      "unit": "piece",
+      "price_param": "prix_poussin",
+      "label_key": "budget.poussins",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_poulette",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 7,
+      "unit": "kg",
+      "price_param": "prix_aliment_poulette",
+      "label_key": "budget.aliment_poulette",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_ponte",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 43.3,
+      "unit": "kg",
+      "price_param": "prix_aliment_ponte",
+      "label_key": "budget.aliment_ponte",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "soins",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1,
+      "unit": "sujet",
+      "price_param": "prix_soins_sujet",
+      "label_key": "budget.soins",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "divers",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1,
+      "unit": "sujet",
+      "price_param": "prix_divers_sujet",
+      "label_key": "budget.divers",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "main_oeuvre",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "cycle",
+      "price_param": "main_oeuvre_cycle",
+      "label_key": "budget.main_oeuvre",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "plateaux_energie",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "cycle",
+      "price_param": "plateaux_energie_cycle",
+      "label_key": "budget.plateaux_energie",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "amortissement",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "cycle",
+      "price_param": "amortissement_cycle",
+      "label_key": "budget.amortissement",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vente_oeufs",
+      "kind": "recette",
+      "basis": "sujet_initial",
+      "quantity": 9.376,
+      "unit": "plateau",
+      "price_param": "prix_plateau",
+      "label_key": "budget.vente_oeufs",
+      "sources": [
+        "lefisk_2026",
+        "estimation_redacteur",
+        "conversion_mp07"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vente_reforme",
+      "kind": "recette",
+      "basis": "sujet_final",
+      "quantity": 1,
+      "unit": "piece",
+      "price_param": "prix_reforme",
+      "label_key": "budget.vente_reforme",
+      "sources": [
+        "lefisk_2026"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vente_fientes",
+      "kind": "recette",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "cycle",
+      "price_param": "vente_fientes_cycle",
+      "label_key": "budget.vente_fientes",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "sources": [
+    {
+      "code": "cm_loi_2001_006",
+      "kind": "autre",
+      "title": "Loi n° 2001/006 du 16 avril 2001 portant nomenclature et reglement zoosanitaire des maladies du betail reputees legalement contagieuses et a declaration obligatoire",
+      "publisher": "Republique du Cameroun, Journal officiel",
+      "year": 2001,
+      "url": "https://old.fsvps.gov.ru/fsvps-docs/ru/importExport/cameroon/files/cameroon_law_2001_6.pdf",
+      "note": "Copie consultee ; art. 3, 14-16, 71-73."
+    },
+    {
+      "code": "cobb500_2022",
+      "kind": "fabricant",
+      "title": "Cobb500 Broiler Performance & Nutrition Supplement (tableau Metric - As Hatched)",
+      "publisher": "Cobb-Vantress",
+      "year": 2022,
+      "url": "https://cobbgenetics.com/assets/Cobb-Files/2022-Cobb500-Broiler-Performance-Nutrition-Supplement.pdf",
+      "note": "Potentiel genetique en conditions maitrisees, pas un objectif tropical."
+    },
+    {
+      "code": "ross_pocket_2015",
+      "kind": "fabricant",
+      "title": "Ross Broiler Pocket Guide",
+      "publisher": "Aviagen",
+      "year": 2015
+    },
+    {
+      "code": "lohmann_lb_classic_2021",
+      "kind": "fabricant",
+      "title": "Management Guide Lohmann Brown-Classic, Performance data (cage), v. 08.21",
+      "publisher": "Lohmann Tierzucht",
+      "year": 2021,
+      "url": "https://lohmann-breeders.com/files/downloads/MG/e-Guides/Cage/English/LB_eMG_Cage_EN_PerfData_LB-Classic_p8.pdf"
+    },
+    {
+      "code": "ue_directive_2007_43",
+      "kind": "autre",
+      "title": "Directive 2007/43/CE relative a la protection des poulets destines a la production de viande",
+      "publisher": "Union europeenne",
+      "year": 2007,
+      "note": "Reference de bien-etre, pas une norme camerounaise."
+    },
+    {
+      "code": "fao_small_scale_poultry",
+      "kind": "fao",
+      "title": "Small-scale poultry production, chapitre Housing and runs (Y5169E)",
+      "publisher": "FAO",
+      "year": 2004,
+      "url": "https://www.fao.org/4/Y5169E/y5169e05.htm"
+    },
+    {
+      "code": "rcp_toltrazuril",
+      "kind": "autre",
+      "title": "RCP de specialites de toltrazuril 25 mg/ml pour poulets (base europeenne des medicaments veterinaires)",
+      "publisher": "Union europeenne, base UPD",
+      "year": 2026,
+      "note": "Annee de consultation. Un RCP europeen ne vaut pas autorisation camerounaise."
+    },
+    {
+      "code": "acia_amprolium",
+      "kind": "autre",
+      "title": "Amprolium - Medicating Ingredient Brochure",
+      "publisher": "Agence canadienne d inspection des aliments (ACIA)",
+      "year": 2026,
+      "note": "Annee de consultation."
+    },
+    {
+      "code": "ecomatin_2022",
+      "kind": "autre",
+      "title": "Filiere avicole : hausse d au moins 20 % du prix de la provende en 7 mois",
+      "publisher": "EcoMatin",
+      "year": 2022,
+      "note": "Article du 13/06/2022 : prix SPC, poussin, poulet de 45 j."
+    },
+    {
+      "code": "lefisk_2026",
+      "kind": "autre",
+      "title": "Poules pondeuses au Cameroun : prix poussin, devis 1 000 sujets",
+      "publisher": "LeFisk (blog commercial)",
+      "year": 2026,
+      "note": "Article du 25/08/2026, ni un devis ni une garantie."
+    },
+    {
+      "code": "omsa_liste_oiseaux",
+      "kind": "omsa",
+      "title": "Code sanitaire pour les animaux terrestres, liste des maladies des oiseaux",
+      "publisher": "OMSA (WOAH)",
+      "year": 2026,
+      "note": "Cite de memoire par le redacteur, a reverifier sur woah.org."
+    },
+    {
+      "code": "pack_pays_cm",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm pays.CM 1.4.0 (protocoles vaccinaux)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "pack_filiere_volaille",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm filiere.volaille 1.2.0",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "estimation_redacteur",
+      "kind": "autre",
+      "title": "Estimation du redacteur du contenu technique (valeur [EST]), a confirmer par un expert",
+      "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
+      "year": 2026,
+      "note": "Toute valeur citant cette source est une estimation non validee."
+    },
+    {
+      "code": "conversion_mp07",
+      "kind": "autre",
+      "title": "Choix de conversion MP-PARC-07 : valeur absente du contenu, imposee ou derivee par la conversion (ni contenu ni expert)",
+      "publisher": "RecallFarm, moteurs-parametrage",
+      "year": 2026,
+      "note": "Chaque ecart au contenu est consigne dans docs/plan/questions.md (Q-PARC-MP07-01) ; a valider par un expert."
+    }
+  ],
+  "override": {
+    "phases": {
+      "policy": "verrouillee"
+    },
+    "duration_days": {
+      "policy": "verrouillee"
+    },
+    "lead_days": {
+      "policy": "verrouillee"
+    },
+    "subject": {
+      "policy": "verrouillee"
+    },
+    "speculation": {
+      "policy": "verrouillee"
+    },
+    "milestones": {
+      "policy": "verrouillee"
+    },
+    "tasks": {
+      "policy": "ajout_seulement"
+    },
+    "tasks.critical": {
+      "policy": "verrouillee"
+    },
+    "tasks.sanitary": {
+      "policy": "verrouillee"
+    },
+    "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps": {
+      "policy": "ajout_seulement"
+    },
+    "health_steps.disease": {
+      "policy": "verrouillee"
+    },
+    "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps.withdrawal_meat_days": {
+      "policy": "verrouillee"
+    },
+    "health_steps.withdrawal_eggs_days": {
+      "policy": "verrouillee"
+    },
+    "biosecurity": {
+      "policy": "ajout_seulement"
+    },
+    "biosecurity.critical": {
+      "policy": "verrouillee"
+    },
+    "params": {
+      "policy": "ajout_seulement"
+    },
+    "params.type": {
+      "policy": "verrouillee"
+    },
+    "params.min": {
+      "policy": "verrouillee"
+    },
+    "params.max": {
+      "policy": "verrouillee"
+    },
+    "params.adjustable": {
+      "policy": "verrouillee"
+    },
+    "params.sanitary": {
+      "policy": "verrouillee"
+    },
+    "alerts": {
+      "policy": "ajout_seulement"
+    },
+    "alerts.severity": {
+      "policy": "verrouillee"
+    },
+    "kpis": {
+      "policy": "ajout_seulement"
+    }
+  },
+  "i18n": {
+    "fr": {
+      "parcours.volaille_pondeuse_78s.titre": "Poule pondeuse sur 78 semaines",
+      "parcours.volaille_pondeuse_78s.resume": "Bande de pondeuses : démarrage, poulette, pré-ponte, ponte et réforme. Brouillon à valider par un vétérinaire.",
+      "jalon.reforme": "Réforme des poules",
+      "phase.preparation": "Préparation",
+      "phase.preparation.but": "Bâtiment de démarrage désinfecté, vide sanitaire d’au moins 14 jours",
+      "phase.poussin": "Démarrage poussin",
+      "phase.poussin.but": "Poids à 8 semaines : 677 g (657 à 697 g)",
+      "phase.poulette": "Poulette",
+      "phase.poulette.but": "Poids à 16 semaines : 1 351 g ; homogénéité d’au moins 80 %",
+      "phase.pre_ponte": "Pré-ponte",
+      "phase.pre_ponte.but": "Transfert au bâtiment de ponte avant le premier œuf ; poids à 18 semaines : 1 493 g",
+      "phase.production": "Ponte",
+      "phase.production.but": "50 % de ponte vers 145 à 160 jours en climat chaud ; pic d’au moins 88 %",
+      "phase.reforme_vide": "Réforme et vide sanitaire",
+      "phase.reforme_vide.but": "Poules vendues, bâtiment vide, désinfecté",
+      "tache.lavage_desinfection": "Laver, désinfecter et faire le vide sanitaire (14 jours au moins)",
+      "tache.prechauffage": "Préchauffer le bâtiment au moins 24 h",
+      "tache.reception_poussins": "Recevoir, compter et peser un échantillon de poussins",
+      "tache.releve_quotidien": "Relevé du jour : morts, aliment, eau, comportement, œufs en ponte",
+      "tache.nettoyage_abreuvoirs": "Nettoyer les abreuvoirs",
+      "tache.controle_temperature_demarrage": "Lire la température matin et soir",
+      "tache.controle_temperature": "Lire la température matin et soir",
+      "tache.pesee_poulettes": "Peser au moins 50 poulettes (ou 5 %) et noter l’homogénéité",
+      "tache.pesee_mensuelle": "Peser un échantillon de poules",
+      "tache.debecquage": "Épointage du bec (si pratiqué)",
+      "tache.controle_prise_variole": "Vérifier la prise du vaccin variole (bouton au point d’injection)",
+      "tache.changement_aliment_poulette": "Passer à l’aliment poulette",
+      "tache.changement_aliment_preponte": "Passer à l’aliment pré-ponte",
+      "tache.transfert_ponte": "Transférer au bâtiment de ponte, avant le premier œuf",
+      "tache.stimulation_lumineuse": "Allonger la durée d’éclairage (jusqu’à 16 h)",
+      "tache.changement_aliment_ponte": "Passer à l’aliment ponte (à 2 à 5 % de ponte)",
+      "tache.ramassage_oeufs": "Ramasser les œufs 2 à 3 fois par jour",
+      "tache.poids_oeuf": "Peser 30 œufs",
+      "tache.controle_stock": "Vérifier le stock d’aliment, de plateaux et de vaccins",
+      "tache.controle_delai_attente_oeufs": "Vérifier qu’aucun délai d’attente « œufs » ne court avant de vendre",
+      "tache.bilan_mensuel": "Bilan de ponte du mois",
+      "tache.decision_reforme": "Décider la réforme (taux de ponte, prix de l’œuf, coût de l’aliment)",
+      "tache.reforme": "Vendre les poules de réforme",
+      "tache.curage_vide": "Curer, laver et commencer le vide sanitaire",
+      "soin.marek_j0": "Marek (couvoir : demander le certificat)",
+      "soin.nd_bi_j0": "Newcastle et bronchite infectieuse",
+      "soin.newcastle_bi_j7": "Newcastle (et bronchite infectieuse) à J7",
+      "soin.gumboro_j12": "Gumboro à J12",
+      "soin.newcastle_rappel_j19": "Rappel Newcastle à J19",
+      "soin.gumboro_rappel_j21": "Rappel Gumboro (J21 à J24)",
+      "soin.nd_bi_s6": "Newcastle et bronchite infectieuse à 6 semaines",
+      "soin.variole_s8": "Variole aviaire à 8 semaines (transfixion alaire)",
+      "soin.nd_bi_s12": "Newcastle et bronchite infectieuse à 12 semaines",
+      "soin.vermifuge_s16": "Vermifuger la future pondeuse (produit autorisé)",
+      "soin.newcastle_s16": "Newcastle et bronchite infectieuse inactivé huileux, au moins 3 semaines avant 5 % de ponte",
+      "soin.nd_rappel_ponte_1": "Rappel Newcastle en ponte (tous les 90 jours)",
+      "soin.nd_rappel_ponte_2": "Rappel Newcastle en ponte (tous les 90 jours)",
+      "soin.nd_rappel_ponte_3": "Rappel Newcastle en ponte (tous les 90 jours)",
+      "soin.nd_rappel_ponte_4": "Rappel Newcastle en ponte (tous les 90 jours)",
+      "soin.vermifuge_ponte_1": "Vermifuger en ponte, seulement avec un produit autorisé en ponte (délai « œufs » selon la notice)",
+      "soin.vermifuge_ponte_2": "Vermifuger en ponte, seulement avec un produit autorisé en ponte (délai « œufs » selon la notice)",
+      "soin.vermifuge_ponte_3": "Vermifuger en ponte, seulement avec un produit autorisé en ponte (délai « œufs » selon la notice)",
+      "soin.vermifuge_ponte_4": "Vermifuger en ponte, seulement avec un produit autorisé en ponte (délai « œufs » selon la notice)",
+      "bio.bande_unique": "Bande unique : un seul âge par bâtiment, tout plein tout vide",
+      "bio.pediluve": "Pédiluve à l’entrée, désinfectant renouvelé tous les 2 jours",
+      "bio.tenue_ferme": "Tenue et bottes réservées à la ferme, lavage des mains, visiteurs limités et notés",
+      "bio.morts_detruits": "Morts ramassés chaque jour et détruits, jamais donnés aux chiens ni jetés",
+      "bio.oeufs_malades": "Aucun œuf de poules malades vendu",
+      "bio.antimicrobiens_prescription": "Antimicrobiens seulement sur prescription ; beaucoup sont interdits chez la pondeuse",
+      "alerte.ponte_basse": "Taux de ponte sous 60 % : appeler le vétérinaire",
+      "alerte.mortalite_critique": "Mortalité cumulée au-dessus de l’objectif : revoir l’élevage avec le vétérinaire",
+      "param.souche": "Souche",
+      "param.age_reforme_j": "Âge de réforme",
+      "param.age_transfert_j": "Âge du transfert en ponte",
+      "param.duree_eclairage_ponte_h": "Durée d’éclairage en ponte",
+      "param.seuil_ponte_pct": "Seuil bas de ponte",
+      "param.ecart_ponte_alerte_points": "Baisse de ponte qui déclenche l’alerte",
+      "param.duree_vide_sanitaire_j": "Durée du vide sanitaire",
+      "param.mortalite_cible_pct": "Pertes prévues sur le cycle",
+      "param.prix_poussin": "Prix du poussin",
+      "param.prix_aliment_poulette": "Prix de l’aliment poulette (kg)",
+      "param.prix_aliment_ponte": "Prix de l’aliment ponte (kg)",
+      "param.prix_soins_sujet": "Vaccins et médicaments par sujet",
+      "param.prix_divers_sujet": "Litière, chauffage de démarrage, divers par sujet",
+      "param.main_oeuvre_cycle": "Main-d’œuvre (18 mois)",
+      "param.plateaux_energie_cycle": "Plateaux, énergie, vétérinaire",
+      "param.amortissement_cycle": "Amortissement bâtiment, cages, matériel",
+      "param.prix_plateau": "Prix du plateau de 30 œufs",
+      "param.prix_reforme": "Prix de la poule de réforme",
+      "param.vente_fientes_cycle": "Vente des fientes",
+      "budget.poussins": "Poussins",
+      "budget.aliment_poulette": "Aliment poulette (0 à 18 semaines)",
+      "budget.aliment_ponte": "Aliment ponte (19 à 78 semaines)",
+      "budget.soins": "Vaccins et médicaments",
+      "budget.divers": "Litière, chauffage, divers",
+      "budget.main_oeuvre": "Main-d’œuvre",
+      "budget.plateaux_energie": "Plateaux, énergie, vétérinaire",
+      "budget.amortissement": "Amortissement",
+      "budget.vente_oeufs": "Vente des œufs (plateaux de 30)",
+      "budget.vente_reforme": "Vente des poules de réforme",
+      "budget.vente_fientes": "Vente des fientes"
+    },
+    "en": {
+      "parcours.volaille_pondeuse_78s.titre": "Laying hens over 78 weeks",
+      "parcours.volaille_pondeuse_78s.resume": "Layer flock: brooding, pullet, pre-lay, laying and culling. Draft to be validated by a veterinarian.",
+      "phase.preparation": "Preparation",
+      "phase.poussin": "Chick brooding",
+      "phase.poulette": "Pullet",
+      "phase.pre_ponte": "Pre-lay",
+      "phase.production": "Laying",
+      "phase.reforme_vide": "Culling and downtime"
+    }
+  }
+}

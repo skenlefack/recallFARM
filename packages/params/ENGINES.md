@@ -1156,7 +1156,7 @@ plus (`too_long`). Erreurs `invalid_date`, `invalid_required`, `invalid_referenc
 Ancre `cible` : jour 0 = `target - anchor.target_day` (`not_anchored` sinon). Delai d'attente = acte + max(notice du
 produit, plancher du parcours) ; aucun des deux : `null` ; la vente reste bloquee jusqu'a cette date (RG-VEN-02).
 
-### 9.14 Controles du studio (TS seulement, `apps/api/src/studio/parcours-validation.ts`)
+### 9.14 Controles du studio (TS seulement, `apps/api/src/studio/parcours/parcours-validation.ts`)
 Erreurs bloquantes en plus de §9.2 (sur le document **resolu** dans chaque pile controlee) : schema de saisie ; maladie,
 intrant, objet `kpi`, `species_profile`, `production_type`, `checklist` absents de la pile ; source citee inconnue ;
 valeur sanitaire sans source (SEC-PARC-22) ; parcours global sans politiques explicites sur `phases`, `tasks`,
