@@ -150,6 +150,17 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
-  assert.deepEqual(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: true, farms: null, indicators: null }] }, S('OrgImpactView')), []);
-  assert.ok(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: false, farms: 4, indicators: [] }] }, S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: false, farms: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+  // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
+  assert.ok(V.errors(cell({ masked: false, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'publiee sans nombre de fermes refusee');
+  assert.deepEqual(V.errors(cell({ masked: false, farms: 7, indicators: [{ kpi: 'marge', kind: 'montant', direction: 'min', before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' }, evolution: 'amelioration' }], on_time_bp: 8123 }), S('OrgImpactView')), []);
+  // Point 15 : un montant n'est jamais un nombre nu.
+  assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
+  const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
+  assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });

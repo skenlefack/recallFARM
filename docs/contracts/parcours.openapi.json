@@ -5700,6 +5700,21 @@
        "null"
       ]
      },
+     "difficulty": {
+      "oneOf": [
+       {
+        "enum": [
+         "facile",
+         "moyen",
+         "exigeant"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Renseignee par l auteur du parcours (Q-PARC-16)."
+     },
      "speculation": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,50}$"
@@ -6818,6 +6833,7 @@
     "type": "object",
     "required": [
      "kpi",
+     "kind",
      "direction",
      "before",
      "now",
@@ -6828,6 +6844,13 @@
       "type": "string",
       "pattern": "^[a-z0-9_]{1,50}$"
      },
+     "kind": {
+      "enum": [
+       "nombre",
+       "montant"
+      ],
+      "description": "montant : before, now, target sont des Money (entier mineur + devise), jamais un nombre (point 15)."
+     },
      "direction": {
       "enum": [
        "max",
@@ -6835,21 +6858,42 @@
       ]
      },
      "before": {
-      "type": [
-       "number",
-       "null"
+      "oneOf": [
+       {
+        "type": "number"
+       },
+       {
+        "$ref": "#/components/schemas/Money"
+       },
+       {
+        "type": "null"
+       }
       ]
      },
      "now": {
-      "type": [
-       "number",
-       "null"
+      "oneOf": [
+       {
+        "type": "number"
+       },
+       {
+        "$ref": "#/components/schemas/Money"
+       },
+       {
+        "type": "null"
+       }
       ]
      },
      "target": {
-      "type": [
-       "number",
-       "null"
+      "oneOf": [
+       {
+        "type": "number"
+       },
+       {
+        "$ref": "#/components/schemas/Money"
+       },
+       {
+        "type": "null"
+       }
       ]
      },
      "evolution": {
@@ -6871,7 +6915,77 @@
      "provisional": {
       "type": "boolean"
      }
-    }
+    },
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "kind": {
+         "const": "montant"
+        }
+       },
+       "required": [
+        "kind"
+       ]
+      },
+      "then": {
+       "properties": {
+        "before": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/Money"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "now": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/Money"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "target": {
+         "oneOf": [
+          {
+           "$ref": "#/components/schemas/Money"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       }
+      },
+      "else": {
+       "properties": {
+        "before": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "now": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "target": {
+         "type": [
+          "number",
+          "null"
+         ]
+        }
+       }
+      }
+     }
+    ]
    },
    "FarmImpactView": {
     "type": "object",
@@ -7002,7 +7116,51 @@
        "null"
       ]
      }
-    }
+    },
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "masked": {
+         "const": true
+        }
+       },
+       "required": [
+        "masked"
+       ]
+      },
+      "then": {
+       "required": [
+        "indicators",
+        "on_time_bp"
+       ],
+       "properties": {
+        "farms": {
+         "type": "null"
+        },
+        "indicators": {
+         "type": "null"
+        },
+        "on_time_bp": {
+         "type": "null"
+        }
+       }
+      },
+      "else": {
+       "required": [
+        "indicators",
+        "on_time_bp"
+       ],
+       "properties": {
+        "farms": {
+         "type": "integer",
+         "minimum": 5
+        }
+       }
+      }
+     }
+    ],
+    "description": "Point 14 : masquee -> aucune valeur (farms, indicators, on_time_bp nuls) ; publiee -> au moins 5 fermes."
    },
    "OrgImpactView": {
     "type": "object",
@@ -7058,27 +7216,43 @@
        "required": [
         "param",
         "farms",
-        "masked"
+        "masked",
+        "median",
+        "share_adjusted_bp"
        ],
+       "additionalProperties": false,
        "properties": {
         "param": {
          "type": "string",
          "pattern": "^[a-z0-9_]{1,50}$"
         },
         "farms": {
-         "type": [
-          "integer",
-          "null"
+         "oneOf": [
+          {
+           "type": "integer",
+           "minimum": 5
+          },
+          {
+           "type": "null"
+          }
          ]
         },
         "masked": {
          "type": "boolean"
         },
         "median": {
-         "type": [
-          "number",
-          "null"
-         ]
+         "oneOf": [
+          {
+           "type": "number"
+          },
+          {
+           "$ref": "#/components/schemas/Money"
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "description": "Mediane des valeurs ajustees ; Money pour un parametre money (point 15)."
         },
         "share_adjusted_bp": {
          "type": [
@@ -7086,7 +7260,42 @@
           "null"
          ]
         }
-       }
+       },
+       "allOf": [
+        {
+         "if": {
+          "properties": {
+           "masked": {
+            "const": true
+           }
+          },
+          "required": [
+           "masked"
+          ]
+         },
+         "then": {
+          "properties": {
+           "farms": {
+            "type": "null"
+           },
+           "median": {
+            "type": "null"
+           },
+           "share_adjusted_bp": {
+            "type": "null"
+           }
+          }
+         },
+         "else": {
+          "properties": {
+           "farms": {
+            "type": "integer",
+            "minimum": 5
+           }
+          }
+         }
+        }
+       ]
       }
      },
      "by_farm": {
