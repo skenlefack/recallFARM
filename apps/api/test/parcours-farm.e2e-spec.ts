@@ -1031,6 +1031,9 @@ describe('counter-review: conflit_journal, conflit_entrees, replay without occur
       await adjPost(W.owner, e.id, { type: 'param', code: 'poids_cible', value: 2.5 }).expect(201);
       await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [free.versionId]);
       const locked = await publish(zetaOverlay({ version: '1.0.2' }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge', base: zetaPath() });
+      // Premise: replayed under the new lock, the old adjustment is refused (the value in force is back to the default 2).
+      const probe = await adjPost(W.owner, e.id, { type: 'param', code: 'poids_cible', value: 2.6 }).expect(422);
+      expect(err(probe).details).toMatchObject({ reason: 'verrouille_structure', current_value: 2 });
       await adjPost(W.owner, e.id, { type: 'reminder_off', task: 'pesee' }).expect(201);
       await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [locked.versionId]);
     } finally {
@@ -1104,11 +1107,6 @@ describe('performance of the farm side (measure, review point 7)', () => {
 
 // ---- Upgrade (last: publishes a new version of the global path) ---------------------------------------------------------------------
 
-/** kpi_finals: kept here until migration 036 of DI-PARC-02 (coordinator); a no-op when the column already exists. The switch columns come from migration 034. */
-async function addDiColumns(): Promise<void> {
-  await sql(`ALTER TABLE parcours_enrollments ADD COLUMN IF NOT EXISTS kpi_finals jsonb`);
-}
-
 describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-27)', () => {
   it('review point 9: a suspended or marked newer version is never offered', async () => {
     const e = await enroll(W.stranger, W.S);
@@ -1146,6 +1144,8 @@ describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-
     expect(after.body.orphans).toEqual([]);
     await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'param', code: 'poids_cible', value: 3.5, at: nowIso() }).expect(201);
     // The surcharge was published against 1.0.0 (base_stamp): with 1.1.0 the farm is offered the global alone.
+    const cat = await http.get(`/v1/farms/${W.F}/parcours-catalogue`).set(W.owner.h).expect(200);
+    expect(cat.body.data.find((x: any) => x.ref.code === 'zeta_lot_30j')).toMatchObject({ level: 'global', ref: { version_id: G2.versionId, org_version_id: null } });
     const fe = await enroll(W.owner, W.F, { subject_id: W.batchF, version_id: G2.versionId });
     expect(err(await http.post(`/v1/parcours-enrollments/${fe.id}/upgrade`).set(W.vet.h).send({ version_id: G2.versionId }).expect(403)).details).toMatchObject({ rule: 'PARC-ROLE' });
   });
@@ -1153,7 +1153,6 @@ describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-
 
 describe('kpi_finals and farm impact (x-impact, Q-PARC-BE01-02), imposed sanitary switch (Q-PARC-BE01-07)', () => {
   it('closing writes kpi_finals from the kpi object of the stack; now = mean of the closed enrollments of 12 months', async () => {
-    await addDiColumns();
     const list = await http.get(`/v1/farms/${W.F}/parcours-enrollments?status=en_cours&subject_type=batch`).set(W.owner.h).expect(200);
     const e = list.body.data[0];
     const c = await http.post(`/v1/parcours-enrollments/${e.id}/close`).set(W.owner.h).send({ closed_on: today, reason: 'lot_vendu' }).expect(200);
@@ -1164,7 +1163,6 @@ describe('kpi_finals and farm impact (x-impact, Q-PARC-BE01-02), imposed sanitar
   });
 
   it('imposee_sanitaire: the server switches every open enrollment of an earlier version at publication', async () => {
-    await addDiColumns();
     const e = await enroll(W.stranger, W.S, { version_id: (await sql(`SELECT id FROM parcours_versions WHERE parcours_id = $1 AND status = 'publie'`, [W.G1.parcoursId]))[0].id });
     await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE parcours_id = $1 AND status = 'publie'`, [W.G1.parcoursId]);
     const G3 = await publish(zetaPath({ version: '2.0.0' }), { parcoursId: W.G1.parcoursId, upgrade: 'imposee_sanitaire' });
