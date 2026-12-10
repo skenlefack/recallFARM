@@ -382,9 +382,15 @@ describe('C05 · parametres et budget', () => {
     // un decimal est refuse : le champ reste entier
     await userEvent.clear(within(panel).getByLabelText('XAF · Min'));
     await userEvent.type(within(panel).getByLabelText('XAF · Min'), '1500.5');
-    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_vente_poulet')!.by_currency!.XAF.default).toBe(3500), { timeout: 15_000 });
-    const p = ver('pv-chair-110').content.params!.find((x) => x.code === 'prix_vente_poulet')!;
-    expect(Number.isInteger(p.by_currency!.XAF.min)).toBe(true);
+    // etat final attendu cote serveur : defaut 3 500 et minimum 1 500 (le « .5 » est refuse) ; on attend cet etat, pas un enregistrement intermediaire
+    await waitFor(
+      () => {
+        const x = ver('pv-chair-110').content.params!.find((q) => q.code === 'prix_vente_poulet')!.by_currency!.XAF;
+        expect(x.default).toBe(3500);
+        expect(x.min).toBe(1500);
+      },
+      { timeout: 15_000 },
+    );
     // ajout d'une devise
     await userEvent.type(within(panel).getByLabelText('Code de la devise (ISO 4217)'), 'eur');
     await userEvent.click(within(panel).getByRole('button', { name: /Ajouter une devise/ }));
