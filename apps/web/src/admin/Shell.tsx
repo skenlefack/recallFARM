@@ -29,6 +29,9 @@ import { useAuth } from './auth';
 import { paymentRights } from './pages/Payments';
 import { unreadLabel, unreadLive, useUnreadCount } from './pages/Notifications';
 import { aggregatorRights } from './aggregators/common';
+import { expertRights } from './experts/logic';
+import './experts/i18n';
+import '../org/parcours/i18n';
 import { PageMetaCtx, useOpenAlerts, useOrganisation, useOverdueCount, type PageMeta } from './hooks';
 
 /* ------------------------------------------------------------ header bits */
@@ -412,6 +415,8 @@ export default function AdminShell() {
     { to: '/admin/abonnements', label: 'Abonnements', icon: <IconCard /> },
     ...(paymentRights(me).read ? [{ to: '/admin/paiements', label: t('padm.title'), icon: <IconReceipt /> }] : []),
     ...(aggregatorRights(me).read ? [{ to: '/admin/agregateurs', label: t('agg.nav'), icon: <IconReceipt /> }, { to: '/admin/routage', label: t('route.nav'), icon: <IconReceipt /> }] : []),
+    ...(expertRights(me).read ? [{ to: '/admin/experts', label: t('pexp.nav'), icon: <IconUsers /> }] : []),
+    ...(membership && ['admin', 'veterinaire', 'agent'].includes(membership.role) ? [{ to: '/admin/parcours', label: t('porg.nav'), icon: <IconSliders /> }] : []),
     { to: '/admin/exports', label: 'Exports', icon: <IconDownload /> },
     { to: '/admin/utilisateurs', label: 'Utilisateurs', icon: <IconUsers /> },
   ];
