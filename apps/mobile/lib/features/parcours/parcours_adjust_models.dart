@@ -27,7 +27,6 @@ class SettingItem {
     this.adjusted = false,
     this.lockedBy,
     this.hasRealisation = false,
-    this.nearestWindowEnd,
     this.minDate,
     this.maxDate,
   });
@@ -62,10 +61,9 @@ class SettingItem {
   /// Nom de la Structure qui a verrouillé le réglage (`lockedByOrg`).
   final String? lockedBy;
 
-  /// Date de démarrage : au moins une réalisation existe ; fin de la fenêtre la plus proche. L'écran en déduit le
+  /// Date de démarrage : au moins une réalisation existe L'écran en déduit le
   /// figement par `startDateFreeze` (start_date_rule.dart), une seule règle facile à changer (Q-PARC-21).
   final bool hasRealisation;
-  final String? nearestWindowEnd;
 
   /// Bornes de la date de démarrage (D-17 P-12 : −30 / +90 jours autour de l'origine).
   final String? minDate;
@@ -73,7 +71,14 @@ class SettingItem {
 }
 
 /// Raison pour laquelle la date de démarrage ne bouge plus (D-17 P-12, ENGINES.md §9.4 `start_date` refus `fige`).
-enum StartDateFreeze { none, realisation, windowClosed }
+enum StartDateFreeze { none, realisation }
+
+/// Aperçu fourni par le moteur AVANT de valider une nouvelle date de démarrage : avancer la date peut fermer des
+/// fenêtres encore ouvertes (Q-PARC-21). Libellés des tâches concernées, vide si rien ne ferme.
+class StartDatePreview {
+  const StartDatePreview({this.closingTasks = const []});
+  final List<String> closingTasks;
+}
 
 /// Fenêtre de tâche (avant / après la date prévue, en jours), ajustable dans les bornes du parcours.
 class TaskWindowItem {

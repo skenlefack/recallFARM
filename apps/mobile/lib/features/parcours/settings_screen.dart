@@ -345,6 +345,33 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
     if (date == item.dateValue) return;
     AdjustOutcome out;
     try {
+      // Avancer la date peut fermer des fenêtres ouvertes : on l'annonce AVANT de valider (Q-PARC-21).
+      final preview = await ref.read(parcoursAdjustRepositoryProvider).previewStartDate(widget.batchId, date);
+      if (!mounted) return;
+      if (preview.closingTasks.isNotEmpty) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: RfColors.panel,
+            title: Text(ctx.tr('parcours_date_confirm_title'), style: RfType.title(size: 18, color: RfColors.text)),
+            content: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(ctx.tr('parcours_date_confirm_body', {'date': parcoursDay(date, ctx.lang)}),
+                    style: RfType.body(size: 14, color: RfColors.textMuted, height: 1.4)),
+                const SizedBox(height: 8),
+                for (final t in preview.closingTasks)
+                  Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('• $t', style: RfType.body(size: 14, color: RfColors.text))),
+              ]),
+            ),
+            actionsOverflowDirection: VerticalDirection.down,
+            actions: [
+              PillButton(label: ctx.tr('parcours_date_confirm_ok'), expand: true, onPressed: () => Navigator.of(ctx).pop(true)),
+              PillButton(label: ctx.tr('cancel'), kind: PillKind.outline, bold: false, expand: true, onPressed: () => Navigator.of(ctx).pop(false)),
+            ],
+          ),
+        );
+        if (ok != true || !mounted) return;
+      }
       out = await ref.read(parcoursAdjustRepositoryProvider).setStartDate(widget.batchId, date);
     } catch (_) {
       out = const AdjustOutcome.refused('generic');
@@ -359,11 +386,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
     var access = item.access;
     var freeze = StartDateFreeze.none;
     if (item.kind == SettingKind.date) {
-      freeze = startDateFreeze(
-        hasRealisation: item.hasRealisation,
-        nearestWindowEnd: item.nearestWindowEnd,
-        today: Dates.today(),
-      );
+      freeze = startDateFreeze(hasRealisation: item.hasRealisation);
       if (freeze != StartDateFreeze.none) access = SettingAccess.frozen;
     }
     final valueText = item.kind == SettingKind.date
@@ -379,9 +402,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
             : context.tr('parcours_set_locked_by', {'name': item.lockedBy});
       case SettingAccess.frozen:
         control = _StaticValue(text: valueText, icon: Icons.lock_clock);
-        note = freeze == StartDateFreeze.windowClosed
-            ? context.tr('parcours_set_frozen_window')
-            : context.tr('parcours_set_frozen_realisation');
+        note = context.tr('parcours_set_frozen_realisation');
       case SettingAccess.fixed:
         control = _StaticValue(text: valueText, icon: Icons.lock_outline);
         note = context.tr('parcours_set_fixed');

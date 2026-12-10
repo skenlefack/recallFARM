@@ -55,7 +55,7 @@ const itemVide = SettingItem(
   lockedBy: 'Coop. avicole de Mfou',
 );
 
-SettingItem itemDate({bool hasRealisation = true, String? nearestWindowEnd}) => SettingItem(
+SettingItem itemDate({bool hasRealisation = true}) => SettingItem(
       code: 'start_date',
       label: "Date d'arrivée des poussins",
       kind: SettingKind.date,
@@ -64,7 +64,6 @@ SettingItem itemDate({bool hasRealisation = true, String? nearestWindowEnd}) => 
       minDate: '2026-10-31',
       maxDate: '2027-02-28',
       hasRealisation: hasRealisation,
-      nearestWindowEnd: nearestWindowEnd,
     );
 
 const itemAliment = SettingItem(
@@ -243,6 +242,15 @@ class FakeAdjustRepository implements ParcoursAdjustRepository {
     );
     _emit();
     return const AdjustOutcome.accepted();
+  }
+
+  /// Tâches dont la fenêtre se fermerait avec la date proposée (aperçu du moteur).
+  List<String> closingOnDateChange = const [];
+
+  @override
+  Future<StartDatePreview> previewStartDate(String batchId, String date) async {
+    calls.add('preview:$date');
+    return StartDatePreview(closingTasks: closingOnDateChange);
   }
 
   @override

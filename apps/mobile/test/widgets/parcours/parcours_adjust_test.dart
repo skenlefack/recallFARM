@@ -38,14 +38,13 @@ void main() {
 
   group('règle de figement de la date de démarrage (Q-PARC-21 : une seule fonction)', () {
     test('figée dès la première réalisation', () {
-      expect(startDateFreeze(hasRealisation: true, nearestWindowEnd: '2026-12-20', today: '2026-12-10'), StartDateFreeze.realisation);
+      expect(startDateFreeze(hasRealisation: true), StartDateFreeze.realisation);
     });
-    test('figée dès qu une fenêtre est close (B3), pas le jour de sa fin', () {
-      expect(startDateFreeze(hasRealisation: false, nearestWindowEnd: '2026-12-09', today: '2026-12-10'), StartDateFreeze.windowClosed);
-      expect(startDateFreeze(hasRealisation: false, nearestWindowEnd: '2026-12-10', today: '2026-12-10'), StartDateFreeze.none);
+    test('libre tant qu aucune tâche n est réalisée', () {
+      expect(startDateFreeze(hasRealisation: false), StartDateFreeze.none);
     });
-    test('libre sans réalisation ni fenêtre close', () {
-      expect(startDateFreeze(hasRealisation: false, nearestWindowEnd: null, today: '2026-12-10'), StartDateFreeze.none);
+    test('la clôture d une fenêtre ne fige plus la date (Q-PARC-21 validée) : rien d autre ne peut figer', () {
+      expect(StartDateFreeze.values, [StartDateFreeze.none, StartDateFreeze.realisation]);
     });
   });
 
@@ -187,11 +186,50 @@ void main() {
       expect(find.byIcon(Icons.calendar_today_outlined), findsNothing);
     });
 
-    testWidgets('date de démarrage figée quand une fenêtre est déjà close', (t) async {
-      final repo = FakeAdjustRepository(
-          settings: settingsB03(items: [itemDate(hasRealisation: false, nearestWindowEnd: '2026-12-09')]));
+    testWidgets('fenêtre déjà close sans réalisation : la date reste modifiable', (t) async {
+      final repo = FakeAdjustRepository(settings: settingsB03(items: [itemDate(hasRealisation: false)]));
       await _settings(t, repo);
-      expect(find.text("Ne peut plus changer : le délai d'une tâche est déjà passé."), findsOneWidget);
+      expect(find.byIcon(Icons.calendar_today_outlined), findsOneWidget);
+      expect(find.textContaining('Ne peut plus changer'), findsNothing);
+    });
+
+    testWidgets('avancer la date ferme des fenêtres : annoncé AVANT validation, confirmation, annulation sans effet', (t) async {
+      final repo = FakeAdjustRepository(settings: settingsB03(items: [itemDate(hasRealisation: false)]))
+        ..closingOnDateChange = ['Désinfecter le bâtiment', 'Vaccin Marek'];
+      await _settings(t, repo);
+      Future<void> pick() async {
+        await t.tap(find.byIcon(Icons.calendar_today_outlined));
+        await t.pumpAndSettle();
+        await t.tap(find.text('20').first);
+        await t.pumpAndSettle();
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+      }
+      await pick();
+      expect(find.text('Changer la date de démarrage ?'), findsOneWidget);
+      expect(find.text('• Désinfecter le bâtiment'), findsOneWidget);
+      expect(find.text('• Vaccin Marek'), findsOneWidget);
+      expect(repo.calls.where((c) => c.startsWith('date:')), isEmpty);
+      await t.tap(find.text('Annuler'));
+      await t.pumpAndSettle();
+      expect(repo.calls.where((c) => c.startsWith('date:')), isEmpty);
+      await pick();
+      await t.tap(find.text('Changer la date'));
+      await t.pumpAndSettle();
+      expect(repo.calls.where((c) => c.startsWith('date:')).length, 1);
+    });
+
+    testWidgets('aucune fenêtre ne ferme : pas de confirmation, la date part directement', (t) async {
+      final repo = FakeAdjustRepository(settings: settingsB03(items: [itemDate(hasRealisation: false)]));
+      await _settings(t, repo);
+      await t.tap(find.byIcon(Icons.calendar_today_outlined));
+      await t.pumpAndSettle();
+      await t.tap(find.text('20').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('OK'));
+      await t.pumpAndSettle();
+      expect(find.text('Changer la date de démarrage ?'), findsNothing);
+      expect(repo.calls.where((c) => c.startsWith('date:')).length, 1);
     });
 
     testWidgets('date de démarrage libre : calendrier, bornes écrites, le moteur reçoit la date', (t) async {
@@ -205,7 +243,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('OK'));
       await t.pumpAndSettle();
-      expect(repo.calls.single, startsWith('date:2026-1'));
+      expect(repo.calls.last, startsWith('date:2026-1'));
     });
 
     testWidgets('refus du moteur sur la date : message de la raison', (t) async {
@@ -217,7 +255,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('OK'));
       await t.pumpAndSettle();
-      expect(repo.calls.single, startsWith('date:'));
+      expect(repo.calls.last, startsWith('date:'));
       expect(find.textContaining('Ne peut plus changer'), findsWidgets);
     });
   });

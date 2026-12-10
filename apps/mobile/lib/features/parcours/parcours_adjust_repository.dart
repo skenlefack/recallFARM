@@ -15,6 +15,9 @@ abstract class ParcoursAdjustRepository {
   /// `verrouille_structure`, `non_ajustable`, `type`, `devise`.
   Future<AdjustOutcome> setParam(String batchId, String code, num value);
 
+  /// Aperçu d'un changement de date de démarrage, sans rien enregistrer (contrat en cours chez l'architecte).
+  Future<StartDatePreview> previewStartDate(String batchId, String date);
+
   /// Date de démarrage (YYYY-MM-DD). Refus : `fige`, `hors_bornes`, `non_ajustable`, `jalon`.
   Future<AdjustOutcome> setStartDate(String batchId, String date);
 
@@ -55,6 +58,9 @@ class UnavailableParcoursAdjustRepository implements ParcoursAdjustRepository {
 
   @override
   Future<AdjustOutcome> setParam(String batchId, String code, num value) async => const AdjustOutcome.refused('indisponible');
+
+  @override
+  Future<StartDatePreview> previewStartDate(String batchId, String date) async => const StartDatePreview();
 
   @override
   Future<AdjustOutcome> setStartDate(String batchId, String date) async => const AdjustOutcome.refused('indisponible');
