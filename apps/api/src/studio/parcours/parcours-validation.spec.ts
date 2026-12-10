@@ -389,10 +389,15 @@ describe('surcharge org (§9.3, SEC-PARC-36, 41)', () => {
   it('etape sanitaire rendue non critique ou elargie -> surcharge_refusee (desserrement)', () => {
     const o = overlay((x) => (x.health_steps = [{ code: 's1', disease: 'maladie_m', offset_days: 10, critical: false, window: { before_days: 5, after_days: 5 }, label_key: 'p.s1', sources: ['src_a'], a_valider: true }]));
     const r = run(o, { global: base() });
-    // Fenetre elargie : restauree par la resolution (rejet). Criticite abaissee : restauree par la resolution (moteur v2, B1)
-    // ou, a defaut, refusee par la regle du protocole obligatoire (defense en profondeur) ; jamais acceptee.
-    expect(r.errors.map((e) => [e.path, e.code])).toEqual(expect.arrayContaining([['health_steps.s1.window', 'surcharge_refusee']]));
-    expect(r.errors.some((e) => e.path.endsWith('critical'))).toBe(true);
+    // B1 (resolution v2) : criticite abaissee et fenetre elargie restaurees par la resolution, chacune rejetee
+    // (desserrement) ; le document resolu garde la criticite effective et la fenetre du global.
+    expect(r.errors.map((e) => [e.path, e.code])).toEqual([
+      ['health_steps.s1.critical', 'surcharge_refusee'],
+      ['health_steps.s1.window', 'surcharge_refusee'],
+    ]);
+    const s1 = (r.resolved?.health_steps as Array<Record<string, unknown>>).find((s) => s.code === 's1')!;
+    expect(s1.critical).not.toBe(false);
+    expect(s1.window).toBeUndefined();
     expect(r.markers).toEqual(['health_steps[0]']);
   });
 

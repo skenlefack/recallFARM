@@ -1,9 +1,11 @@
 /**
- * packages/params/vectors/parcours.json (version 1), every group: ENGINES.md §9, D-17 P-1 to P-12, RG-PAR-02, MP-PARC-01.
+ * packages/params/vectors/parcours.json (version 2), every group: ENGINES.md §9, D-17 P-1 to P-12, RG-PAR-02, MP-PARC-01.
  * Same reading rules as the oracle runner (tests/contract/parcours/vectors.contract.test.mjs) and the Dart twin
  * (apps/mobile/test/engines/parcours_test.dart): a divergence fails one of them. Vectors are read, never rewritten.
  */
-import { loadVectors } from './packs-loader';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+import { defaultVectorsDir, loadVectors } from './packs-loader';
 import * as P from './parcours';
 
 /** Vectors are untrusted JSON of a known shape (field `note` of the file). */
@@ -34,7 +36,11 @@ const G_DEFAULT = { doc: 'mini', enrollment: { start_date: '2026-03-01', start_d
 function generate(spec: Json): Json {
   const c = { ...G_DEFAULT, ...spec };
   const doc = docOf(c.doc, c.patch);
-  const adj: Json = P.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day }, c.journal);
+  const adj: Json = P.applyFarmAdjustments(
+    doc,
+    { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day, first_realisation_at: P.firstRealisationAt(c.entries), utc_offset_minutes: c.ctx?.utc_offset_minutes },
+    c.journal,
+  );
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
   return P.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
 }
@@ -44,9 +50,28 @@ const bench = process.env.PARCOURS_BENCH === '1' ? it : it.skip;
 const named =(g: string): [string, Json][] => (V[g] as Json[]).map((c) => [c.name, c]);
 
 describe('parcours.json (shared vectors, TS)', () => {
-  it('version 1, every group read by this file, unique names', () => {
-    expect(V.version).toBe(1);
-    const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health'];
+  it('version 2, every group read by this file, unique names', () => {
+    expect(V.version).toBe(2);
+    const groups = [
+      'structure',
+      'phase',
+      'adjustments',
+      'generation',
+      'reminders',
+      'report',
+      'budget',
+      'targets',
+      'alerts',
+      'resolution',
+      'degree_days',
+      'withdrawal',
+      'anchor',
+      'health',
+      'task_log_id',
+      'business_date',
+      'first_realisation',
+      'remap',
+    ];
     expect(Object.keys(V).sort()).toEqual([...groups, 'fixtures', 'note', 'version'].sort());
     for (const g of groups) {
       expect(V[g].length).toBeGreaterThan(0);
@@ -72,6 +97,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       const r: Json = P.applyFarmAdjustments(docOf(c.doc, c.patch), c.ctx, c.journal);
       subset(r, c.expected ?? {}, n);
       if (c.values) subset(r.values, c.values, `${n} (values)`);
+      if (c.personal_codes) expect(r.personal_tasks.map((t: Json) => t.code)).toEqual(c.personal_codes);
     });
   });
 
@@ -79,7 +105,8 @@ describe('parcours.json (shared vectors, TS)', () => {
     it.each(named('generation'))('%s', (n, c) => {
       const r = generate(c);
       expect(generate(c)).toEqual(r); // idempotence
-      const { occurrences, by_key: byKey, count, ...rest } = c.expected;
+      const { occurrences, by_key: byKey, count, order, ...rest } = c.expected;
+      if (order) expect(r.occurrences.map((o: Json) => o.key)).toEqual(order);
       subset(r, rest, n);
       if (occurrences) {
         expect(r.occurrences.length).toBe(occurrences.length);
@@ -97,7 +124,7 @@ describe('parcours.json (shared vectors, TS)', () => {
   describe('reminders (taskReminders)', () => {
     it.each(named('reminders'))('%s', (n, c) => {
       const g = generate(c.generation);
-      const r: Json = P.taskReminders(g.occurrences, policyOf(c), c.today);
+      const r: Json = P.taskReminders(g.occurrences, policyOf(c), c.today, c.closed_on);
       expect(r.ok).toBe(true);
       expect(r.reminders.length).toBe(c.expected.reminders.length);
       c.expected.reminders.forEach((x: Json, i: number) => subset(r.reminders[i], x, `${n} [${i}]`));
@@ -146,8 +173,13 @@ describe('parcours.json (shared vectors, TS)', () => {
 
   describe('resolution (global + org overlay)', () => {
     it.each(named('resolution'))('%s', (n, c) => {
-      const r: Json = P.resolveParcours(docOf(c.global), c.overlay);
-      const { task_codes: codes, task, step, param, ...rest } = c.expected;
+      const r: Json = P.resolveParcours(docOf(c.global, c.global_patch), c.overlay);
+      const { task_codes: codes, task, step, param, critical_effective: crit, ...rest } = c.expected;
+      for (const [path, want] of Object.entries(crit ?? {})) {
+        const [list, code] = path.split('.');
+        const el = r.doc[list].find((x: Json) => x.code === code);
+        expect([path, list === 'health_steps' ? el.critical !== false : el.critical === true]).toEqual([path, want]);
+      }
       subset(r, rest, n);
       if (codes) expect(r.doc.tasks.map((t: Json) => t.code)).toEqual(codes);
       for (const [k, v] of Object.entries(task ?? {})) subset(r.doc.tasks.find((t: Json) => t.code === k), v as Json, `${n} ${k}`);
@@ -171,6 +203,45 @@ describe('parcours.json (shared vectors, TS)', () => {
       const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases);
       subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, n);
       subset(r.protocol, c.expected.protocol, `${n} protocole`);
+    });
+  });
+
+  describe('task log ids (UUID v5, B4)', () => {
+    it.each(named('task_log_id'))('%s', (_n, c) => {
+      expect(c.namespace ? P.uuidV5(c.namespace, c.name_input) : P.taskLogId(c.enrollment_id, c.log_date)).toBe(c.expected);
+    });
+    it('the namespace is the one of the contract (x-task-log)', () => {
+      const contract = JSON.parse(readFileSync(resolve(defaultVectorsDir(), '../../../docs/contracts/parcours.openapi.json'), 'utf8'));
+      expect(contract['x-task-log'].namespace).toBe(P.TASK_LOG_NAMESPACE);
+    });
+  });
+
+  describe('business date and first realisation', () => {
+    it.each(named('business_date'))('business_date: %s', (_n, c) => {
+      const d = P.businessDate(c.at, c.offset);
+      expect(d === null ? null : P.parcoursDate(d)).toBe(c.expected);
+    });
+    it.each(named('first_realisation'))('first_realisation: %s', (_n, c) => {
+      expect(P.firstRealisationAt(c.entries)).toBe(c.expected);
+    });
+  });
+
+  it('B4: the latest valid entry decides, whatever the row order', () => {
+    const a = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 1')));
+    const b = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 2')));
+    expect(a.occurrences).toEqual(b.occurrences);
+  });
+
+  describe('remap (version switch, point 16)', () => {
+    it.each(named('remap'))('%s', (n, c) => {
+      const oldDoc = docOf(c.old, c.old_patch);
+      const newDoc = docOf(c.new, c.new_patch);
+      const ctx = { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day };
+      const r: Json = P.remapEntries(oldDoc, newDoc, c.enrollment, P.applyFarmAdjustments(oldDoc, ctx, []) as Json, P.applyFarmAdjustments(newDoc, ctx, []) as Json, c.entries, c.switched_at);
+      expect(r.ok).toBe(c.expected.ok);
+      expect(r.orphans).toEqual(c.expected.orphans);
+      expect(r.entries.length).toBe(c.expected.entries.length);
+      c.expected.entries.forEach((e: Json, i: number) => subset(r.entries[i], e, `${n} [${i}]`));
     });
   });
 
