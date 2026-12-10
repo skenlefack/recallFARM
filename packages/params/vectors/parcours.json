@@ -3725,6 +3725,75 @@
    }
   },
   {
+   "name": "point 1 : tache recurrente sans phase ni from_day avec lead_days 2 : premier jour -2 (un defaut a 0 echoue)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-02-27",
+    "start_day": -2
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-02-27"
+   },
+   "patch": {
+    "lead_days": 2,
+    "phases": [
+     {
+      "code": "prep",
+      "from_day": -2,
+      "to_day": -1
+     },
+     {
+      "code": "a",
+      "from_day": 0,
+      "to_day": 3
+     },
+     {
+      "code": "b",
+      "from_day": 4,
+      "to_day": 9
+     }
+    ],
+    "tasks": [
+     {
+      "code": "t",
+      "every_days": 5,
+      "category": "hygiene"
+     }
+    ],
+    "health_steps": [],
+    "budget_lines": [],
+    "alerts": []
+   },
+   "expected": {
+    "day0_date": "2026-03-01",
+    "count": 3,
+    "order": [
+     "t#0",
+     "t#1",
+     "t#2"
+    ],
+    "by_key": {
+     "t#0": {
+      "day": -2,
+      "due_date": "2026-02-27",
+      "phase": "prep"
+     },
+     "t#1": {
+      "day": 3,
+      "due_date": "2026-03-04",
+      "phase": "a"
+     },
+     "t#2": {
+      "day": 8,
+      "due_date": "2026-03-09",
+      "phase": "b"
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
