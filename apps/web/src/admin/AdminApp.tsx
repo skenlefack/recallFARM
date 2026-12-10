@@ -21,6 +21,8 @@ import Payments from './pages/Payments';
 import Subscriptions from './pages/Subscriptions';
 import Users from './pages/Users';
 import { Campaigns, Surveillance } from './pages/V2Pages';
+import Experts from './experts/Experts';
+import OrgParcours from '../org/parcours/OrgParcours';
 import Catalogue, { OpenPack, StudioIndex } from '../studio/Catalogue';
 import Workspace from '../studio/Workspace';
 import { EmptyState } from '../components/ui';
@@ -81,6 +83,8 @@ export default function AdminApp() {
         <Route path="notifications" element={<Notifications />} />
         <Route path="exports" element={<Exports />} />
         <Route path="utilisateurs" element={<Users />} />
+        <Route path="experts" element={<Experts />} />
+        <Route path="parcours" element={<OrgParcours />} />
         <Route path="*" element={<AdminNotFound />} />
       </Route>
     </Routes>

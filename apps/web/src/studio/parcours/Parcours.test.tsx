@@ -5,7 +5,7 @@ import { Route, Routes } from 'react-router';
 import { ApiError, setTransport, type Transport } from '../../api/client';
 import { session } from '../../api/session';
 import { mockTransport } from '../../mocks/server';
-import { mockParcours, resetParcoursMock } from '../../mocks/parcours';
+import { PARCOURS_MOCK_IDS, mockParcours, resetParcoursMock } from '../../mocks/parcours';
 import { renderApp } from '../../test/utils';
 import { expectNoSeriousViolations } from '../../test/a11y';
 import ParcoursRoutes from './index';
@@ -587,7 +587,7 @@ describe('Versions, diff, publication, historique (C07)', () => {
     await userEvent.click(within(dlg).getByRole('button', { name: 'Publier 1.1.0' }));
     await waitFor(() => expect(ver('pv-chair-110').status).toBe('publie'), { timeout: 4000 });
     expect(ver('pv-chair-110').upgrade).toBe('proposee');
-    expect(ver('pv-chair-100').status).toBe('archive');
+    expect(ver(PARCOURS_MOCK_IDS.versionGlobal).status).toBe('archive');
   });
 
   it('publication refusee a l auteur : le bouton n est pas propose', async () => {
@@ -693,22 +693,22 @@ describe('C10 · Structure : derivation et verrous', () => {
   });
 
   it('montre les rejets du moteur quand un verrou desserre le parent', async () => {
-    ver('pv-coop-100').content.param_locks = [{ code: 'age_vente_j', min: 30, max: 60 }];
+    ver(PARCOURS_MOCK_IDS.versionOrg).content.param_locks = [{ code: 'age_vente_j', min: 30, max: 60 }];
     open('u-aicha', '/structure');
     const alert = await screen.findByText('Réglages rejetés par le moteur');
     expect(alert.closest('[role="alert"]')).toHaveTextContent('params.age_vente_j · on ne peut que resserrer');
   });
 
   it('le document d une surcharge ne contient que la surcharge (jamais les parametres du parent)', () => {
-    const doc = ver('pv-coop-100').content;
+    const doc = ver(PARCOURS_MOCK_IDS.versionOrg).content;
     expect(doc.base).toEqual({ code: 'poulet_chair_45j', version_range: '^1.0.0' });
     expect(doc.params).toBeUndefined();
     expect(doc.tasks).toBeUndefined();
   });
 
   it('adapte un parcours de la plateforme : surcharge (meme code, lien conserve) ou copie (nouveau code)', async () => {
-    rec('p-coop').versions.length = 0;
-    mockParcours.recs.splice(mockParcours.recs.indexOf(rec('p-coop')), 1);
+    rec(PARCOURS_MOCK_IDS.parcoursOrg).versions.length = 0;
+    mockParcours.recs.splice(mockParcours.recs.indexOf(rec(PARCOURS_MOCK_IDS.parcoursOrg)), 1);
     open('u-aicha', '/structure');
     await userEvent.click(await screen.findByRole('button', { name: 'Créer le brouillon' }));
     await screen.findByRole('heading', { name: /Informations générales/ });
@@ -743,7 +743,7 @@ describe('API simulee : regles du serveur rejouees', () => {
     const v = await parcoursApi.version('pv-chair-110');
     const stripped = { ...v.content, phases: v.content.phases!.map((p) => ({ ...p, a_valider: false })) };
     await expect(parcoursApi.patch(v.id, { content: stripped, expected_content_hash: v.content_hash })).rejects.toMatchObject({ code: 'PARC-A-VALIDER' });
-    const pub = await parcoursApi.version('pv-chair-100');
+    const pub = await parcoursApi.version(PARCOURS_MOCK_IDS.versionGlobal);
     await expect(parcoursApi.patch(pub.id, { content: pub.content, expected_content_hash: pub.content_hash })).rejects.toMatchObject({ code: 'PARC-IMMUABLE' });
     await expect(parcoursApi.patch(v.id, { content: v.content, expected_content_hash: 'z'.repeat(64) })).rejects.toBeInstanceOf(ApiError);
   });

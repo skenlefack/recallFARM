@@ -24,6 +24,9 @@ import type {
 } from '../api/parcours';
 import { budgetPreview, countToValidate, lockViolations, SECTION_LIST } from '../studio/parcours/model';
 import { ORG_ID, addDays, uid, type MockUser } from './db';
+import { PARCOURS_MOCK_IDS, resetOrgParcoursMock } from './parcoursOrg';
+
+export { PARCOURS_MOCK_IDS };
 
 type HttpErrorCtor = new (status: number, code: string, message: string, fields?: Record<string, string>, details?: Record<string, unknown>) => Error;
 type Ctx = { query: URLSearchParams; body: unknown; user: MockUser | null };
@@ -110,7 +113,9 @@ function chairDoc(version: string, level: 'global' | 'org' = 'global'): Parcours
       { code: 'age_vente_j', type: 'integer', default: 45, min: 35, max: 56, adjustable: true, unit: 'j', label_key: 'param.age_vente', sources: e },
       { code: 'jour_bascule_croissance', type: 'integer', default: 14, min: 10, max: 18, adjustable: false, unit: 'j', label_key: 'param.bascule', sources: ['cobb_guide_2022'] },
       { code: 'mortalite_cible_pct', type: 'decimal', default: 5, min: 2, max: 10, adjustable: true, unit: '%', label_key: 'param.mortalite', sources: e },
-      { code: 'densite_finale', type: 'integer', default: 16, min: 6, max: 14, adjustable: true, unit: '/m²', label_key: 'param.densite', sources: e },
+      { code: 'densite_finale', type: 'decimal', default: version === '1.0.0' ? 10 : 16, min: 6, max: 14, adjustable: true, unit: '/m²', label_key: 'param.densite', sources: e },
+      { code: 'duree_vide_sanitaire_j', type: 'integer', default: 21, min: 14, max: 60, adjustable: true, unit: 'j', label_key: 'param.vide', sources: e },
+      { code: 'delai_retrait_j', type: 'integer', default: 5, min: 5, max: 5, adjustable: false, sanitary: true, unit: 'j', label_key: 'param.retrait', sources: ['omsa_code_6_5'] },
       { code: 'aliment_total_kg', type: 'decimal', default: 4.25, min: 3, max: 6, adjustable: false, unit: 'kg', label_key: 'param.aliment', sources: ['cobb_guide_2022'] },
       { code: 'prix_poussin', type: 'money', by_currency: { XAF: { default: 500, min: 200, max: 1500 } }, adjustable: true, unit: 'unité', label_key: 'param.prix_poussin', sources: ['spc_2022'] },
       { code: 'prix_aliment_kg', type: 'money', by_currency: { XAF: { default: 425, min: 200, max: 900 } }, adjustable: true, unit: 'kg', label_key: 'param.prix_aliment', sources: ['spc_2022'] },
@@ -150,6 +155,8 @@ function chairDoc(version: string, level: 'global' | 'org' = 'global'): Parcours
         'param.bascule': "Jour du passage à l'aliment croissance",
         'param.mortalite': 'Mortalité prévue',
         'param.densite': 'Densité en fin de bande',
+        'param.vide': 'Durée du vide sanitaire',
+        'param.retrait': 'Délai de retrait',
         'param.aliment': 'Aliment par oiseau',
         'param.prix_poussin': "Prix d'un poussin",
         'param.prix_aliment': "Prix de l'aliment",
@@ -179,10 +186,7 @@ function overlayDoc(version: string): ParcoursDocument {
     version,
     level: 'org',
     base: { code: 'poulet_chair_45j', version_range: '^1.0.0' },
-    param_locks: [
-      { code: 'age_vente_j', min: 38, max: 45 },
-      { code: 'densite_finale', min: 6, max: 12 },
-    ],
+    param_locks: [{ code: 'duree_vide_sanitaire_j', adjustable: false, value: 21 }],
   };
 }
 
@@ -251,20 +255,16 @@ function seed() {
   };
   const att = { validator_display: 'Dr Aline Ngono', quality: 'veterinaire' as const, validated_at: ago(24 * 30), content_hash: '' };
   const v100 = chairDoc('1.0.0');
-  const v100v = mkVersion('pv-chair-100', 'p-chair', 'publie', { ...v100, a_valider: false, phases: v100.phases!.map((p) => ({ ...p, a_valider: false })), tasks: v100.tasks!.map((t) => ({ ...t, a_valider: false })), health_steps: v100.health_steps!.map((h) => ({ ...h, a_valider: false })), feeding: v100.feeding!.map((f) => ({ ...f, a_valider: false })), kpis: v100.kpis!.map((k) => ({ ...k, a_valider: false })) }, { published_at: ago(24 * 30), allowed_actions: [] });
+  const v100v = mkVersion(PARCOURS_MOCK_IDS.versionGlobal, PARCOURS_MOCK_IDS.parcoursGlobal, 'publie', { ...v100, a_valider: false, phases: v100.phases!.map((p) => ({ ...p, a_valider: false })), tasks: v100.tasks!.map((t) => ({ ...t, a_valider: false })), health_steps: v100.health_steps!.map((h) => ({ ...h, a_valider: false })), feeding: v100.feeding!.map((f) => ({ ...f, a_valider: false })), kpis: v100.kpis!.map((k) => ({ ...k, a_valider: false })) }, { published_at: ago(24 * 30), allowed_actions: [] });
   v100v.attestation = { ...att, content_hash: v100v.content_hash };
-  const v110 = mkVersion('pv-chair-110', 'p-chair', 'brouillon', chairDoc('1.1.0'), { created_at: ago(48) });
-  add('p-chair', 'poulet_chair_45j', 'volaille', 'global', 'nouveau', [v100v, v110]);
+  const v110 = mkVersion('pv-chair-110', PARCOURS_MOCK_IDS.parcoursGlobal, 'brouillon', chairDoc('1.1.0'), { created_at: ago(48) });
+  add(PARCOURS_MOCK_IDS.parcoursGlobal, 'poulet_chair_45j', 'volaille', 'global', 'nouveau', [v100v, v110]);
   add('p-pondeuse', 'pondeuse_78s', 'volaille', 'global', 'nouveau', [mkVersion('pv-pondeuse-010', 'p-pondeuse', 'en_revision', { ...miniDoc('pondeuse_78s', 'Poule pondeuse 78 semaines', 'volaille', '0.1.0'), a_valider: true, tasks: [{ code: 'controle', day: 7, category: 'suivi', label_key: 'k.controle', sources: ['estimation_marche'], a_valider: true }] })]);
   const local = mkVersion('pv-local-100', 'p-local', 'valide', miniDoc('local_ameliore_84j', 'Poulet local amélioré en 84 jours', 'volaille', '1.0.0'));
   local.attestation = { ...att, content_hash: local.content_hash };
   add('p-local', 'local_ameliore_84j', 'volaille', 'global', 'nouveau', [local]);
-  const coop = mkVersion('pv-coop-100', 'p-coop', 'publie', overlayDoc('1.0.0'), { editors: ['u-aicha'], author_id: 'u-aicha' });
-  coop.content = { ...coop.content, a_valider: false };
-  coop.content_hash = hashOf(coop.content);
-  coop.markers = countToValidate(coop.content);
-  coop.attestation = { ...att, validator_display: null, content_hash: coop.content_hash };
-  add('p-coop', 'poulet_chair_45j', 'volaille', 'org', 'surcharge', [coop]);
+  const coop = mkVersion(PARCOURS_MOCK_IDS.versionOrg, PARCOURS_MOCK_IDS.parcoursOrg, 'brouillon', overlayDoc('1.0.0'), { editors: ['u-aicha'], author_id: 'u-aicha' });
+  add(PARCOURS_MOCK_IDS.parcoursOrg, 'poulet_chair_45j', 'volaille', 'org', 'surcharge', [coop]);
   add('p-repro', 'reproduction_portee', 'canin', 'global', 'nouveau', [mkVersion('pv-repro-010', 'p-repro', 'brouillon', { ...miniDoc('reproduction_portee', 'Élevage canin : reproduction et portée', 'canin', '0.1.0', 'dog'), a_valider: true })]);
   const adulte = mkVersion('pv-adulte-100', 'p-adulte', 'publie', miniDoc('adulte_annuel', "Suivi d'un chien adulte", 'canin', '1.0.0', 'dog'));
   adulte.attestation = { ...att, content_hash: adulte.content_hash };
@@ -282,6 +282,7 @@ seed();
 /** Remet les donnees de demonstration a l'etat initial (tests). */
 export function resetParcoursMock(): void {
   seed();
+  resetOrgParcoursMock();
 }
 export const mockParcours = { recs, history };
 
@@ -574,6 +575,14 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     }
     if (before.has('version') && !after.has('version')) throw E(422, 'PARC-A-VALIDER', 'Seul l’expert efface une marque « à valider ».', { rule: 'marqueur_non_effacable' });
     if (JSON.stringify(dto.content).length > 256 * 1024) throw E(413, 'PARC-TAILLE', 'Le parcours est trop volumineux.');
+    // surcharge : un verrou qui desserre ou inconnu est rejete (ENGINES §9.3) ; le brouillon est enregistre sans lui
+    let rejectedOut: { property: string; reason: 'desserrement' | 'inconnu' | 'verrouillee' }[] = [];
+    if (r.summary.level === 'org' && dto.content.param_locks) {
+      const parent = recs.find((x) => x.summary.level === 'global' && x.summary.code === dto.content.base?.code)?.versions.find((x) => x.status === 'publie');
+      const bad = lockViolations(parent?.content.params ?? [], dto.content.param_locks);
+      rejectedOut = bad.map((x) => ({ property: `param_locks.${x.code}`, reason: x.reason === 'hors_bornes' ? 'desserrement' : x.reason === 'inconnu' ? 'inconnu' : 'verrouillee' }));
+      dto.content = { ...dto.content, param_locks: dto.content.param_locks.filter((l) => !bad.some((x) => x.code === l.code)) };
+    }
     const prev = v.content_hash;
     v.content = dto.content;
     v.content_hash = hashOf(dto.content);
@@ -583,7 +592,8 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     v.updated_at = new Date().toISOString();
     log(v, u, 'editer', 'brouillon', 'brouillon', prev);
     refresh(r);
-    return view(v, r, u);
+    const out = view(v, r, u);
+    return rejectedOut.length && out.resolution ? { ...out, resolution: { ...out.resolution, rejected: rejectedOut } } : out;
   });
 
   on('DELETE', '/studio/parcours-versions/:versionId', ({ user }, p) => {

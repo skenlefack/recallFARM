@@ -7,6 +7,7 @@ import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport,
 import { DEMO_PASSWORD } from './demo';
 import { registerAggregatorRoutes } from './aggregators';
 import { registerParcoursRoutes } from './parcours';
+import { registerOrgParcoursRoutes } from './parcoursOrg';
 import { registerSignupRoutes, signupLogin } from './signup';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
@@ -571,8 +572,10 @@ on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
 /* ------------------------------------------- agregateurs de paiement */
 
 registerAggregatorRoutes(on, HttpError, platformRole);
+registerParcoursRoutes(on, HttpError, platformRole);
 registerSignupRoutes(on, HttpError);
 registerParcoursRoutes(on, HttpError, need);
+registerOrgParcoursRoutes(on, HttpError, platformRole);
 
 /* ----------------------------------------------------- import / export */
 

@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 38 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 39 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 38);
+  assert.equal(OPS.length, 39);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -160,7 +160,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   // Point 15 : un montant n'est jamais un nombre nu.
   assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
   const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
-  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
   assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });
@@ -211,7 +211,10 @@ test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dan
 });
 
 test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minimale', () => {
-  const o = F.paths['/v1/admin/accounts/search'].get;
+  const o = F.paths['/v1/admin/accounts/search'].post;
+  assert.equal(F.paths['/v1/admin/accounts/search'].get, undefined, 'jamais le terme dans l URL');
+  assert.equal((o.parameters ?? []).length, 0, 'aucun parametre de requete');
+  assert.deepEqual(o.requestBody.content['application/json'].schema.required, ['q']);
   assert.deepEqual(o['x-roles'], ['platform_admin']);
   assert.equal(o.responses['200'].content['application/json'].schema.properties.data.maxItems, 10);
   const hit = F.components.schemas.AccountHit;
@@ -251,4 +254,31 @@ test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adap
   assert.deepEqual(V.errors(ok, S('OrgMessagingDto')), []);
   assert.ok(V.errors({ ...ok, limits: { ...ok.limits, external_per_farm_day: 5 } }, S('OrgMessagingDto')).length > 0, 'au-dela de P-12 refuse');
   assert.deepEqual(F.components.schemas.CreateParcoursDto.properties.mode.enum, ['nouveau', 'surcharge', 'copie', 'duplication']);
+});
+
+test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si la cellule atteint 5 fermes', () => {
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', farms: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 300, ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ contributors: 1, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')).length > 0, 'mediane d une seule ferme refusee');
+  assert.deepEqual(V.errors(agg({ contributors: 1, median: null }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ contributors: 6, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ median: null }), S('OrgAdjustmentsView')).length > 0, 'contributors obligatoire');
+  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', masked: false, farms: 12, on_time_bp: 7000, ...c }] });
+  const ind = (i) => ({ kpi: 'marge', kind: 'montant', direction: 'min', evolution: 'amelioration', ...i });
+  assert.ok(V.errors(cell({ indicators: [ind({ contributors: 2, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
+  assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: 2, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ indicators: [], on_time_contributors: 3 }), S('OrgImpactView')).length > 0, 'taux de 3 fermes refuse');
+  assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: 3, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.match(F['x-labels'].contributors, /F6/);
+});
+
+test('ME-PARC-02 : pas des parametres ajustables (step entier, unite mineure pour un montant, defaut 1)', () => {
+  const st = PS.$defs.param.properties.step;
+  assert.equal(st.type, 'integer');
+  assert.equal(st.minimum, 1);
+  assert.equal(st.default, 1);
+  assert.match(F['x-display'].param_step, /unite mineure/);
+  const ex = readJson('packages/params/examples/parcours.poulet_chair_45j.json');
+  assert.equal(ex.params.find((p) => p.code === 'prix_aliment_kg').step, 25);
+  assert.equal(ex.params.find((p) => p.code === 'poids_vente_cible_kg').step, 100, 'decimal : 0,1 kg = 100 milliemes');
 });
