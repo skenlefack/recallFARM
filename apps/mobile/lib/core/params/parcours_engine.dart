@@ -452,7 +452,7 @@ _Analysis _analyse(Object? doc) {
       }
       bool has(String k) => t[k] != null;
       final kinds = ['day', 'day_param', 'every_days'].where(has).length;
-      if (kinds != 1 || (!has('every_days') && (has('from_day') || has('to_day')))) {
+      if (kinds != 1 || (!has('every_days') && (has('from_day') || has('to_day'))) || (has('day_param_offset') && !has('day_param'))) {
         e(at, 'task_schedule');
       } else if (has('day')) {
         final d = t['day'];
@@ -462,11 +462,18 @@ _Analysis _analyse(Object? doc) {
           e('$at.day', 'task_day_outside_phase');
         }
       } else if (has('day_param')) {
+        // Day = value of the parameter + day_param_offset (integer, default 0); every admitted value of the parameter must
+        // give a day of the parcours (and of the phase).
         final dp = t['day_param'];
         final p = dp is String ? info.params[dp] : null;
-        if (p == null || p['type'] != 'integer' || (p['min'] as num) < first || (p['max'] as num) > last) {
+        final Object off = has('day_param_offset') ? t['day_param_offset'] as Object : 0;
+        if (p == null ||
+            p['type'] != 'integer' ||
+            !_isInt(off) ||
+            (p['min'] as num) + (off as num) < first ||
+            (p['max'] as num) + off > last) {
           e('$at.day_param', 'task_day_param_invalid');
-        } else if (phase != null && ((p['min'] as num) < phase.from || (p['max'] as num) > phase.to)) {
+        } else if (phase != null && ((p['min'] as num) + off < phase.from || (p['max'] as num) + off > phase.to)) {
           e('$at.day_param', 'task_day_outside_phase');
         }
       } else {
@@ -533,7 +540,21 @@ _Analysis _analyse(Object? doc) {
       info.codes.add(code as String);
       if (!_isSnake(s['disease'])) e('$at.disease', 'step_disease_invalid');
       final o = s['offset_days'];
-      if (!_isInt(o) || (o as num) < first || o > last) e('$at.offset_days', 'step_offset_invalid');
+      if (s['day_param'] != null) {
+        final dp = s['day_param'];
+        final sp = dp is String ? info.params[dp] : null;
+        final Object soff = s['day_param_offset'] ?? 0;
+        if (o != null ||
+            sp == null ||
+            sp['type'] != 'integer' ||
+            !_isInt(soff) ||
+            (sp['min'] as num) + (soff as num) < first ||
+            (sp['max'] as num) + soff > last) {
+          e('$at.day_param', 'step_day_param_invalid');
+        }
+      } else if (s['day_param_offset'] != null || !_isInt(o) || (o as num) < first || o > last) {
+        e('$at.offset_days', 'step_offset_invalid');
+      }
       if (s['window'] != null && !_windowOk(s['window'])) e('$at.window', 'step_window_invalid');
     }
   }
@@ -897,6 +918,20 @@ Map? _phaseAt(Map doc, int d) {
   return null;
 }
 
+/// Day value of an integer parameter: the adjusted value when it is an integer in [min, max] of the parameter, else its
+/// default (ENGINES §9.6 parity decision, SEC-PARC-28: a forged local value is ignored).
+int _paramDay(Map doc, Object? code, Map values) {
+  final p = (doc['params'] as List).firstWhere((x) => (x as Map)['code'] == code) as Map;
+  final v = values[code];
+  return _int(_isInt(v) && (v as num) >= (p['min'] as num) && v <= (p['max'] as num) ? v : p['default']);
+}
+
+/// `day_param_offset` of a task or a step (integer, default 0).
+int _dayOffset(Map x) => _isInt(x['day_param_offset']) ? _int(x['day_param_offset']) : 0;
+
+/// Day of a health step: `offset_days`, or parameter value + `day_param_offset`.
+int _stepDay(Map doc, Map s, Map values) => _truthy(s['day_param']) ? _paramDay(doc, s['day_param'], values) + _dayOffset(s) : _int(s['offset_days']);
+
 /// Keys of an occurrence (§9.6 point 7), in output order; the first 13 are always present (`category` when the source
 /// declares one).
 const List<String> _occKeys = [
@@ -1153,7 +1188,7 @@ abstract final class ParcoursEngine {
             restore(r, gi, 'every_days');
             reject('$listName.$code.every_days', 'desserrement');
           }
-          for (final f in const ['day', 'day_param', 'offset_days', 'from_day', 'to_day']) {
+          for (final f in const ['day', 'day_param', 'day_param_offset', 'offset_days', 'from_day', 'to_day']) {
             if (_canon(_g(r, f)) == _canon(_g(gi, f))) continue;
             final pf = ov.containsKey('$listName.$f') ? ov['$listName.$f'] : pol(f);
             if (pf is Map && pf['policy'] == 'bornee') continue;
@@ -1768,12 +1803,7 @@ abstract final class ParcoursEngine {
         if (_isInt(t['day'])) {
           days = [(_int(t['day']), 0)];
         } else if (_truthy(t['day_param'])) {
-          final adjusted = aValues[t['day_param']];
-          final p = (d['params'] as List).firstWhere((p) => p['code'] == t['day_param']) as Map;
-          // ENGINES §9.6 (parity decision, SEC-PARC-28): a non-integer value or one outside [min, max] (forged local base)
-          // is ignored, the parameter default applies.
-          final ok = _isInt(adjusted) && (adjusted as num) >= (p['min'] as num) && adjusted <= (p['max'] as num);
-          days = [(_int(ok ? adjusted : p['default']), 0)];
+          days = [(_paramDay(d, t['day_param'], aValues) + _dayOffset(t), 0)];
         } else {
           days = range(t['from_day'] ?? (ph != null ? ph['from_day'] : -lead), t['to_day'] ?? (ph != null ? ph['to_day'] : last),
               t['every_days']);
@@ -1801,7 +1831,7 @@ abstract final class ParcoursEngine {
         push(
             s['code'],
             'soin',
-            [(_int(s['offset_days']), 0)],
+            [(_stepDay(d, s, aValues), 0)],
             s['window'],
             _Extra(
                 critical: s['critical'] != false || mandatory.contains(s['disease']),
@@ -2053,7 +2083,13 @@ abstract final class ParcoursEngine {
     final j = journal is List ? journal : const [];
     final a1 = applyFarmAdjustments(doc, ctx, j);
     if (a1['ok'] != true) return a1;
-    final entry = <String, dynamic>{...(candidate is Map ? candidate.cast<String, dynamic>() : const {}), 'id': '__apercu', 'type': 'start_date'};
+    final entry = <String, dynamic>{
+      if (candidate is Map)
+        for (final e in candidate.entries)
+          if (e.key is String) e.key as String: e.value,
+      'id': '__apercu',
+      'type': 'start_date',
+    };
     final a2 = applyFarmAdjustments(doc, ctx, [...j, entry]);
     for (final r in (a2['rejected'] as List).cast<Map>()) {
       if (r['id'] == '__apercu') return {'ok': true, 'accepted': false, 'reason': r['reason'], 'closing': const []};
@@ -2081,7 +2117,7 @@ abstract final class ParcoursEngine {
   }
 
   /// §9.7 Health steps as a `vaccination_protocol` for the reminder engine (§2), reference = start date (day 0).
-  static Map<String, dynamic> healthProtocol(Object? doc, Object? diseases, [Object? closedSteps]) {
+  static Map<String, dynamic> healthProtocol(Object? doc, Object? diseases, [Object? closedSteps, Object? values]) {
     if (!_valid(doc)) return _fail('invalid_parcours');
     final d = doc as Map;
     final known = diseases is List ? diseases : null;
@@ -2101,7 +2137,8 @@ abstract final class ParcoursEngine {
       steps.add({
         'code': s['code'],
         'disease': s['disease'],
-        'offset_days': s['offset_days'],
+        // A step following a parameter: day = adjusted value (integer in [min, max], else default) + day_param_offset.
+        if (_truthy(s['day_param'])) 'offset_days': _stepDay(d, s, values is Map ? values : const {}) else if (s.containsKey('offset_days')) 'offset_days': s['offset_days'],
         for (final k in const ['route', 'withdrawal_meat_days', 'withdrawal_eggs_days', 'withdrawal_milk_days'])
           if (s.containsKey(k)) k: s[k],
       });

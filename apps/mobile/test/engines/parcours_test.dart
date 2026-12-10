@@ -267,7 +267,7 @@ void main() {
     }
     for (final c in cases('health')) {
       test('health: ${c['name']}', () {
-        final r = ParcoursEngine.healthProtocol(docOf(c['doc'] as String, c['patch']), c['diseases'], c['closed_steps']);
+        final r = ParcoursEngine.healthProtocol(docOf(c['doc'] as String, c['patch']), c['diseases'], c['closed_steps'], c['values']);
         final e = c['expected'] as Map;
         subset(r, {'ok': e['ok'], 'ignored': e['ignored']}, c['name'] as String);
         subset(r['protocol'], e['protocol'], '${c['name']} protocol');
@@ -328,6 +328,15 @@ void main() {
             c['expected']);
       });
     }
+  });
+
+  test('previewStartDate: a candidate with a non-text key is read without it (no cast error)', () {
+    const ctx = {'currency': 'XAF', 'start_date': '2026-03-01'};
+    final plain = ParcoursEngine.previewStartDate(docOf('mini'), ctx, const [], {'date': '2026-03-03', 'at': '2026-03-01T08:00:00Z'});
+    final odd = ParcoursEngine.previewStartDate(docOf('mini'), ctx, const [], <Object?, Object?>{1: 'x', null: 2, 'date': '2026-03-03', 'at': '2026-03-01T08:00:00Z'});
+    expect(plain['ok'], true);
+    expect(odd, plain);
+    expect(ParcoursEngine.previewStartDate(docOf('mini'), ctx, const [], 'x')['reason'], 'type');
   });
 
   group('business date of an instant (country offset) and first realisation', () {
@@ -887,7 +896,7 @@ Object? _runCase(String fn, List args) {
     case 'alertsOn':
       return ParcoursEngine.alertsOn(at(0), at(1), at(2), at(3));
     case 'healthProtocol':
-      return ParcoursEngine.healthProtocol(at(0), at(1), at(2));
+      return ParcoursEngine.healthProtocol(at(0), at(1), at(2), at(3));
     case 'previewStartDate':
       return ParcoursEngine.previewStartDate(at(0), at(1), at(2), at(3));
     case 'startFromTarget':
