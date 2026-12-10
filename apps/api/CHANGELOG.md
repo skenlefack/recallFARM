@@ -10,6 +10,33 @@
   (formulaire farm_baseline), apport ferme. Module livestock/parcours (README).
 - **Synchro** (exception Q-PARC-11) : parcours_enrollments, parcours_adjustments, parcours_task_logs, farm_baselines en push et pull.
 - Tests : livestock/parcours/parcours-rules.spec.ts, test/parcours-farm.e2e-spec.ts.
+## Non publie — P2 Parcours, MP-PARC-01 (branche feat/P2-parcours-MP01)
+
+### Ajoute
+- **Moteur des parcours d'elevage** `src/params/engine/parcours.ts` (ENGINES.md §9, D-17 P-1 a P-13, ADR-023, contrats v2 :
+  B1 a B5, points 1 a 16, etat `retire`) : fonctions pures sans espece ni pays, jumelles du moteur Dart (RG-PAR-02).
+  Tests : `parcours.spec.ts` (tous les groupes de `vectors/parcours.json` v2), `parcours.branches.spec.ts` (100 % des
+  branches), `test/parcours/differential.test.mjs` (moteur = oracle de l'architecte sur 3 x 2 000 documents mutes).
+  `loadVectors` accepte `parcours`. Documentation : `src/params/README.md`.
+### Corrige (revue de MP-PARC-01)
+- Generation defensive : une serie illisible d'un etat ajuste forge (pas hors 1..365, bornes non entieres) ne boucle
+  plus et ne produit aucune occurrence ; une valeur de jour ajustee non entiere reprend le defaut du parametre ; les
+  series sont bornees au parcours sans changer les cles (rang dans la serie entiere).
+- Tests ajoutes : rappel coupe sur une tache critique (refus du journal et rappel `app` garde a la generation), retrait
+  apres deux realisations (la seconde est ecartee). `remapEntries` documente le sort des entrees orphelines.
+### Modifie (spec corrigee, main 3df98c6c)
+- Date de demarrage figee sur la fenetre EFFECTIVE de chaque occurrence (B1 : generation elle-meme, jalons et taches
+  personnelles retirees compris) ; instant d'effet `max(at, received_at)` et refus `antidate` (A6) ; ordre ecrit de
+  `adjusted.tasks` (A1) ; `quantity: null` = absent (A2) ; limite controlee au retour d'un retrait (A5) ; surcharge sans
+  desserrement temporel d'un element protege (S6) ; lecture defensive de l'etat ajuste et de la politique de suivi
+  (cle absente = moment ignore, `grave: null`) ; `remapEntries` rend `orphan_entries`. Nouveau test
+  `parcours.corpus.spec.ts` : les 600 cas de `vectors/parcours-corpus.json` rejoues contre `result`.
+### Modifie (D-17 P-14, main 80385f08)
+- Date de demarrage modifiable tant qu'aucune realisation : les deplacements sont des evenements dates
+  (`max(at, received_at)`, `start_events`, `start_origin`) appliques dans l'ordre avec les changements de fenetre, seulement
+  aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
+  (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
+  closed_steps)` ecarte les etapes closes (`close`).
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
