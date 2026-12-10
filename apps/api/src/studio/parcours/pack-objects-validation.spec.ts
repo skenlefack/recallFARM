@@ -32,7 +32,10 @@ const pcodes = (p: unknown, level = 'global', upper: unknown = null) => taskTrac
 
 describe('task_tracking_policy : forme et quotas D-17 P-12', () => {
   it('politique nominale acceptee a chaque niveau permis ; filiere et ferme refusees', () => {
-    for (const level of ['global', 'pays', 'org']) expect(taskTrackingPolicyIssues(policy(), level)).toEqual([]);
+    for (const level of ['global', 'pays']) expect(taskTrackingPolicyIssues(policy(), level)).toEqual([]);
+    expect(taskTrackingPolicyIssues(policy(), 'org', policy())).toEqual([]);
+    // Niveau org sans politique superieure : erreur, jamais de saut silencieux des regles SEC-PARC-37.
+    expect(taskTrackingPolicyIssues(policy(), 'org').map((i) => [i.path, i.code])).toEqual([['', 'politique_superieure_absente']]);
     for (const level of ['filiere', 'ferme']) expect(pcodes(policy(), level)).toEqual(['politique_suivi_invalide']);
   });
 
@@ -80,8 +83,29 @@ describe('task_tracking_policy : niveau org contre le niveau superieur (SEC-PARC
     ['ouverture plus tardive', (p: Obj) => (p.reminders.before_open_days = 0)],
     ['escalade retiree', (p: Obj) => delete p.reminders.escalation],
     ['moins de relances', (p: Obj) => (p.limits.max_relances_per_task = 2)],
+    ['escalade plus tardive', (p: Obj) => (p.reminders.escalation.after_close_days = 4)],
+    ['escalade reservee aux critiques', (p: Obj) => (p.reminders.escalation.critical_only = true)],
+    ['destinataire d escalade retire', (p: Obj) => (p.reminders.escalation.to = ['veterinaire'])],
+    ['quota externe a 0 (critiques sans rappel externe)', (p: Obj) => (p.limits.external_per_farm_day = 0)],
+    ['heures calmes plus larges que 20 h - 7 h', (p: Obj) => (p.limits.quiet_hours = { from: '00:01', to: '23:59' })],
+    ['heures calmes commencant plus tot', (p: Obj) => (p.limits.quiet_hours = { from: '19:59', to: '07:00' })],
+    ['heures calmes finissant plus tard', (p: Obj) => (p.limits.quiet_hours = { from: '20:00', to: '07:01' })],
   ])('%s -> rappel_affaibli', (_n, f) => {
-    expect(org(f)).toEqual(['rappel_affaibli']);
+    const upperOpen = mutate((p) => (p.reminders.escalation.critical_only = false) && (p.reminders.escalation.to = ['organisation', 'veterinaire']));
+    const f2 = (p: Obj) => {
+      p.reminders.escalation.critical_only = false;
+      p.reminders.escalation.to = ['organisation', 'veterinaire'];
+      f(p);
+    };
+    expect(pcodes(mutate(f2), 'org', upperOpen)).toEqual(['rappel_affaibli']);
+  });
+  it('resserrer vers plus d information est accepte : escalade plus tot, plus de destinataires, heures calmes dans 20 h - 7 h, 1 SMS', () => {
+    expect(org((p) => (p.reminders.escalation.after_close_days = 2) && (p.reminders.escalation.to = ['organisation', 'veterinaire']))).toEqual([]);
+    expect(org((p) => (p.reminders.escalation.critical_only = false))).toEqual([]);
+    expect(org((p) => (p.limits.quiet_hours = { from: '21:00', to: '06:00' }))).toEqual([]);
+    expect(org((p) => (p.limits.quiet_hours = { from: '20:00', to: '07:00' }))).toEqual([]);
+    expect(org((p) => (p.limits.external_per_farm_day = 1))).toEqual([]);
+    expect(pcodes(mutate((p) => (p.limits.external_per_farm_day = 0)), 'org', mutate((p) => (p.limits.external_per_farm_day = 0)))).toEqual([]);
   });
   it('quota releve au-dessus du niveau superieur -> quota_invalide', () => {
     const lowUpper = mutate((p) => (p.limits.external_per_farm_day = 1) && (p.limits.max_personal_tasks = 10));

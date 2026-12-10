@@ -6,7 +6,7 @@
 import { readFileSync } from 'fs';
 import { PackDoc } from '../../params/engine/types';
 import { unsupportedKeywords } from './json-schema';
-import { parcoursLimitIssues, parcoursMarkers, parcoursSchemaPath, PARCOURS_LIMITS, ParcoursStack, validateParcours, ParcoursValidationInput } from './parcours-validation';
+import { parcoursLimitIssues, parcoursMarkers, removedMarkers, parcoursSchemaPath, PARCOURS_LIMITS, ParcoursStack, validateParcours, ParcoursValidationInput } from './parcours-validation';
 import { canonicalJson } from '../../common/keys.service';
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- documents mutated by the tests
@@ -111,7 +111,30 @@ describe('SEC-PARC-20 : limites aux bornes n et n + 1', () => {
   it(`texte de ${PARCOURS_LIMITS.text_chars} caracteres accepte, ${PARCOURS_LIMITS.text_chars + 1} refuse`, () => {
     const at = (n: number) => withDoc((d) => (d.i18n.fr['p.titre'] = 'a'.repeat(n)));
     expect(codes(at(2000))).toEqual([]);
-    expect(codes(at(2001))).toContain('texte_trop_long');
+    // Fatal : rien d'autre n'est lu (ni motif du schema, ni recherche de donnees personnelles).
+    expect(run(at(2001)).errors.map((e) => [e.path, e.code])).toEqual([['i18n.fr.p.titre', 'texte_trop_long']]);
+    const key = withDoc((d) => (d.override['k'.repeat(2001)] = { policy: 'libre' }));
+    expect(run(key).errors.map((e) => [e.path, e.code])).toEqual([['override', 'texte_trop_long']]);
+  });
+
+  it('ReDoS (revue B1) : texte de 250 000 caracteres termine par @ refuse en moins de 200 ms', () => {
+    for (const where of ['i18n', 'source'] as const) {
+      const d = withDoc((x) => (where === 'i18n' ? (x.i18n.fr['p.t1'] = `${'a'.repeat(250_000)}@`) : (x.sources[0].note = `${'a'.repeat(250_000)}@`)));
+      const t0 = process.hrtime.bigint();
+      const r = run(d);
+      const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+      expect(r.errors.map((e) => e.code)).toEqual(['texte_trop_long']);
+      expect(ms).toBeLessThan(200);
+    }
+  });
+
+  it('recherche de donnees personnelles lineaire : 2 000 caracteres hostiles en moins de 50 ms', () => {
+    for (const text of [`${'a'.repeat(1999)}@`, `${'a@'.repeat(1000)}`, `${'1 '.repeat(1000)}`, `${'a.'.repeat(1000)}`]) {
+      const d = withDoc((x) => (x.i18n.fr['p.t1'] = text));
+      const t0 = process.hrtime.bigint();
+      run(d);
+      expect(Number(process.hrtime.bigint() - t0) / 1e6).toBeLessThan(50);
+    }
   });
 
   const nest = (depth: number): Obj => {
@@ -129,16 +152,24 @@ describe('SEC-PARC-20 : limites aux bornes n et n + 1', () => {
   });
 
   it('contenu canonique de 256 Kio accepte, 256 Kio + 1 octet refuse', () => {
+    // Bourrage en textes de 2 000 caracteres au plus (un texte plus long serait refuse avant la taille).
     const padded = (bytes: number) => {
       const d = base();
-      d.override.pad = '';
-      const empty = Buffer.byteLength(canonicalJson(d), 'utf8');
-      d.override.pad = 'a'.repeat(bytes - empty);
-      expect(Buffer.byteLength(canonicalJson(d), 'utf8')).toBe(bytes);
+      d.override.pad = [] as string[];
+      const size = () => Buffer.byteLength(canonicalJson(d), 'utf8');
+      while (size() < bytes) {
+        const room = bytes - size() - (d.override.pad.length ? 3 : 2);
+        if (room < 1) {
+          d.override.pad[d.override.pad.length - 1] = d.override.pad[d.override.pad.length - 1].slice(0, -2);
+          continue;
+        }
+        d.override.pad.push('a'.repeat(Math.min(PARCOURS_LIMITS.text_chars, room)));
+      }
+      expect(size()).toBe(bytes);
       return d;
     };
     expect(parcoursLimitIssues(padded(PARCOURS_LIMITS.canonical_bytes)).fatal).toEqual([]);
-    expect(codes(padded(PARCOURS_LIMITS.canonical_bytes + 1))).toEqual(['taille']);
+    expect(run(padded(PARCOURS_LIMITS.canonical_bytes + 1)).errors.map((e) => [e.path, e.code])).toEqual([['', 'taille']]);
   });
 
   it('nombre non fini refuse (fatal)', () => {
@@ -159,24 +190,25 @@ describe('SEC-PARC-20 : limites aux bornes n et n + 1', () => {
   ])('%s : %i accepte, un de plus refuse', (_name, n, fill) => {
     const at = (k: number) => withDoc((d) => fill(d, k));
     expect(codes(at(n as number))).toEqual([]);
-    expect(codes(at((n as number) + 1)).length).toBeGreaterThan(0);
+    const pair = { tasks: 'tasks_invalid', health_steps: 'health_steps_invalid', params: 'params_invalid', phases: 'phases_invalid' }[_name as string];
+    expect(run(at((n as number) + 1)).errors.map((e) => [e.path, e.code])).toEqual(pair ? [[_name, 'schema'], [_name, pair]] : [[_name, 'schema']]);
   });
 
   it('duree 3 650 jours acceptee, 3 651 refusee', () => {
     const at = (n: number) => withDoc((d) => (d.phases[1].to_day = n - 1) && (d.duration_days = n));
     expect(codes(at(3650))).toEqual([]);
-    expect(codes(at(3651))).toEqual(expect.arrayContaining(['schema', 'duration_invalid']));
+    expect(run(at(3651)).errors.map((e) => [e.path, e.code])).toEqual([['duration_days', 'schema'], ['phases[1].to_day', 'schema'], ['duration_days', 'duration_invalid'], ['phases[1]', 'phase_bounds']]);
   });
 
   it('date de demarrage (D-17 P-12) : 30 / 90 acceptes, 31 et 91 refuses', () => {
     const at = (b: number, a: number) => withDoc((d) => (d.start_date_adjust = { max_days_before: b, max_days_after: a }));
     expect(codes(at(30, 90))).toEqual([]);
-    expect(codes(at(31, 90))).toEqual(expect.arrayContaining(['schema', 'start_adjust_invalid']));
-    expect(codes(at(30, 91))).toEqual(expect.arrayContaining(['schema', 'start_adjust_invalid']));
+    expect(run(at(31, 90)).errors.map((e) => [e.path, e.code])).toEqual([['start_date_adjust.max_days_before', 'schema'], ['start_date_adjust', 'start_adjust_invalid']]);
+    expect(run(at(30, 91)).errors.map((e) => [e.path, e.code])).toEqual([['start_date_adjust.max_days_after', 'schema'], ['start_date_adjust', 'start_adjust_invalid']]);
   });
 
   it('montant flottant refuse (unite mineure entiere)', () => {
-    expect(codes(withDoc((d) => (d.params[0].by_currency.AAA.default = 100.5)))).toContain('schema');
+    expect(run(withDoc((d) => (d.params[0].by_currency.AAA.default = 100.5))).errors.map((e) => [e.path, e.code])).toEqual([['params[0].by_currency.AAA.default', 'schema'], ['params[0]', 'param_money']]);
   });
 });
 
@@ -257,16 +289,53 @@ describe('sources (P-5, SEC-PARC-22, 36)', () => {
 
 describe('SEC-PARC-23, 24 : marques a_valider', () => {
   const marked = () => withDoc((d) => (d.a_valider = true) && (d.tasks[0].a_valider = true) && (d.health_steps[1].a_valider = true));
-  it('listees ; bloquantes seulement pour la validation et la publication', () => {
+  const known = new Set<string>();
+  it('listees avec liste et code ; bloquantes seulement pour la validation et la publication', () => {
     expect(parcoursMarkers(marked())).toEqual(['', 'tasks[0]', 'health_steps[1]']);
     expect(parcoursMarkers(null)).toEqual([]);
+    expect(run(marked()).marked).toEqual([
+      { path: '', list: null, code: null },
+      { path: 'tasks[0]', list: 'tasks', code: 't1' },
+      { path: 'health_steps[1]', list: 'health_steps', code: 's2' },
+    ]);
     expect(codes(marked())).toEqual([]);
     expect(validateParcours({ doc: marked(), purpose: 'soumission', stacks: stacks() }).errors).toEqual([]);
     for (const purpose of ['validation', 'publication'] as const) {
-      const r = validateParcours({ doc: marked(), purpose, stacks: stacks() });
+      const r = validateParcours({ doc: marked(), purpose, stacks: stacks(), knownParcours: known });
       expect(r.errors.map((e) => [e.path, e.code])).toEqual([['', 'a_valider'], ['tasks[0]', 'a_valider'], ['health_steps[1]', 'a_valider']]);
     }
-    expect(validateParcours({ doc: base(), purpose: 'publication', stacks: stacks() }).errors).toEqual([]);
+    expect(validateParcours({ doc: base(), purpose: 'publication', stacks: stacks(), knownParcours: known }).errors).toEqual([]);
+  });
+
+  it('validation et publication exigent la liste des parcours connus ; toute validation exige une pile', () => {
+    for (const purpose of ['validation', 'publication'] as const) {
+      expect(validateParcours({ doc: base(), purpose, stacks: stacks() }).errors.map((e) => [e.path, e.code])).toEqual([['', 'parcours_connus_absents']]);
+    }
+    expect(validateParcours({ doc: base(), purpose: 'brouillon', stacks: [] }).errors.map((e) => [e.path, e.code])).toEqual([['', 'pile_absente']]);
+  });
+
+  it('removedMarkers : marque levee comparee par code, jamais par index', () => {
+    const prev = marked();
+    // Rien de leve : identique, ou reordonne.
+    expect(removedMarkers(prev, marked())).toEqual([]);
+    const reordered = marked();
+    reordered.health_steps.reverse();
+    expect(removedMarkers(prev, reordered)).toEqual([]);
+    // Marque levee sur un element garde : signalee par liste et code, meme apres reordonnancement.
+    const lifted = marked();
+    lifted.health_steps.reverse();
+    delete lifted.health_steps[0].a_valider;
+    expect(removedMarkers(prev, lifted)).toEqual([{ path: 'health_steps[1]', list: 'health_steps', code: 's2' }]);
+    // Marque du document levee ; element supprime : pas une marque levee (c est une edition).
+    const docLifted = marked();
+    docLifted.a_valider = false;
+    docLifted.tasks = [];
+    expect(removedMarkers(prev, docLifted)).toEqual([{ path: '', list: null, code: null }]);
+    // Valeurs illisibles : aucune exception ; element marque sans code compare par rang.
+    expect(removedMarkers(null, prev)).toEqual([]);
+    expect(removedMarkers(prev, null).map((m) => m.path)).toEqual(['']);
+    const nocode = withDoc((d) => (d.tasks = [{ a_valider: true }]));
+    expect(removedMarkers(nocode, withDoc((d) => (d.tasks = [{}])))).toEqual([{ path: 'tasks[0]', list: 'tasks', code: null }]);
   });
 });
 

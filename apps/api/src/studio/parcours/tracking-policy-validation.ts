@@ -10,7 +10,17 @@ import type { ParcoursCheck } from './parcours-validation';
 /** Levels of a task tracking policy (never filiere nor farm, ADR-023 point 9). */
 export const TRACKING_POLICY_LEVELS: readonly string[] = ['global', 'pays', 'org'];
 /** D-17 P-12 ceilings (also the maxima of the contract schema). */
-export const TRACKING_QUOTAS = { external_per_farm_day: 2, max_relances_per_task: 3, max_personal_tasks: 200 } as const;
+export const TRACKING_QUOTAS = { external_per_farm_day: 2, max_relances_per_task: 3, max_personal_tasks: 200, quiet_hours: { from: '20:00', to: '07:00' } } as const;
+
+const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+/** Minute [m] in the quiet range [from, to[ (wrapping over midnight when from > to). */
+const inQuiet = (m: number, from: number, to: number): boolean => (from < to ? m >= from && m < to : m >= from || m < to);
+/** Every quiet minute of [a] is a quiet minute of [b] (1 440 checks). */
+function quietWithin(aFrom: string, aTo: string, bFrom: string, bTo: string): boolean {
+  const [af, at2, bf, bt] = [aFrom, aTo, bFrom, bTo].map(minutes);
+  for (let m = 0; m < 1440; m++) if (inQuiet(m, af, at2) && !inQuiet(m, bf, bt)) return false;
+  return true;
+}
 const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre'];
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SNAKE = /^[a-z0-9_]{1,50}$/;
@@ -94,6 +104,9 @@ export function taskTrackingPolicyIssues(obj: unknown, level: string, upper: unk
     }
   }
 
+  if (level === 'org' && !isObj(upper)) {
+    bad('', 'politique du niveau superieur absente : une politique de Structure ne peut pas etre controlee seule (SEC-PARC-37)', 'politique_superieure_absente');
+  }
   if (level === 'org' && isObj(upper) && rem && lim) {
     const ur = isObj(upper.reminders) ? upper.reminders : {};
     const ul = isObj(upper.limits) ? upper.limits : {};
@@ -104,12 +117,29 @@ export function taskTrackingPolicyIssues(obj: unknown, level: string, upper: unk
       else if (rem.after_close_days > ur.after_close_days) rarer('reminders.after_close_days', 'relance de retard plus tardive');
     }
     if (isInt(ur.before_open_days) && isInt(rem.before_open_days) && rem.before_open_days < ur.before_open_days) rarer('reminders.before_open_days', 'rappel avant ouverture plus tardif');
-    if (isObj(ur.escalation) && !own(rem, 'escalation')) rarer('reminders.escalation', 'escalade supprimee');
+    const ue = isObj(ur.escalation) ? ur.escalation : null;
+    const oe = isObj(rem.escalation) ? rem.escalation : null;
+    if (ue && !own(rem, 'escalation')) rarer('reminders.escalation', 'escalade supprimee');
+    if (ue && oe) {
+      if (isInt(ue.after_close_days) && isInt(oe.after_close_days) && oe.after_close_days > ue.after_close_days) rarer('reminders.escalation.after_close_days', 'escalade plus tardive');
+      if (ue.critical_only === false && oe.critical_only === true) rarer('reminders.escalation.critical_only', 'escalade reservee aux taches critiques');
+      const lost = (Array.isArray(ue.to) ? ue.to : []).filter((t) => !(Array.isArray(oe.to) && oe.to.includes(t)));
+      if (lost.length) rarer('reminders.escalation.to', `destinataire retire : ${lost.join(', ')}`);
+    }
     if (isInt(ul.max_relances_per_task) && isInt(lim.max_relances_per_task) && lim.max_relances_per_task < ul.max_relances_per_task) {
       rarer('limits.max_relances_per_task', 'moins de relances que le niveau superieur');
     }
+    // Plus d'information pour les taches critiques, jamais moins (decision orchestrateur, Q-PARC-MP03-04) : un quota externe
+    // abaisse a 0 supprimerait les rappels externes des taches critiques.
+    if (isInt(ul.external_per_farm_day) && ul.external_per_farm_day > 0 && lim.external_per_farm_day === 0) {
+      rarer('limits.external_per_farm_day', 'rappels externes des taches critiques supprimes');
+    }
     for (const k of ['external_per_farm_day', 'max_personal_tasks']) {
       if (isInt(ul[k]) && isInt(lim[k]) && (lim[k] as number) > (ul[k] as number)) bad(at('limits', k), `quota superieur a celui du niveau superieur (${String(ul[k])})`, 'quota_invalide');
+    }
+    const q = isObj(lim.quiet_hours) ? lim.quiet_hours : null;
+    if (q && isStr(q.from) && isStr(q.to) && HHMM.test(q.from) && HHMM.test(q.to) && !quietWithin(q.from, q.to, TRACKING_QUOTAS.quiet_hours.from, TRACKING_QUOTAS.quiet_hours.to)) {
+      rarer('limits.quiet_hours', `heures calmes plus larges que ${TRACKING_QUOTAS.quiet_hours.from} - ${TRACKING_QUOTAS.quiet_hours.to} (D-17 P-12)`);
     }
   }
   return out;

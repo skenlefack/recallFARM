@@ -3,9 +3,10 @@
  * Blocking errors on top of the engine's structure rules (§9.2), on the document RESOLVED (organisation overlay, §9.3) in every
  * resolution stack checked (global.core + filiere + pays [+ org]); warnings never block.
  *
- *  - SEC-PARC-20 limits (canonical content <= 256 KiB, JSON depth <= 8, texts <= 2 000 characters, finite numbers) and
- *    SEC-PARC-19 forbidden keys (`__proto__`, `constructor`, `prototype`), checked FIRST on the raw document (nothing else is
- *    read when one of them fails).
+ *  - SEC-PARC-20 limits (canonical content <= 256 KiB, JSON depth <= 8, texts and keys <= 2 000 characters, finite numbers)
+ *    and SEC-PARC-19 forbidden keys (`__proto__`, `constructor`, `prototype`), checked FIRST on the raw document in one
+ *    linear walk. Every one of them is fatal: when one fails, nothing else (schema patterns, reference checks, text scans)
+ *    reads the document, so no regular expression ever runs on a text longer than 2 000 characters (no ReDoS).
  *  - Input schema packages/params/schemas/parcours.schema.json (draft 2020-12: closed objects, so no expression, no
  *    `when`, https URLs only, integer amounts in minor units per ISO 4217 currency).
  *  - References to the stack: species profile, production type, speculation, disease, input (stock_item), kpi object,
@@ -84,7 +85,8 @@ export interface ParcoursValidationInput {
   global?: unknown;
   /** Served version of the same path (complete document): mandatory steps may not be removed, delayed or widened. */
   served?: unknown;
-  /** Codes of the paths the caller knows (served or in the same import): a child path must be one of them. */
+  /** Codes of the paths the caller knows (served or in the same import): a child path must be one of them. Required for
+   *  validation and publication. */
   knownParcours?: ReadonlySet<string>;
 }
 
@@ -93,6 +95,8 @@ export interface ParcoursValidationResult {
   warnings: ParcoursCheck[];
   /** Paths of the `a_valider` marks of the candidate (`''` = the document itself). */
   markers: string[];
+  /** Same marks with their list and element code (`list: null, code: null` = the document), the stable reference. */
+  marked: MarkerRef[];
   /** The document the farms would read (overlay resolved on its global), null when the limits or the base fail. */
   resolved: Record<string, unknown> | null;
 }
@@ -119,18 +123,20 @@ function parcoursSchema(): SchemaValidator {
 
 // ---- SEC-PARC-19, 20: raw limits ------------------------------------------------------------------------------------------
 
+const tooLong = (v: string): boolean => v.length > PARCOURS_LIMITS.text_chars && (v.length > 2 * PARCOURS_LIMITS.text_chars || [...v].length > PARCOURS_LIMITS.text_chars);
+
 /**
- * Limits of the raw document. `fatal` issues (forbidden key, depth, size, non finite number) stop the validation: nothing
- * else reads a document that could be a denial of service or a prototype pollution.
+ * Limits of the raw document (one linear walk). Every issue is fatal (text or key too long, forbidden key, depth, size, non
+ * finite number) and stops the validation: nothing else reads a document that could be a denial of service (ReDoS on a long
+ * text, huge document) or a prototype pollution.
  */
-export function parcoursLimitIssues(doc: unknown): { fatal: ParcoursCheck[]; texts: ParcoursCheck[] } {
+export function parcoursLimitIssues(doc: unknown): { fatal: ParcoursCheck[] } {
   const fatal: ParcoursCheck[] = [];
-  const texts: ParcoursCheck[] = [];
   let deep = false;
+  const textIssue = (path: string, what: string): ParcoursCheck => ({ path, code: 'texte_trop_long', message: `${what} de plus de ${PARCOURS_LIMITS.text_chars} caracteres` });
   const walk = (v: unknown, path: string, depth: number): void => {
     if (typeof v === 'string') {
-      const n = [...v].length;
-      if (n > PARCOURS_LIMITS.text_chars) texts.push({ path, code: 'texte_trop_long', message: `texte de ${n} caracteres, ${PARCOURS_LIMITS.text_chars} au plus` });
+      if (tooLong(v)) fatal.push(textIssue(path, 'texte'));
       return;
     }
     if (typeof v === 'number') {
@@ -148,6 +154,10 @@ export function parcoursLimitIssues(doc: unknown): { fatal: ParcoursCheck[]; tex
       return;
     }
     for (const k of Object.keys(v)) {
+      if (tooLong(k)) {
+        fatal.push(textIssue(path, 'cle'));
+        continue;
+      }
       if (FORBIDDEN_KEYS.includes(k)) {
         fatal.push({ path: at(path, k), code: 'cle_interdite', message: `cle interdite : ${k}` });
         continue;
@@ -162,7 +172,7 @@ export function parcoursLimitIssues(doc: unknown): { fatal: ParcoursCheck[]; tex
       fatal.push({ path: '', code: 'taille', message: `contenu de ${bytes} octets, ${PARCOURS_LIMITS.canonical_bytes} au plus (256 Kio)` });
     }
   }
-  return { fatal, texts };
+  return { fatal };
 }
 
 // ---- engine and resolution ------------------------------------------------------------------------------------------------
@@ -381,14 +391,49 @@ function sourceChecks(doc: Obj, errors: ParcoursCheck[]): void {
   }
 }
 
-/** Paths of the `a_valider: true` marks of [doc] (document, elements of its lists). */
-export function parcoursMarkers(doc: unknown): string[] {
+/** An `a_valider` mark: dotted path, list and element code (both null for the document-level mark). */
+export interface MarkerRef {
+  path: string;
+  list: string | null;
+  code: string | null;
+}
+
+/** The `a_valider: true` marks of [doc] (document, elements of its lists), in document order. */
+export function parcoursMarkerRefs(doc: unknown): MarkerRef[] {
   if (!isObj(doc)) return [];
-  const out: string[] = doc.a_valider === true ? [''] : [];
+  const out: MarkerRef[] = doc.a_valider === true ? [{ path: '', list: null, code: null }] : [];
   for (const name of ELEMENT_LISTS) {
     list(doc[name]).forEach((el, i) => {
-      if (el.a_valider === true) out.push(at(name, i));
+      if (el.a_valider === true) out.push({ path: at(name, i), list: name, code: isStr(el.code) ? el.code : null });
     });
+  }
+  return out;
+}
+
+/** Paths of the `a_valider: true` marks of [doc]. */
+export function parcoursMarkers(doc: unknown): string[] {
+  return parcoursMarkerRefs(doc).map((m) => m.path);
+}
+
+/**
+ * Marks of [prev] lifted in [next] (SEC-PARC-23: only an attested expert's validation lifts a mark; the studio API answers
+ * 422 to anyone else). Compared by list and element CODE, never by index (a reordering lifts nothing): a mark is lifted when
+ * its element still exists in [next] (same list, same code) without the mark, or for the document-level mark when [next] no
+ * longer carries it. An element removed from [next] is not a lifted mark (its removal is an edit, journalled as such);
+ * marked elements without a readable code are compared by index as a last resort.
+ */
+export function removedMarkers(prev: unknown, next: unknown): MarkerRef[] {
+  const out: MarkerRef[] = [];
+  if (!isObj(prev)) return out;
+  const n = isObj(next) ? next : {};
+  for (const m of parcoursMarkerRefs(prev)) {
+    if (m.list === null) {
+      if (n.a_valider !== true) out.push(m);
+      continue;
+    }
+    const items = list(n[m.list]);
+    const same = m.code !== null ? items.find((el) => el.code === m.code) : items[Number(/\[(\d+)\]$/.exec(m.path)?.[1])];
+    if (same && same.a_valider !== true) out.push(m);
   }
   return out;
 }
@@ -419,14 +464,46 @@ function labelChecks(doc: Obj, views: StackView[], errors: ParcoursCheck[], warn
 }
 
 // SEC-PARC-17: plain-text fields only; source URLs are never shown as text.
-const PHONE = /(?:\+|\b00)?\d(?:[ .-]?\d){7,}/u;
-const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/iu;
+// Linear: the text (<= 2 000 characters, limits above) is cut into whitespace-separated tokens, each tested by an ANCHORED
+// pattern without nested quantifiers, and only when it is at most 254 characters long (RFC 5321 address length); a phone
+// number is a run of digits read once, character by character, with single separators.
+const EMAIL_TOKEN = /^[^\s@]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}$/iu;
+const TOKEN_MAX = 254;
+const PHONE_DIGITS = 8;
+
+function looksLikeEmail(text: string): boolean {
+  if (!text.includes('@')) return false;
+  for (const raw of text.split(/\s+/u)) {
+    if (raw.length > TOKEN_MAX + 8 || !raw.includes('@')) continue;
+    const token = raw.replace(/^[(<«"']+/u, '').replace(/[)>»"'.,;:!?]+$/u, '');
+    if (token.length <= TOKEN_MAX && EMAIL_TOKEN.test(token)) return true;
+  }
+  return false;
+}
+
+function looksLikePhone(text: string): boolean {
+  let digits = 0;
+  let afterSeparator = false;
+  for (const ch of text) {
+    if (ch >= '0' && ch <= '9') {
+      digits += 1;
+      afterSeparator = false;
+      if (digits >= PHONE_DIGITS) return true;
+    } else if ((ch === ' ' || ch === '.' || ch === '-') && digits > 0 && !afterSeparator) {
+      afterSeparator = true;
+    } else {
+      digits = 0;
+      afterSeparator = false;
+    }
+  }
+  return false;
+}
 
 function personalDataWarnings(doc: unknown, warnings: ParcoursCheck[]): void {
   const walk = (v: unknown, path: string, key: string): void => {
     if (isStr(v)) {
       if (key === 'url' || /^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-      if (EMAIL.test(v) || PHONE.test(v)) warnings.push({ path, code: 'donnee_personnelle', message: 'ce texte ressemble a un numero de telephone ou a une adresse e-mail : aucune donnee personnelle dans un parcours (SEC-PARC-17)' });
+      if (looksLikeEmail(v) || looksLikePhone(v)) warnings.push({ path, code: 'donnee_personnelle', message: 'ce texte ressemble a un numero de telephone ou a une adresse e-mail : aucune donnee personnelle dans un parcours (SEC-PARC-17)' });
       return;
     }
     if (Array.isArray(v)) v.forEach((x, i) => walk(x, at(path, i), key));
@@ -477,17 +554,17 @@ export function validateParcours(input: ParcoursValidationInput): ParcoursValida
   const errors: ParcoursCheck[] = [];
   const warnings: ParcoursCheck[] = [];
   const doc = input.doc;
-  if (!isObj(doc)) return { errors: [{ path: '', code: 'not_object', message: 'document JSON (objet) attendu' }], warnings, markers: [], resolved: null };
+  if (!isObj(doc)) return { errors: [{ path: '', code: 'not_object', message: 'document JSON (objet) attendu' }], warnings, markers: [], marked: [], resolved: null };
   const limits = parcoursLimitIssues(doc);
-  if (limits.fatal.length) return { errors: limits.fatal, warnings, markers: [], resolved: null };
-  errors.push(...limits.texts);
+  if (limits.fatal.length) return { errors: limits.fatal, warnings, markers: [], marked: [], resolved: null };
   for (const e of parcoursSchema().errors(doc)) errors.push({ path: e.path, code: 'schema', message: e.message });
   if (isObj(doc.override)) {
     for (const [k, pol] of Object.entries(doc.override)) {
       if (!isObj(pol) || !POLICIES.includes(pol.policy as string)) errors.push({ path: at('override', k), code: 'politique_inconnue', message: `politique de surcharge inconnue (${POLICIES.join(', ')})` });
     }
   }
-  const markers = parcoursMarkers(doc);
+  const marked = parcoursMarkerRefs(doc);
+  const markers = marked.map((m) => m.path);
   if (input.purpose === 'validation' || input.purpose === 'publication') {
     for (const m of markers) errors.push({ path: m, code: 'a_valider', message: 'contenu marque « a valider » : seul un expert atteste peut lever la marque avant validation et publication (SEC-PARC-23, 24)' });
   }
@@ -498,7 +575,7 @@ export function validateParcours(input: ParcoursValidationInput): ParcoursValida
     const limitsOfGlobal = isObj(input.global) ? parcoursLimitIssues(input.global).fatal : [];
     if (!isObj(input.global) || limitsOfGlobal.length || parcoursErrors(input.global).length) {
       errors.push({ path: 'base', code: 'base_absente', message: 'parcours global de base absent ou invalide : la surcharge ne peut pas etre controlee' });
-      return { errors: dedupe(errors), warnings, markers, resolved: null };
+      return { errors: dedupe(errors), warnings, markers, marked, resolved: null };
     }
     const r = resolveParcours(input.global as unknown as ParcoursDoc, doc);
     if (r.base_incompatible) {
@@ -515,6 +592,10 @@ export function validateParcours(input: ParcoursValidationInput): ParcoursValida
   errors.push(...engineChecks(resolved));
   sourceChecks(resolved, errors);
 
+  if (!input.stacks.length) errors.push({ path: '', code: 'pile_absente', message: 'aucune pile de resolution : les references a la pile ne peuvent pas etre controlees' });
+  if ((input.purpose === 'validation' || input.purpose === 'publication') && !input.knownParcours) {
+    errors.push({ path: '', code: 'parcours_connus_absents', message: 'liste des parcours connus absente : les parcours enfants ne peuvent pas etre controles' });
+  }
   const views: StackView[] = [];
   for (const stack of input.stacks) {
     try {
@@ -545,5 +626,5 @@ export function validateParcours(input: ParcoursValidationInput): ParcoursValida
     }
   });
   personalDataWarnings(doc, warnings);
-  return { errors: dedupe(errors), warnings: dedupe(warnings), markers, resolved };
+  return { errors: dedupe(errors), warnings: dedupe(warnings), markers, marked, resolved };
 }
