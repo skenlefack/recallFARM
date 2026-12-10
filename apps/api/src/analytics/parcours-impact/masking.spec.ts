@@ -1,8 +1,11 @@
 import { K_MIN, maskedNodes, type MaskNode } from './masking';
 import { median, mean, roundDivSigned, round3 } from './stats';
-import { lastQuarters, quarterBounds, quarterOf, yearBefore } from './periods';
+import { FREEZE_GRACE_DAYS, freezeEligible, lastQuarters, quarterBounds, quarterOf, yearBefore } from './periods';
 
-const n = (id: string, farms: number, parent: string | null = null): MaskNode => ({ id, parent, farms });
+let own = 0;
+/** A node with `farms` distinct owners of its own (nobody shared with another node). */
+const n = (id: string, farms: number, parent: string | null = null): MaskNode => ({ id, parent, owners: new Set(Array.from({ length: farms }, () => `o${own++}`)) });
+const withOwners = (id: string, parent: string | null, owners: string[]): MaskNode => ({ id, parent, owners: new Set(owners) });
 
 describe('maskedNodes (SEC-PARC-31, k >= 5 and complementary suppression)', () => {
   it('K is 5', () => expect(K_MIN).toBe(5));
@@ -48,6 +51,12 @@ describe('maskedNodes (SEC-PARC-31, k >= 5 and complementary suppression)', () =
     expect([...m].sort()).toEqual(['c1', 'p1', 'p2']);
   });
 
+  it('the hidden owners are a UNION: two masked parcours that share their owners hide fewer than the sum', () => {
+    // t has 9 owners; p1 = {a,b,c}, p2 = {a,b,c} (the same 3 owners follow both), p3 = 6 other owners. 3 + 3 = 6 >= 5 by sum, but 3 distinct.
+    const rows = [n('t', 9), withOwners('p1', 't', ['a', 'b', 'c']), withOwners('p2', 't', ['a', 'b', 'c']), n('p3', 6, 't')];
+    expect([...maskedNodes(rows)].sort()).toEqual(['p1', 'p2', 'p3']);
+  });
+
   it('nothing is masked when every cell has 5 farms or more', () => {
     expect(maskedNodes([n('t', 12), n('c1', 5, 't'), n('c2', 7, 't')]).size).toBe(0);
   });
@@ -84,5 +93,17 @@ describe('fixed periods', () => {
   it('yearBefore keeps the day, 29 February falls on the 28th', () => {
     expect(yearBefore('2026-03-31')).toBe('2025-03-31');
     expect(yearBefore('2028-02-29')).toBe('2027-02-28');
+  });
+});
+
+describe('grace period before the freeze', () => {
+  it('a quarter is frozen only once 30 days have passed after its end', () => {
+    expect(FREEZE_GRACE_DAYS).toBe(30);
+    expect(freezeEligible('2026-Q3', '2026-10-30')).toBe(false); // 30 days after 2026-09-30: still inside the grace period
+    expect(freezeEligible('2026-Q3', '2026-10-31')).toBe(true);
+    expect(freezeEligible('2026-Q3', '2026-10-05')).toBe(false);
+    expect(freezeEligible('2026-Q4', '2026-12-10')).toBe(false); // the current quarter
+    expect(freezeEligible('2026-Q4', '2027-01-30')).toBe(false);
+    expect(freezeEligible('2026-Q4', '2027-01-31')).toBe(true);
   });
 });

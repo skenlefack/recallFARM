@@ -6509,9 +6509,15 @@
       ]
      },
      "base_stamp": {
-      "type": [
-       "string",
-       "null"
+      "oneOf": [
+       {
+        "type": "string",
+        "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+        "description": "Empreinte de la version de base : <level>:<code>@<version>, ex. global:volaille_chair_45j@1.2.0 (x-signature.base_stamp)."
+       },
+       {
+        "type": "null"
+       }
       ]
      },
      "base_incompatible": {
@@ -6521,7 +6527,9 @@
       "$ref": "#/components/schemas/ParcoursDocument"
      },
      "stamp": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\+(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*))?$",
+      "description": "Empreinte resolue (ENGINES.md 9.3) : <level>:<code>@<version>, ou global:<code>@<v>+org:<code>@<v> pour une surcharge."
      },
      "rejected": {
       "type": "array",
@@ -7352,7 +7360,9 @@
       ]
      },
      "stamp": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(\\+(global|org):[a-z0-9_]{1,50}@(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*))?$",
+      "description": "Empreinte resolue (ENGINES.md 9.3) : <level>:<code>@<version>, ou global:<code>@<v>+org:<code>@<v> pour une surcharge."
      },
      "derived_from": {
       "oneOf": [
@@ -10036,7 +10046,8 @@
   "envelope": "SignedParcoursEnvelope",
   "canonical": "JSON canonique des packs (cles triees, sans espace, nombres JSON standard) de l enveloppe complete ; Ed25519 par KeysService.signPack (Q-PARC-BE01-04).",
   "who": "MP-PARC-04 signe a la publication et stocke parcours_versions.signature ; le manifeste rend cette signature, ou la recalcule a l identique (Ed25519 deterministe) : les deux doivent etre egales (test e2e).",
-  "surcharge": "base = version globale appariee : celle du catalogue (publiee, compatible) ou celle epinglee par le lot ouvert ; le manifeste liste les deux (Q-PARC-BE01-10)."
+  "surcharge": "base = version globale appariee : celle du catalogue (publiee, compatible) ou celle epinglee par le lot ouvert ; le manifeste liste les deux (Q-PARC-BE01-10).",
+  "base_stamp": "parcours_versions.base_stamp d une surcharge = empreinte de la base resolue a sa publication, format EXACT <level>:<code>@<version> (motif ^(global|org):[a-z0-9_]{1,50}@<semver>$ ; en pratique global:<code>@<version>), sans espace ni zero en tete. L API ferme ne sert l enveloppe signee d une surcharge qu avec la base dont la chaine level + \":\" + code + \"@\" + version est egale octet pour octet a base_stamp. null pour une version sans base (document global, copie). Les champs stamp (OverlayResolution, SignedParcoursEnvelope) suivent ENGINES.md 9.3 : une empreinte, ou global:<code>@<v>+org:<code>@<v>."
  },
  "x-task-log": {
   "namespace": "6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d",

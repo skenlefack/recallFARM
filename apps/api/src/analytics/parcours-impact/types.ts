@@ -34,9 +34,9 @@ export interface FarmCell {
 export interface JournalRow {
   id: string;
   type: string;
-  payload: unknown;
   at: string;
-  outcome: string;
+  received_at?: string;
+  /** The fields of the entry, unfolded (code, value, date, ...). */
   [k: string]: unknown;
 }
 

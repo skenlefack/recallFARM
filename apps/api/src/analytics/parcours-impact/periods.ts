@@ -39,3 +39,9 @@ export function yearBefore(date: string): string {
   const md = date.slice(5);
   return `${y}-${md === '02-29' ? '02-28' : md}`;
 }
+
+/** Days after the end of a quarter during which late syncs and late realisations still enter it (decision of the orchestrator, data quality). */
+export const FREEZE_GRACE_DAYS = 30;
+
+/** A quarter may be frozen once its end is more than FREEZE_GRACE_DAYS old. */
+export const freezeEligible = (period: string, today: string): boolean => addDays(quarterBounds(period).end, FREEZE_GRACE_DAYS) < today;

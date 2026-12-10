@@ -455,3 +455,22 @@ test('Q-PARC-DI02-SEC2 : contributors de chaque indicateur arrondi au multiple d
   assert.equal(C.ImpactIndicator.properties.contributors.oneOf[0].multipleOf, 5);
   assert.match(F['x-impact'].org_counts, /chaque indicateur/);
 });
+
+test('base_stamp : format <level>:<code>@<version> ecrit dans le schema et x-signature ; stamp resolu selon ENGINES 9.3', () => {
+  const C = F.components.schemas;
+  const bs = C.OverlayResolution.properties.base_stamp;
+  const one = bs.oneOf.find((x) => x.type === 'string');
+  const re = new RegExp(one.pattern);
+  assert.ok(re.test('global:volaille_chair_45j@1.2.0'));
+  assert.ok(re.test('org:volaille_chair_45j@0.10.3'));
+  for (const bad of ['volaille_chair_45j@1.2.0', 'global:volaille_chair_45j', 'global:Volaille@1.2.0', 'global:v@01.2.0', 'global: v@1.2.0', 'global:v@1.2.0+org:w@1.0.0', 'pays:v@1.0.0']) assert.ok(!re.test(bad), bad);
+  assert.ok(bs.oneOf.some((x) => x.type === 'null'), 'null permis');
+  for (const st of [C.OverlayResolution.properties.stamp, C.SignedParcoursEnvelope.properties.stamp]) {
+    const r = new RegExp(st.pattern);
+    assert.ok(r.test('global:v@1.0.0'));
+    assert.ok(r.test('global:v@1.0.0+org:w@2.1.0'));
+    assert.ok(!r.test('global:v@1.0.0+'), 'empreinte tronquee refusee');
+  }
+  assert.match(F['x-signature'].base_stamp, /<level>:<code>@<version>/);
+  assert.match(F['x-signature'].base_stamp, /octet pour octet/);
+});

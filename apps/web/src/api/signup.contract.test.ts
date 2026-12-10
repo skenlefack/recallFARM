@@ -32,9 +32,9 @@ afterEach(() => {
 });
 
 describe('versions des fragments', () => {
-  it('auth-mot-de-passe 0.4.2 et inscription-essai 0.5.4', () => {
+  it('auth-mot-de-passe 0.4.2 et inscription-essai 0.5.5', () => {
     expect(auth.info.version).toBe('0.4.2');
-    expect(essai.info.version).toBe('0.5.4');
+    expect(essai.info.version).toBe('0.5.5');
   });
 });
 
