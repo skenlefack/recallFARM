@@ -5,127 +5,800 @@
   "level": "global",
   "speculation": "volaille",
   "production_type": "chair",
-  "subject": { "type": "batch", "species": "volaille" },
+  "subject": {
+    "type": "batch",
+    "species": "volaille"
+  },
   "title_key": "parcours.poulet_chair_45j.titre",
   "summary_key": "parcours.poulet_chair_45j.resume",
   "duration_days": 45,
   "lead_days": 3,
   "upgrade": "nouveaux_lots",
   "a_valider": true,
-  "start_date_adjust": { "max_days_before": 7, "max_days_after": 14 },
+  "start_date_adjust": {
+    "max_days_before": 30,
+    "max_days_after": 90
+  },
   "allow_personal_tasks": true,
   "phases": [
-    { "code": "preparation", "from_day": -3, "to_day": -1, "label_key": "phase.preparation", "goal_key": "phase.preparation.but", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "demarrage", "from_day": 0, "to_day": 13, "label_key": "phase.demarrage", "goal_key": "phase.demarrage.but", "sources": ["fao_sonaiya_2004"], "field_sources": { "to_day": ["filiere_volaille_pack"] }, "a_valider": true },
-    { "code": "croissance", "from_day": 14, "to_day": 34, "label_key": "phase.croissance", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "finition", "from_day": 35, "to_day": 44, "label_key": "phase.finition", "sources": ["fao_sonaiya_2004"], "a_valider": true }
+    {
+      "code": "preparation",
+      "from_day": -3,
+      "to_day": -1,
+      "label_key": "phase.preparation",
+      "goal_key": "phase.preparation.but",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "demarrage",
+      "from_day": 0,
+      "to_day": 13,
+      "label_key": "phase.demarrage",
+      "goal_key": "phase.demarrage.but",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "field_sources": {
+        "to_day": [
+          "filiere_volaille_pack"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "croissance",
+      "from_day": 14,
+      "to_day": 34,
+      "label_key": "phase.croissance",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "finition",
+      "from_day": 35,
+      "to_day": 44,
+      "label_key": "phase.finition",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    }
   ],
   "tasks": [
-    { "code": "desinfection_batiment", "phase": "preparation", "day": -3, "window": { "before_days": 0, "after_days": 1 }, "category": "biosecurite", "critical": true, "sanitary": true, "reminder": { "enabled": true, "channel_class": "externe" }, "measure": { "type": "booleen" }, "label_key": "tache.desinfection_batiment", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "chauffage_pret", "phase": "preparation", "day": -1, "category": "autre", "critical": true, "reminder": { "enabled": true }, "measure": { "type": "decimal", "unit": "C", "min": 0, "max": 45 }, "label_key": "tache.chauffage_pret", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "controle_chauffage", "phase": "demarrage", "every_days": 1, "category": "autre", "measure": { "type": "decimal", "unit": "C", "min": 0, "max": 45, "link": "daily_log" }, "label_key": "tache.controle_chauffage", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "nettoyage_abreuvoirs", "every_days": 1, "from_day": 0, "category": "hygiene", "reminder": { "enabled": false }, "label_key": "tache.nettoyage_abreuvoirs", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "pesee_hebdo", "every_days": 7, "from_day": 7, "window": { "before_days": 1, "after_days": 1 }, "window_adjust": { "before_max": 2, "after_max": 2 }, "category": "pesee", "reminder": { "enabled": true, "farm_can_disable": true }, "measure": { "type": "decimal", "unit": "g", "min": 0, "max": 6000, "link": "weighing" }, "label_key": "tache.pesee_hebdo", "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "aliment_croissance", "phase": "croissance", "day": 14, "window": { "before_days": 1, "after_days": 2 }, "window_adjust": { "before_max": 3, "after_max": 3 }, "category": "alimentation", "reminder": { "enabled": true }, "label_key": "tache.aliment_croissance", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "preparation_vente", "phase": "finition", "day_param": "age_vente_j", "window": { "before_days": 3, "after_days": 0 }, "category": "economie", "reminder": { "enabled": true }, "label_key": "tache.preparation_vente", "sources": ["fao_sonaiya_2004"], "a_valider": true }
+    {
+      "code": "desinfection_batiment",
+      "phase": "preparation",
+      "day": -3,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "category": "biosecurite",
+      "critical": true,
+      "sanitary": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "externe"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.desinfection_batiment",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "chauffage_pret",
+      "phase": "preparation",
+      "day": -1,
+      "category": "autre",
+      "critical": true,
+      "reminder": {
+        "enabled": true
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45
+      },
+      "label_key": "tache.chauffage_pret",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "controle_chauffage",
+      "phase": "demarrage",
+      "every_days": 1,
+      "category": "autre",
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45,
+        "link": "daily_log"
+      },
+      "label_key": "tache.controle_chauffage",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "nettoyage_abreuvoirs",
+      "every_days": 1,
+      "from_day": 0,
+      "category": "hygiene",
+      "reminder": {
+        "enabled": false
+      },
+      "label_key": "tache.nettoyage_abreuvoirs",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_hebdo",
+      "every_days": 7,
+      "from_day": 7,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "window_adjust": {
+        "before_max": 2,
+        "after_max": 2
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": true,
+        "farm_can_disable": true
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 6000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_hebdo",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_croissance",
+      "phase": "croissance",
+      "day": 14,
+      "window": {
+        "before_days": 1,
+        "after_days": 2
+      },
+      "window_adjust": {
+        "before_max": 3,
+        "after_max": 3
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true
+      },
+      "label_key": "tache.aliment_croissance",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "preparation_vente",
+      "phase": "finition",
+      "day_param": "age_vente_j",
+      "window": {
+        "before_days": 3,
+        "after_days": 0
+      },
+      "category": "economie",
+      "reminder": {
+        "enabled": true
+      },
+      "label_key": "tache.preparation_vente",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    }
   ],
   "health_steps": [
-    { "code": "anticoccidien_j15", "disease": "coccidiose", "offset_days": 15, "window": { "before_days": 0, "after_days": 2 }, "route": "eau_de_boisson", "withdrawal_meat_days": 7, "critical": true, "late_limit_days": 5, "label_key": "soin.anticoccidien_j15", "sources": ["fao_sonaiya_2004"], "field_sources": { "withdrawal_meat_days": ["notice_produit"] }, "a_valider": true }
+    {
+      "code": "anticoccidien_j15",
+      "disease": "coccidiose",
+      "offset_days": 15,
+      "window": {
+        "before_days": 0,
+        "after_days": 2
+      },
+      "route": "eau_de_boisson",
+      "withdrawal_meat_days": 7,
+      "critical": true,
+      "late_limit_days": 5,
+      "label_key": "soin.anticoccidien_j15",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "field_sources": {
+        "withdrawal_meat_days": [
+          "notice_produit"
+        ]
+      },
+      "a_valider": true
+    }
   ],
   "feeding": [
-    { "code": "ration_demarrage", "phase": "demarrage", "stock_item": "aliment_chair_demarrage", "ration_g_per_subject_day": 30, "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "ration_croissance", "phase": "croissance", "stock_item": "aliment_chair_croissance", "ration_g_per_subject_day": 100, "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "ration_finition", "phase": "finition", "stock_item": "aliment_chair_croissance", "ration_g_per_subject_day": 160, "note_key": "ration.finition.note", "sources": ["aviagen_ross308_2022"], "a_valider": true }
+    {
+      "code": "ration_demarrage",
+      "phase": "demarrage",
+      "stock_item": "aliment_chair_demarrage",
+      "ration_g_per_subject_day": 30,
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ration_croissance",
+      "phase": "croissance",
+      "stock_item": "aliment_chair_croissance",
+      "ration_g_per_subject_day": 100,
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ration_finition",
+      "phase": "finition",
+      "stock_item": "aliment_chair_croissance",
+      "ration_g_per_subject_day": 160,
+      "note_key": "ration.finition.note",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    }
   ],
   "biosecurity": [
-    { "code": "pediluve", "critical": true, "label_key": "bio.pediluve", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "acces_limite", "label_key": "bio.acces_limite", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "cadavres", "critical": true, "label_key": "bio.cadavres", "sources": ["omsa_code_6_5"], "a_valider": true }
+    {
+      "code": "pediluve",
+      "critical": true,
+      "label_key": "bio.pediluve",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "acces_limite",
+      "label_key": "bio.acces_limite",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "cadavres",
+      "critical": true,
+      "label_key": "bio.cadavres",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    }
   ],
   "kpis": [
-    { "code": "mortalite", "kpi": "mortalite_cumulee", "unit": "%", "direction": "max", "target": 5, "tolerance_pct": 20, "baseline": true, "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "poids_moyen", "kpi": "poids_moyen_g", "unit": "g", "direction": "min", "curve": [{ "day": 0, "value": 42 }, { "day": 7, "value": 160 }, { "day": 14, "value": 420 }, { "day": 21, "value": 850 }, { "day": 28, "value": 1350 }, { "day": 35, "value": 1850 }, { "day": 44, "value": 2300 }], "tolerance_pct": 10, "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "ic", "kpi": "indice_consommation", "unit": "kg/kg", "direction": "max", "target": 1.9, "tolerance_pct": 5, "baseline": true, "sources": ["aviagen_ross308_2022"], "a_valider": true }
+    {
+      "code": "mortalite",
+      "kpi": "mortalite_cumulee",
+      "unit": "%",
+      "direction": "max",
+      "target": 5,
+      "tolerance_pct": 20,
+      "baseline": true,
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "poids_moyen",
+      "kpi": "poids_moyen_g",
+      "unit": "g",
+      "direction": "min",
+      "curve": [
+        {
+          "day": 0,
+          "value": 42
+        },
+        {
+          "day": 7,
+          "value": 160
+        },
+        {
+          "day": 14,
+          "value": 420
+        },
+        {
+          "day": 21,
+          "value": 850
+        },
+        {
+          "day": 28,
+          "value": 1350
+        },
+        {
+          "day": 35,
+          "value": 1850
+        },
+        {
+          "day": 44,
+          "value": 2300
+        }
+      ],
+      "tolerance_pct": 10,
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ic",
+      "kpi": "indice_consommation",
+      "unit": "kg/kg",
+      "direction": "max",
+      "target": 1.9,
+      "tolerance_pct": 5,
+      "baseline": true,
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    }
   ],
   "alerts": [
-    { "code": "mortalite_par_age", "kpi": "mortalite", "op": ">", "threshold_curve": [{ "day": 0, "value": 1 }, { "day": 14, "value": 2.5 }, { "day": 44, "value": 5 }], "severity": "attention", "label_key": "alerte.mortalite_par_age", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "mortalite_critique", "kpi": "mortalite", "op": ">=", "threshold": 8, "severity": "critique", "propose": "disease_signal", "blocks": ["ventes", "mouvements"], "label_key": "alerte.mortalite_critique", "sources": ["omsa_code_6_5"], "a_valider": true },
-    { "code": "ic_finition", "kpi": "ic", "op": ">", "threshold": 2.2, "severity": "attention", "phases": ["finition"], "label_key": "alerte.ic_finition", "sources": ["aviagen_ross308_2022"], "a_valider": true }
+    {
+      "code": "mortalite_par_age",
+      "kpi": "mortalite",
+      "op": ">",
+      "threshold_curve": [
+        {
+          "day": 0,
+          "value": 1
+        },
+        {
+          "day": 14,
+          "value": 2.5
+        },
+        {
+          "day": 44,
+          "value": 5
+        }
+      ],
+      "severity": "attention",
+      "label_key": "alerte.mortalite_par_age",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "mortalite_critique",
+      "kpi": "mortalite",
+      "op": ">=",
+      "threshold": 8,
+      "severity": "critique",
+      "propose": "disease_signal",
+      "blocks": [
+        "ventes",
+        "mouvements"
+      ],
+      "label_key": "alerte.mortalite_critique",
+      "sources": [
+        "omsa_code_6_5"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ic_finition",
+      "kpi": "ic",
+      "op": ">",
+      "threshold": 2.2,
+      "severity": "attention",
+      "phases": [
+        "finition"
+      ],
+      "label_key": "alerte.ic_finition",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    }
   ],
   "params": [
-    { "code": "age_vente_j", "type": "integer", "default": 44, "min": 38, "max": 44, "adjustable": true, "unit": "j", "label_key": "param.age_vente_j", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "poids_vente_cible_kg", "type": "decimal", "default": 2.2, "min": 1.6, "max": 3, "step": 0.1, "adjustable": true, "unit": "kg", "label_key": "param.poids_vente_cible_kg", "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "mortalite_cible_pct", "type": "decimal", "default": 5, "min": 2, "max": 10, "adjustable": true, "unit": "%", "label_key": "param.mortalite_cible_pct", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "aliment_total_kg", "type": "decimal", "default": 4.1, "min": 3, "max": 6, "adjustable": false, "unit": "kg", "label_key": "param.aliment_total_kg", "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "souche", "type": "choice", "default": "cobb500", "values": ["cobb500", "ross308", "autre"], "adjustable": true, "label_key": "param.souche", "sources": ["fao_sonaiya_2004"], "a_valider": true },
-    { "code": "prix_poussin", "type": "money", "by_currency": { "XAF": { "default": 550, "min": 300, "max": 900 } }, "adjustable": true, "label_key": "param.prix_poussin", "sources": ["estimation_marche_cm"], "a_valider": true },
-    { "code": "prix_aliment_kg", "type": "money", "by_currency": { "XAF": { "default": 350, "min": 200, "max": 600 } }, "adjustable": true, "label_key": "param.prix_aliment_kg", "sources": ["estimation_marche_cm"], "a_valider": true },
-    { "code": "prix_soins_sujet", "type": "money", "by_currency": { "XAF": { "default": 60, "min": 0, "max": 300 } }, "adjustable": true, "label_key": "param.prix_soins_sujet", "sources": ["estimation_marche_cm"], "a_valider": true },
-    { "code": "prix_vente_sujet", "type": "money", "by_currency": { "XAF": { "default": 2500, "min": 1500, "max": 4000 } }, "adjustable": true, "label_key": "param.prix_vente_sujet", "sources": ["estimation_marche_cm"], "a_valider": true }
+    {
+      "code": "age_vente_j",
+      "type": "integer",
+      "default": 44,
+      "min": 38,
+      "max": 44,
+      "adjustable": true,
+      "unit": "j",
+      "label_key": "param.age_vente_j",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "poids_vente_cible_kg",
+      "type": "decimal",
+      "default": 2.2,
+      "min": 1.6,
+      "max": 3,
+      "step": 0.1,
+      "adjustable": true,
+      "unit": "kg",
+      "label_key": "param.poids_vente_cible_kg",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "mortalite_cible_pct",
+      "type": "decimal",
+      "default": 5,
+      "min": 2,
+      "max": 10,
+      "adjustable": true,
+      "unit": "%",
+      "label_key": "param.mortalite_cible_pct",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_total_kg",
+      "type": "decimal",
+      "default": 4.1,
+      "min": 3,
+      "max": 6,
+      "adjustable": false,
+      "unit": "kg",
+      "label_key": "param.aliment_total_kg",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "souche",
+      "type": "choice",
+      "default": "cobb500",
+      "values": [
+        "cobb500",
+        "ross308",
+        "autre"
+      ],
+      "adjustable": true,
+      "label_key": "param.souche",
+      "sources": [
+        "fao_sonaiya_2004"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_poussin",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 550,
+          "min": 300,
+          "max": 900
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_poussin",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_aliment_kg",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 350,
+          "min": 200,
+          "max": 600
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_aliment_kg",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_soins_sujet",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 60,
+          "min": 0,
+          "max": 300
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_soins_sujet",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_vente_sujet",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 2500,
+          "min": 1500,
+          "max": 4000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_vente_sujet",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    }
   ],
   "budget_lines": [
-    { "code": "poussins", "kind": "cout", "basis": "sujet_initial", "quantity": 1, "unit": "piece", "price_param": "prix_poussin", "label_key": "budget.poussins", "sources": ["estimation_marche_cm"], "a_valider": true },
-    { "code": "aliment", "kind": "cout", "basis": "sujet_initial", "quantity_param": "aliment_total_kg", "unit": "kg", "price_param": "prix_aliment_kg", "label_key": "budget.aliment", "sources": ["aviagen_ross308_2022"], "a_valider": true },
-    { "code": "soins", "kind": "cout", "basis": "sujet_initial", "quantity": 1, "price_param": "prix_soins_sujet", "label_key": "budget.soins", "sources": ["estimation_marche_cm"], "a_valider": true },
-    { "code": "vente", "kind": "recette", "basis": "sujet_final", "quantity": 1, "unit": "piece", "price_param": "prix_vente_sujet", "label_key": "budget.vente", "sources": ["estimation_marche_cm"], "a_valider": true }
+    {
+      "code": "poussins",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1,
+      "unit": "piece",
+      "price_param": "prix_poussin",
+      "label_key": "budget.poussins",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity_param": "aliment_total_kg",
+      "unit": "kg",
+      "price_param": "prix_aliment_kg",
+      "label_key": "budget.aliment",
+      "sources": [
+        "aviagen_ross308_2022"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "soins",
+      "kind": "cout",
+      "basis": "sujet_initial",
+      "quantity": 1,
+      "price_param": "prix_soins_sujet",
+      "label_key": "budget.soins",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vente",
+      "kind": "recette",
+      "basis": "sujet_final",
+      "quantity": 1,
+      "unit": "piece",
+      "price_param": "prix_vente_sujet",
+      "label_key": "budget.vente",
+      "sources": [
+        "estimation_marche_cm"
+      ],
+      "a_valider": true
+    }
   ],
   "budget_loss_param": "mortalite_cible_pct",
   "sources": [
-    { "code": "fao_sonaiya_2004", "kind": "fao", "title": "Small-scale poultry production: technical guide (FAO Animal Production and Health Manual 1)", "publisher": "FAO", "year": 2004, "url": "https://www.fao.org/3/y5169e/y5169e00.htm", "note": "Reference a verifier par l'expert (pages citees a ajouter)." },
-    { "code": "omsa_code_6_5", "kind": "omsa", "title": "Code sanitaire pour les animaux terrestres, chapitre 6.5 : procedures de biosecurite en production avicole", "publisher": "OMSA (WOAH)", "year": 2023 },
-    { "code": "aviagen_ross308_2022", "kind": "fabricant", "title": "Ross 308 Broiler: Performance Objectives", "publisher": "Aviagen", "year": 2022, "note": "Objectifs de souche en conditions optimales ; valeurs terrain abaissees, a valider." },
-    { "code": "filiere_volaille_pack", "kind": "autre", "title": "Pack filiere.volaille, production_type chair (phases)", "publisher": "RecallFarm", "year": 2026 },
-    { "code": "notice_produit", "kind": "fabricant", "title": "Notice du produit anticoccidien utilise (delai d'attente legal)", "publisher": "Fabricant du produit", "year": 2026 },
-    { "code": "estimation_marche_cm", "kind": "autre", "title": "Prix indicatifs du marche (Cameroun), a confirmer par une Structure", "publisher": "RecallFarm (estimation)", "year": 2026 }
+    {
+      "code": "fao_sonaiya_2004",
+      "kind": "fao",
+      "title": "Small-scale poultry production: technical guide (FAO Animal Production and Health Manual 1)",
+      "publisher": "FAO",
+      "year": 2004,
+      "url": "https://www.fao.org/3/y5169e/y5169e00.htm",
+      "note": "Reference a verifier par l'expert (pages citees a ajouter)."
+    },
+    {
+      "code": "omsa_code_6_5",
+      "kind": "omsa",
+      "title": "Code sanitaire pour les animaux terrestres, chapitre 6.5 : procedures de biosecurite en production avicole",
+      "publisher": "OMSA (WOAH)",
+      "year": 2023
+    },
+    {
+      "code": "aviagen_ross308_2022",
+      "kind": "fabricant",
+      "title": "Ross 308 Broiler: Performance Objectives",
+      "publisher": "Aviagen",
+      "year": 2022,
+      "note": "Objectifs de souche en conditions optimales ; valeurs terrain abaissees, a valider."
+    },
+    {
+      "code": "filiere_volaille_pack",
+      "kind": "autre",
+      "title": "Pack filiere.volaille, production_type chair (phases)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "notice_produit",
+      "kind": "fabricant",
+      "title": "Notice du produit anticoccidien utilise (delai d'attente legal)",
+      "publisher": "Fabricant du produit",
+      "year": 2026
+    },
+    {
+      "code": "estimation_marche_cm",
+      "kind": "autre",
+      "title": "Prix indicatifs du marche (Cameroun), a confirmer par une Structure",
+      "publisher": "RecallFarm (estimation)",
+      "year": 2026
+    }
   ],
   "override": {
-    "phases": { "policy": "verrouillee" },
-    "duration_days": { "policy": "verrouillee" },
-    "lead_days": { "policy": "verrouillee" },
-    "subject": { "policy": "verrouillee" },
-    "speculation": { "policy": "verrouillee" },
-    "tasks": { "policy": "ajout_seulement" },
-    "tasks.critical": { "policy": "verrouillee" },
-    "tasks.sanitary": { "policy": "verrouillee" },
-    "tasks.day": { "policy": "bornee", "min_delta": -2, "max_delta": 2 },
-    "health_steps": { "policy": "ajout_seulement" },
-    "health_steps.disease": { "policy": "verrouillee" },
-    "health_steps.offset_days": { "policy": "bornee", "min_delta": -2, "max_delta": 2 },
-    "health_steps.withdrawal_meat_days": { "policy": "verrouillee" },
-    "biosecurity": { "policy": "ajout_seulement" },
-    "biosecurity.critical": { "policy": "verrouillee" },
-    "params": { "policy": "ajout_seulement" },
-    "params.type": { "policy": "verrouillee" },
-    "params.min": { "policy": "verrouillee" },
-    "params.max": { "policy": "verrouillee" },
-    "params.adjustable": { "policy": "verrouillee" },
-    "params.sanitary": { "policy": "verrouillee" },
-    "alerts": { "policy": "ajout_seulement" },
-    "alerts.severity": { "policy": "verrouillee" },
-    "kpis": { "policy": "ajout_seulement" }
+    "phases": {
+      "policy": "verrouillee"
+    },
+    "duration_days": {
+      "policy": "verrouillee"
+    },
+    "lead_days": {
+      "policy": "verrouillee"
+    },
+    "subject": {
+      "policy": "verrouillee"
+    },
+    "speculation": {
+      "policy": "verrouillee"
+    },
+    "tasks": {
+      "policy": "ajout_seulement"
+    },
+    "tasks.critical": {
+      "policy": "verrouillee"
+    },
+    "tasks.sanitary": {
+      "policy": "verrouillee"
+    },
+    "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps": {
+      "policy": "ajout_seulement"
+    },
+    "health_steps.disease": {
+      "policy": "verrouillee"
+    },
+    "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps.withdrawal_meat_days": {
+      "policy": "verrouillee"
+    },
+    "biosecurity": {
+      "policy": "ajout_seulement"
+    },
+    "biosecurity.critical": {
+      "policy": "verrouillee"
+    },
+    "params": {
+      "policy": "ajout_seulement"
+    },
+    "params.type": {
+      "policy": "verrouillee"
+    },
+    "params.min": {
+      "policy": "verrouillee"
+    },
+    "params.max": {
+      "policy": "verrouillee"
+    },
+    "params.adjustable": {
+      "policy": "verrouillee"
+    },
+    "params.sanitary": {
+      "policy": "verrouillee"
+    },
+    "alerts": {
+      "policy": "ajout_seulement"
+    },
+    "alerts.severity": {
+      "policy": "verrouillee"
+    },
+    "kpis": {
+      "policy": "ajout_seulement"
+    }
   },
   "i18n": {
     "fr": {
       "parcours.poulet_chair_45j.titre": "Poulet de chair en 45 jours",
       "parcours.poulet_chair_45j.resume": "Bande de poulets de chair, de la préparation du bâtiment à la vente.",
-      "phase.preparation": "Préparation", "phase.preparation.but": "Bâtiment propre, chaud et prêt avant l'arrivée des poussins",
-      "phase.demarrage": "Démarrage", "phase.demarrage.but": "Poussins au chaud, qui mangent et boivent bien",
-      "phase.croissance": "Croissance", "phase.finition": "Finition",
-      "tache.desinfection_batiment": "Désinfecter le bâtiment", "tache.chauffage_pret": "Chauffage prêt",
-      "tache.controle_chauffage": "Vérifier la chaleur", "tache.nettoyage_abreuvoirs": "Nettoyer les abreuvoirs",
-      "tache.pesee_hebdo": "Peser 10 oiseaux", "tache.aliment_croissance": "Passer à l'aliment croissance",
-      "tache.preparation_vente": "Préparer la vente", "soin.anticoccidien_j15": "Anticoccidien dans l'eau",
+      "phase.preparation": "Préparation",
+      "phase.preparation.but": "Bâtiment propre, chaud et prêt avant l'arrivée des poussins",
+      "phase.demarrage": "Démarrage",
+      "phase.demarrage.but": "Poussins au chaud, qui mangent et boivent bien",
+      "phase.croissance": "Croissance",
+      "phase.finition": "Finition",
+      "tache.desinfection_batiment": "Désinfecter le bâtiment",
+      "tache.chauffage_pret": "Chauffage prêt",
+      "tache.controle_chauffage": "Vérifier la chaleur",
+      "tache.nettoyage_abreuvoirs": "Nettoyer les abreuvoirs",
+      "tache.pesee_hebdo": "Peser 10 oiseaux",
+      "tache.aliment_croissance": "Passer à l'aliment croissance",
+      "tache.preparation_vente": "Préparer la vente",
+      "soin.anticoccidien_j15": "Anticoccidien dans l'eau",
       "ration.finition.note": "Aliment finition si disponible",
-      "bio.pediluve": "Pédiluve à l'entrée", "bio.acces_limite": "Accès limité aux personnes utiles", "bio.cadavres": "Retirer et enfouir les morts chaque jour",
-      "alerte.mortalite_par_age": "Mortalité plus haute que prévu pour l'âge", "alerte.mortalite_critique": "Mortalité très forte : appelez votre vétérinaire", "alerte.ic_finition": "Les oiseaux mangent trop pour leur poids",
-      "param.age_vente_j": "Âge de vente (jours)", "param.poids_vente_cible_kg": "Poids de vente visé (kg)", "param.mortalite_cible_pct": "Pertes prévues (%)",
-      "param.aliment_total_kg": "Aliment par oiseau (kg)", "param.souche": "Souche", "param.prix_poussin": "Prix d'un poussin",
-      "param.prix_aliment_kg": "Prix de l'aliment (kg)", "param.prix_soins_sujet": "Soins par oiseau", "param.prix_vente_sujet": "Prix de vente d'un poulet",
-      "budget.poussins": "Poussins", "budget.aliment": "Aliment", "budget.soins": "Soins", "budget.vente": "Ventes"
+      "bio.pediluve": "Pédiluve à l'entrée",
+      "bio.acces_limite": "Accès limité aux personnes utiles",
+      "bio.cadavres": "Retirer et enfouir les morts chaque jour",
+      "alerte.mortalite_par_age": "Mortalité plus haute que prévu pour l'âge",
+      "alerte.mortalite_critique": "Mortalité très forte : appelez votre vétérinaire",
+      "alerte.ic_finition": "Les oiseaux mangent trop pour leur poids",
+      "param.age_vente_j": "Âge de vente (jours)",
+      "param.poids_vente_cible_kg": "Poids de vente visé (kg)",
+      "param.mortalite_cible_pct": "Pertes prévues (%)",
+      "param.aliment_total_kg": "Aliment par oiseau (kg)",
+      "param.souche": "Souche",
+      "param.prix_poussin": "Prix d'un poussin",
+      "param.prix_aliment_kg": "Prix de l'aliment (kg)",
+      "param.prix_soins_sujet": "Soins par oiseau",
+      "param.prix_vente_sujet": "Prix de vente d'un poulet",
+      "budget.poussins": "Poussins",
+      "budget.aliment": "Aliment",
+      "budget.soins": "Soins",
+      "budget.vente": "Ventes"
     },
     "en": {
       "parcours.poulet_chair_45j.titre": "Broilers in 45 days",
-      "phase.preparation": "Preparation", "phase.demarrage": "Brooding", "phase.croissance": "Growing", "phase.finition": "Finishing"
+      "phase.preparation": "Preparation",
+      "phase.demarrage": "Brooding",
+      "phase.croissance": "Growing",
+      "phase.finition": "Finishing"
     }
   }
 }
