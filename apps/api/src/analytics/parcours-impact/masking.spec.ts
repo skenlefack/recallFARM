@@ -103,7 +103,7 @@ describe('grace period before the freeze', () => {
     expect(freezeEligible('2026-Q3', '2026-10-31')).toBe(true);
     expect(freezeEligible('2026-Q3', '2026-10-05')).toBe(false);
     expect(freezeEligible('2026-Q4', '2026-12-10')).toBe(false); // the current quarter
-    expect(freezeEligible('2026-Q4', '2027-01-31')).toBe(false);
-    expect(freezeEligible('2026-Q4', '2027-02-01')).toBe(true);
+    expect(freezeEligible('2026-Q4', '2027-01-30')).toBe(false);
+    expect(freezeEligible('2026-Q4', '2027-01-31')).toBe(true);
   });
 });
