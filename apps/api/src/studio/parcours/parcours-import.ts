@@ -4,9 +4,10 @@
  *  - Every path is imported as a DRAFT (`brouillon`) of a GLOBAL path, never validated, never published: the only way out of
  *    `brouillon` is the studio's review by an attested expert (ADR-023 point 3, SEC-PARC-12, 24).
  *  - The SERVER stamps the provenance on every element (`origin: source`, file of the repository, date of the import), and the
- *    document-level `a_valider` mark; a file that declares a provenance itself is rejected (SEC-PARC-23: never accepted from a
+ *    `a_valider` mark on the document AND on every element (never validated content); a file that declares a provenance itself is rejected (SEC-PARC-23: never accepted from a
  *    client, a file of the repository is no exception).
- *  - A file that fails the studio validation (draft purpose: `a_valider` marks allowed) is rejected, never imported.
+ *  - A file that fails the studio validation (draft purpose: `a_valider` marks allowed; at least one resolution stack) is
+ *    rejected, never imported; a child path must be present or imported by an ACCEPTED file of the same run.
  *  - Idempotent: a version already present is skipped; a newer version becomes a new draft; an older one is skipped.
  *
  * `planParcoursImport` is pure (decisions only); `runParcoursImport` applies them through a port. The database adapter of
@@ -92,7 +93,11 @@ export function stampProvenance(doc: Obj, file: string, today: string): Obj {
   for (const name of STAMPED_LISTS) {
     const items = out[name];
     if (!Array.isArray(items)) continue;
-    for (const el of items) if (isObj(el)) el.provenance = { origin: 'source', tool, date: today };
+    for (const el of items) {
+      if (!isObj(el)) continue;
+      el.provenance = { origin: 'source', tool, date: today };
+      el.a_valider = true;
+    }
   }
   return out;
 }
@@ -104,12 +109,17 @@ function declaresProvenance(doc: Obj): boolean {
 /** Decisions for the repository files against the paths already present (pure, deterministic, in file order). */
 export function planParcoursImport(files: RepoParcoursFile[], existing: ExistingParcours[], ctx: ImportContext): ImportDecision[] {
   const present = new Map(existing.map((e) => [e.code, e.versions]));
-  const known = new Set<string>([...existing.map((e) => e.code), ...files.map((f) => (isObj(f.doc) && typeof f.doc.code === 'string' ? f.doc.code : '')).filter(Boolean)]);
   const seen = new Set<string>();
-  return files.map((f): ImportDecision => {
+  // Shape checks first (no dependency between files).
+  type Pending = { f: RepoParcoursFile; code: string; doc: Obj; content: Obj };
+  const early = new Map<number, ImportDecision>();
+  const pending = new Map<number, Pending>();
+  files.forEach((f, i) => {
     const doc = f.doc;
     const code = isObj(doc) && typeof doc.code === 'string' ? doc.code : null;
-    const reject = (path: string, c: string, message: string): ImportDecision => ({ action: 'rejeter', file: f.file, code, errors: [{ path, code: c, message }] });
+    const reject = (path: string, c: string, message: string): void => {
+      early.set(i, { action: 'rejeter', file: f.file, code, errors: [{ path, code: c, message }] });
+    };
     if (!isObj(doc)) return reject('', 'json_invalide', 'fichier JSON illisible ou non objet');
     if (doc.level !== 'global' || Object.prototype.hasOwnProperty.call(doc, 'base') || Object.prototype.hasOwnProperty.call(doc, 'derived_from')) {
       return reject('level', 'import_global_seulement', 'seul un parcours global complet est importe depuis le depot');
@@ -118,8 +128,24 @@ export function planParcoursImport(files: RepoParcoursFile[], existing: Existing
     if (!isPackVersion(doc.version) || code === null) return reject('version', 'version_invalide', 'code et version MAJOR.MINOR.PATCH attendus');
     if (seen.has(code)) return reject('code', 'doublon', `deux fichiers du depot pour le parcours ${code}`);
     seen.add(code);
-    const content = stampProvenance(doc, f.file, ctx.today);
-    const checked = validateParcours({ doc: content, purpose: 'brouillon', stacks: ctx.stacks(content), knownParcours: known });
+    pending.set(i, { f, code, doc, content: stampProvenance(doc, f.file, ctx.today) });
+  });
+  // Studio validation until stable: a child path must be ALREADY present or imported by an accepted file of this run (a
+  // rejected file never vouches for a reference).
+  const checks = new Map<number, ReturnType<typeof validateParcours>>();
+  let accepted = new Set(pending.keys());
+  for (let round = 0; round <= pending.size; round++) {
+    const known = new Set<string>([...existing.map((e) => e.code), ...[...accepted].map((i) => pending.get(i)!.code)]);
+    for (const [i, p] of pending) checks.set(i, validateParcours({ doc: p.content, purpose: 'brouillon', stacks: ctx.stacks(p.content), knownParcours: known }));
+    const next = new Set([...pending.keys()].filter((i) => checks.get(i)!.errors.length === 0));
+    if (next.size === accepted.size) break;
+    accepted = next;
+  }
+  return files.map((f, i): ImportDecision => {
+    const e = early.get(i);
+    if (e) return e;
+    const { code, doc, content } = pending.get(i)!;
+    const checked = checks.get(i)!;
     if (checked.errors.length) return { action: 'rejeter', file: f.file, code, errors: checked.errors };
     const versions = present.get(code) ?? [];
     const version = doc.version as string;

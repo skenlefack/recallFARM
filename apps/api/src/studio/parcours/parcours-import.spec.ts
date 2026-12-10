@@ -95,6 +95,32 @@ describe('planParcoursImport : fichiers refuses', () => {
     expect((r as { errors: Array<{ code: string }> }).errors.map((e) => e.code)).toContain('maladie_inconnue');
   });
 
+  it('parcours enfant d un fichier rejete : le parent est rejete aussi (jamais de reference vers un rejet)', () => {
+    const parent = repo.find((f) => Array.isArray((f.doc as Obj).child_parcours))!;
+    const childCode = (parent.doc as Obj).child_parcours[0].parcours as string;
+    const child = docOf(childCode);
+    child.duration_days = 0; // invalide
+    const plan = planParcoursImport([{ file: 'enfant.json', doc: child }, { file: 'parent.json', doc: parent.doc }], [], ctx);
+    expect(plan.map((d) => d.action)).toEqual(['rejeter', 'rejeter']);
+    expect((plan[1] as { errors: Array<{ code: string }> }).errors.map((e) => e.code)).toEqual(['parcours_enfant_inconnu']);
+    // Enfant deja present en base : le parent passe.
+    expect(planParcoursImport([{ file: 'parent.json', doc: parent.doc }], [{ code: childCode, versions: ['0.1.0'] }], ctx)[0].action).toBe('creer_brouillon');
+  });
+
+  it('aucune pile de resolution -> rejet', () => {
+    const r = planParcoursImport([{ file: 'f.json', doc: base() }], [], { ...ctx, stacks: () => [] })[0];
+    expect((r as { errors: Array<{ code: string }> }).errors.map((e) => e.code)).toEqual(['pile_absente']);
+  });
+
+  it('marque a_valider posee par le serveur sur chaque element, meme si le fichier l a omise', () => {
+    const d = base();
+    delete d.tasks[0].a_valider;
+    delete d.a_valider;
+    const draft = (planParcoursImport([{ file: 'f.json', doc: d }], [], ctx)[0] as { draft: { content: Obj } }).draft;
+    expect(draft.content.a_valider).toBe(true);
+    expect(draft.content.tasks.every((t: Obj) => t.a_valider === true)).toBe(true);
+  });
+
   it('deux fichiers pour le meme code -> le second est rejete', () => {
     const plan = planParcoursImport([{ file: 'a.json', doc: base() }, { file: 'b.json', doc: base() }], [], ctx);
     expect(plan.map((d) => d.action)).toEqual(['creer_brouillon', 'rejeter']);
