@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-prix-parcours.schema.json",
+  "title": "Objet de pack parcours_prices (prix moyens d'un pays pour un parcours, D-17 P-13, contre-relecture v2 point 7)",
+  "description": "Pack PAYS seulement (refuse ailleurs par le studio). Les defauts `by_currency` d'un parcours valent pour une devise partagee par plusieurs pays (XAF : 6 pays) : ce ne sont pas des prix moyens d'un pays. Cet objet donne les prix moyens du pays pour les parametres `money` d'un parcours, dans la devise du pays (champ `currency` du pack pays). Regles du studio non exprimables ici : `code` = code d'un parcours global publie ; chaque cle de `prices` = parametre `money` de ce parcours ; chaque montant dans les bornes `by_currency` du parcours pour la devise du pays (sinon erreur) ; un seul objet par parcours et par pays. Sans cet objet : marge indicative `price_basis: prix_par_defaut` (« calculee avec des prix moyens par defaut »).",
+  "type": "object",
+  "required": ["kind", "code", "prices", "sources"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "parcours_prices" },
+    "code": { "type": "string", "pattern": "^[a-z0-9_]{1,50}$", "description": "Code du parcours." },
+    "prices": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 50,
+      "propertyNames": { "pattern": "^[a-z0-9_]{1,50}$" },
+      "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 1000000000000, "description": "Unite mineure de la devise du pays, jamais de flottant." }
+    },
+    "observed_on": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Date du releve des prix." },
+    "sources": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "string", "minLength": 3, "maxLength": 300 } },
+    "override": { "type": "object" }
+  }
+}

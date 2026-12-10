@@ -1,4 +1,4 @@
-// D-17 / ADR-023 : contrat docs/contracts/parcours.openapi.json 0.1.0. Structure, securite (SEC-PARC-01, 02, 35), codes
+// D-17 / ADR-023 : contrat docs/contracts/parcours.openapi.json 0.2.0. Structure, securite (SEC-PARC-01, 02, 35), codes
 // d'erreur, machine de statuts (D-17 P-4, SEC-PARC-09 a 14), matrice role x portee, DTO stricts, argent entier, synchro
 // (ordre de dependance, index), coherence avec le schema du parcours, le moteur (statuts de tache) et la politique de suivi.
 import { test } from 'node:test';
@@ -18,9 +18,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.1.0, 34 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 34 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.0');
+  assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -144,12 +144,52 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors({ id: uuid, type: 'param', at: '2026-03-01T08:00:00Z', code: 'age_vente_j', value: 40 }, S('AdjustmentDto')), []);
   assert.ok(V.errors({ id: uuid, type: 'formule', at: '2026-03-01T08:00:00Z' }, S('AdjustmentDto')).length > 0);
   assert.ok(V.errors({ id: uuid, type: 'task_add', at: '2026-03-01T08:00:00Z', task: { code: 'arroser', label: 'x' } }, S('AdjustmentDto')).length > 0, 'tache personnelle hors prefixe f_');
-  assert.deepEqual(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00Z', done_date: '2026-03-11', value: 412.5, link: { kind: 'weighing', id: uuid }, window_snapshot: { start: '2026-03-10', end: '2026-03-12', due: '2026-03-11' } }, S('TaskEntryDto')), []);
-  assert.ok(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00+01:00', done_date: '2026-03-11' }, S('TaskEntryDto')).length > 0, 'horodatage UTC seulement');
-  assert.ok(V.errors({ key: 'x#0', state: 'annule', at: '2026-03-10T08:00:00Z', reason: 'flemme' }, S('TaskEntryDto')).length > 0, 'motif hors liste fermee');
+  assert.deepEqual(V.errors({ id: uuid, key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00Z', done_date: '2026-03-11', value: 412.5, link: { kind: 'weighing', id: uuid }, window_snapshot: { start: '2026-03-10', end: '2026-03-12', due: '2026-03-11' } }, S('TaskEntryDto')), []);
+  assert.ok(V.errors({ id: uuid, key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00+01:00', done_date: '2026-03-11' }, S('TaskEntryDto')).length > 0, 'horodatage UTC seulement');
+  assert.ok(V.errors({ id: uuid, key: 'x#0', state: 'annule', at: '2026-03-10T08:00:00Z', reason: 'flemme' }, S('TaskEntryDto')).length > 0, 'motif hors liste fermee');
   assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
-  assert.deepEqual(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: true, farms: null, indicators: null }] }, S('OrgImpactView')), []);
-  assert.ok(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: false, farms: 4, indicators: [] }] }, S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: false, farms: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+  // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
+  assert.ok(V.errors(cell({ masked: false, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'publiee sans nombre de fermes refusee');
+  assert.deepEqual(V.errors(cell({ masked: false, farms: 7, indicators: [{ kpi: 'marge', kind: 'montant', direction: 'min', before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' }, evolution: 'amelioration' }], on_time_bp: 8123 }), S('OrgImpactView')), []);
+  // Point 15 : un montant n'est jamais un nombre nu.
+  assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
+  const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
+  assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
+});
+
+test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles ferme, validateur sans accord, photo, situation de depart volaille', () => {
+  const C = F.components.schemas;
+  assert.deepEqual(C.CatalogueEntry.properties.difficulte.oneOf[0].enum, ['facile', 'moyen', 'exigeant']);
+  assert.deepEqual(PS.properties.difficulte.enum, ['facile', 'moyen', 'exigeant']);
+  assert.equal(PS.properties.difficulty, undefined);
+  assert.deepEqual(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.enum, ['prix_moyens_pays', 'prix_par_defaut', 'prix_ferme']);
+  assert.match(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.description, /prix moyens du pays/);
+  const att = { validator_display: null, quality: 'veterinaire', validated_at: '2026-12-10T00:00:00Z', content_hash: 'a'.repeat(64) };
+  assert.deepEqual(V.errors(att, S('Attestation')), [], 'validateur sans accord : nom nul accepte');
+  assert.equal(C.TaskOccurrence.properties.rattrapable.type, 'boolean');
+  const D = F['x-display'];
+  assert.equal(D.ferme.non_realisee_rattrapable, 'En retard');
+  assert.equal(D.ferme.non_realisee, 'Pas faite');
+  assert.equal(F['x-media'].proof_photo.max_bytes, 300 * 1024);
+  assert.equal(F['x-media'].proof_photo.retention_days, 730);
+  // Contre-relecture v2 point 3 : aucune espece dans le contrat ; la situation de depart est un formulaire de pack.
+  assert.equal(F['x-baseline'].volaille, undefined);
+  assert.match(F['x-baseline'].rule, /farm_baseline du pack filiere/);
+  // Point 7 : les defauts d une devise ne sont pas des prix moyens d un pays.
+  assert.match(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.description, /prix moyens par defaut/);
+  // Point 2 : log_date du mobile = decalage du pays recu avec le manifeste.
+  assert.match(F['x-task-log'].log_date, /manifeste/);
+  const PP = readJson('docs/contracts/schemas/pack-objet-prix-parcours.schema.json');
+  assert.deepEqual(unknownKeywords(PP), []);
+  const VPP = makeValidator(PP);
+  assert.deepEqual(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500, prix_aliment_kg: 330 }, sources: ['releve marche Douala 2026-11'] }), []);
+  assert.ok(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500.5 }, sources: ['x x x'] }).length > 0, 'montant flottant refuse');
 });

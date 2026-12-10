@@ -89,6 +89,8 @@ test('politique de suivi : rappels des taches critiques non retirables, plafonds
   assert.deepEqual(VP.errors(pol), []);
   refused(VP.errors({ ...pol, reminders: { ...pol.reminders, critical_reminders: false } }), 'const', 'rappels critiques coupes');
   refused(VP.errors({ ...pol, limits: { ...pol.limits, max_relances_per_task: 4 } }), '> 3', 'plus de 3 relances (D-17 P-12)');
+  refused(VP.errors({ ...pol, limits: { ...pol.limits, external_per_farm_day: 3 } }), '> 2', 'plus de 2 messages externes par ferme et par jour (D-17 P-12, point 13)');
+  refused(VP.errors({ ...pol, limits: { ...pol.limits, quiet_hours: { from: '00:00', to: '00:00' } } }), 'not', 'heures calmes vides (point 13)');
   refused(VP.errors({ ...pol, limits: { ...pol.limits, max_personal_tasks: 201 } }), '> 200', 'plus de 200 taches personnelles (SEC-PARC-40)');
   refused(VP.errors({ ...pol, optional_statuses: ['bientot'] }), 'enum', 'statut hors liste fermee');
   refused(VP.errors({ ...pol, reasons: ['parce_que'] }), 'enum', 'motif hors liste fermee');

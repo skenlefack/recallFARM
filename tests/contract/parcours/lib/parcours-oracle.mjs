@@ -9,8 +9,20 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
 const MAX_SAFE = 9007199254740991;
 const STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', 'sans_objet'];
-const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre'];
+const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre'];
 const MAX_OCCURRENCES = 10000;
+
+// ---- Identifiant deterministe d'une ligne parcours_task_logs (x-task-log du contrat, B4) : UUID v5 RFC 4122 --------------
+import { createHash } from 'node:crypto';
+export const TASK_LOG_NAMESPACE = '6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d';
+export function uuidV5(namespace, name) {
+  const ns = Buffer.from(namespace.replace(/-/g, ''), 'hex');
+  const h = createHash('sha1').update(Buffer.concat([ns, Buffer.from(name, 'utf8')])).digest();
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+export const taskLogId = (enrollmentId, logDate) => uuidV5(TASK_LOG_NAMESPACE, `${enrollmentId.toLowerCase()}/${logDate}`);
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -323,19 +335,48 @@ export function resolveParcours(globalDoc, overlay) {
     out.i18n = isObj(out.i18n) ? out.i18n : {};
     for (const [lang, keys] of Object.entries(overlay.i18n)) out.i18n[lang] = { ...(out.i18n[lang] ?? {}), ...keys };
   }
-  // Resserrement seulement pour le contenu sanitaire et critique (SEC-PARC-36), quelles que soient les politiques.
-  for (const list of ['tasks', 'health_steps']) {
-    for (const g of globalDoc[list] ?? []) {
-      const r = (out[list] ?? []).find((x) => x.code === g.code);
-      if (!r) continue;
+  // Resserrement seulement (SEC-PARC-36, 26 ; revue v2 B1), quelles que soient les politiques declarees, sur les valeurs
+  // EFFECTIVES : une etape sanitaire est critique sauf `critical: false` ; une tache ou un element de biosecurite l'est
+  // seulement avec `critical: true`. Un element protege retire par la surcharge est restaure.
+  const restore = (o, g, f) => { if (own(g, f)) o[f] = clone(g[f]); else delete o[f]; };
+  const effCritical = (list, x) => (list === 'health_steps' ? x.critical !== false : x.critical === true);
+  for (const list of ['tasks', 'health_steps', 'biosecurity']) {
+    for (const g of Array.isArray(globalDoc[list]) ? globalDoc[list] : []) {
       const isStep = list === 'health_steps';
-      if (g.critical === true && r.critical !== true) { r.critical = true; rejected.push({ property: `${list}.${g.code}.critical`, reason: 'desserrement' }); }
+      const guarded = isStep || effCritical(list, g) || g.sanitary === true;
+      let r = (Array.isArray(out[list]) ? out[list] : []).find((x) => isObj(x) && x.code === g.code);
+      if (!r) {
+        if (!guarded) continue;
+        if (!Array.isArray(out[list])) out[list] = [];
+        out[list].push(clone(g)); rejected.push({ property: `${list}.${g.code}`, reason: 'desserrement' });
+        continue;
+      }
+      if (effCritical(list, g) && !effCritical(list, r)) { restore(r, g, 'critical'); rejected.push({ property: `${list}.${g.code}.critical`, reason: 'desserrement' }); }
       if (g.sanitary === true && r.sanitary !== true) { r.sanitary = true; rejected.push({ property: `${list}.${g.code}.sanitary`, reason: 'desserrement' }); }
-      if (isStep || WINDOW_GUARDED(g)) {
-        const gw = g.window ?? { before_days: 0, after_days: 0 }; const rw = r.window ?? { before_days: 0, after_days: 0 };
-        if (rw.before_days > gw.before_days || rw.after_days > gw.after_days) { if (g.window) r.window = clone(g.window); else delete r.window; rejected.push({ property: `${list}.${g.code}.window`, reason: 'desserrement' }); }
+      if (list !== 'biosecurity' && guarded) {
+        const gw = g.window ?? { before_days: 0, after_days: 0 }; const rw = isObj(r.window) ? r.window : { before_days: 0, after_days: 0 };
+        if (!(rw.before_days <= gw.before_days && rw.after_days <= gw.after_days)) { restore(r, g, 'window'); rejected.push({ property: `${list}.${g.code}.window`, reason: 'desserrement' }); }
+        if (isInt(g.late_limit_days) && !(isInt(r.late_limit_days) && r.late_limit_days <= g.late_limit_days)) { r.late_limit_days = g.late_limit_days; rejected.push({ property: `${list}.${g.code}.late_limit_days`, reason: 'desserrement' }); }
       }
     }
+  }
+  // Parametres : jamais sanitaire -> non sanitaire, fige -> ajustable, bornes elargies, liste de choix elargie ; un
+  // parametre sanitaire ou fige retire est restaure (B1).
+  for (const g of Array.isArray(globalDoc.params) ? globalDoc.params : []) {
+    let r = (Array.isArray(out.params) ? out.params : []).find((x) => isObj(x) && x.code === g.code);
+    if (!r) {
+      if (g.sanitary === true || g.adjustable === false) { if (!Array.isArray(out.params)) out.params = []; out.params.push(clone(g)); rejected.push({ property: `params.${g.code}`, reason: 'desserrement' }); }
+      continue;
+    }
+    if (g.sanitary === true && r.sanitary !== true) { r.sanitary = true; rejected.push({ property: `params.${g.code}.sanitary`, reason: 'desserrement' }); }
+    if (g.adjustable === false && r.adjustable !== false) { r.adjustable = false; rejected.push({ property: `params.${g.code}.adjustable`, reason: 'desserrement' }); }
+    if (r.type !== g.type) { Object.keys(r).forEach((k) => { if (k !== 'code') delete r[k]; }); Object.assign(r, clone(g)); rejected.push({ property: `params.${g.code}.type`, reason: 'desserrement' }); continue; }
+    if (isNum(g.min) && !(isNum(r.min) && r.min >= g.min)) { r.min = g.min; rejected.push({ property: `params.${g.code}.min`, reason: 'desserrement' }); }
+    if (isNum(g.max) && !(isNum(r.max) && r.max <= g.max)) { r.max = g.max; rejected.push({ property: `params.${g.code}.max`, reason: 'desserrement' }); }
+    if (Array.isArray(g.values) && !(Array.isArray(r.values) && r.values.every((v) => g.values.includes(v)))) { r.values = clone(g.values); rejected.push({ property: `params.${g.code}.values`, reason: 'desserrement' }); }
+    if (isNum(r.default) && isNum(r.min) && r.default < r.min) r.default = r.min;
+    if (isNum(r.default) && isNum(r.max) && r.default > r.max) r.default = r.max;
+    if (Array.isArray(r.values) && !r.values.includes(r.default)) r.default = g.default;
   }
   // Verrous de la Structure pour ses membres (SEC-PARC-41) : seulement s'ils resserrent.
   for (const lock of Array.isArray(overlay.param_locks) ? overlay.param_locks : []) {
@@ -373,112 +414,188 @@ function paramValue(p, v, currency) {
 }
 const defaultValue = (p, currency) => (p.type === 'money' ? (p.by_currency?.[currency] ? { amount_minor: p.by_currency[currency].default, currency } : null) : p.default);
 
+// Date metier d'un instant UTC pour un decalage fixe du pays (minutes ; Africa/Douala = 60). Le Dart n'a pas de base IANA
+// (Q-PAR-SPEC-04) : l'appelant fournit le decalage du pays a la date consideree.
+export function businessDate(at, offsetMinutes = 0) {
+  const k = instantKey(at); if (k === null || !isInt(offsetMinutes)) return null;
+  const d = dayNumber(k.slice(0, 10));
+  const minutes = Number(k.slice(11, 13)) * 60 + Number(k.slice(14, 16)) + offsetMinutes;
+  return d + Math.floor(minutes / 1440);
+}
+// Premiere realisation d'un lot (P-12, revue v2 point 7) : plus petit `at` des entrees `fait` dont l'id, l'horodatage et
+// la date de realisation sont lisibles (toutes les lignes du lot, orphelines comprises) ; null sinon. Calculable hors ligne.
+export function firstRealisationAt(entries) {
+  let best = null;
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!isObj(e) || e.state !== 'fait' || !isStr(e.id) || e.id.length === 0 || dayNumber(e.done_date) === null) continue;
+    const k = instantKey(e.at); if (k !== null && (best === null || k < best)) best = k;
+  }
+  return best;
+}
+// Premiers jours d'occurrence (>= start_day) de chaque source, pour savoir si une fenetre est deja close (B3).
+function earliestWindowEnd(doc, day0, startDay, values, windowOf, personal) {
+  const last = doc.duration_days - 1; let best = null;
+  const consider = (d, w) => { if (d < startDay || d > last) return; const end = day0 + d + (w?.after_days ?? 0); if (best === null || end < best) best = end; };
+  const firstOf = (from, to, every) => { if (from >= startDay) return from; const k = Math.ceil((startDay - from) / every); const d = from + k * every; return d <= to ? d : null; };
+  for (const t of doc.tasks ?? []) {
+    const ph = t.phase ? doc.phases.find((p) => p.code === t.phase) : null;
+    const d = isInt(t.day) ? t.day : t.day_param ? values[t.day_param] : firstOf(t.from_day ?? (ph ? ph.from_day : -(doc.lead_days ?? 0)), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
+    if (isInt(d)) consider(d, windowOf(t.code, t.window));
+  }
+  for (const s of doc.health_steps ?? []) consider(s.offset_days, s.window);
+  for (const t of personal) { const d = isInt(t.day) ? t.day : firstOf(t.from_day, t.to_day, t.every_days); if (isInt(d)) consider(d, windowOf(t.code, t.window)); }
+  return best;
+}
+
 export function applyFarmAdjustments(doc, ctx, journal) {
   if (!valid(doc)) return { ok: false, error: 'invalid_parcours' };
   if (!isStr(ctx?.currency) || !/^[A-Z]{3}$/.test(ctx.currency)) return { ok: false, error: 'invalid_currency' };
   const origin = dayNumber(ctx.start_date);
   if (origin === null) return { ok: false, error: 'invalid_date' };
   const currency = ctx.currency; const maxPerso = isInt(ctx.max_personal_tasks) ? ctx.max_personal_tasks : 20;
+  const offset = isInt(ctx.utc_offset_minutes) ? ctx.utc_offset_minutes : 0;
+  const startDay = isInt(ctx.start_day) ? ctx.start_day : 0;
+  const firstDone = instantKey(ctx.first_realisation_at);
   const params = new Map((doc.params ?? []).map((p) => [p.code, p]));
   const tasks = new Map((doc.tasks ?? []).map((t) => [t.code, t]));
   const steps = new Set((doc.health_steps ?? []).map((s) => s.code));
   const last = doc.duration_days - 1;
-  const values = {}; for (const p of doc.params ?? []) values[p.code] = defaultValue(p, currency);
-  let start = origin; const windows = {}; const milestones = {}; const personal = []; const off = new Set();
+  const defaults = {}; for (const p of doc.params ?? []) defaults[p.code] = defaultValue(p, currency);
+  const values = clone(defaults);
+  let start = origin; const events = {}; const milestones = {}; const personal = []; const off = new Set();
   const accepted = []; const rejected = [];
-  const adjusted = { params: new Set(), tasks: new Set(), start_date: false };
   const entries = Array.isArray(journal) ? journal : [];
-  const idOf = (x, i) => (isObj(x) && isStr(x.id) ? x.id : `#${i}`);
+  const inverse = new Map(); // id d'entree acceptee -> entree inverse (revert)
   const reverted = new Set();
-  const badRevert = new Set();
-  entries.forEach((x, i) => {
-    if (!isObj(x) || x.type !== 'revert') return;
-    const j = entries.findIndex((y, k) => k < i && isObj(y) && y.id === x.target);
-    if (!isStr(x.target) || j < 0 || entries[j].type === 'revert') badRevert.add(i); else reverted.add(j);
-  });
-  entries.forEach((x, i) => {
-    const id = idOf(x, i);
-    const reject = (reason) => rejected.push({ id, reason });
-    if (isObj(x) && x.type === 'revert') { if (badRevert.has(i)) reject('revert_invalide'); else accepted.push(id); return; }
-    if (reverted.has(i)) return;
-    if (!isObj(x)) return reject('type_inconnu');
-    if (!isStr(x.id)) return reject('id_invalide');
+  const latestWindow = (code) => { const ev = events[code]; return ev && ev.length ? ev[ev.length - 1].window : undefined; };
+  const windowOf = (code, base) => latestWindow(code) ?? base;
+
+  // Applique une entree (normale ou inverse) ; rend la raison du refus ou null. `at` = date metier de l'action.
+  const apply = (x) => {
     switch (x.type) {
       case 'param': {
         const p = params.get(x.code);
-        if (!p) return reject('inconnu');
-        if (p.adjustable !== true) return reject(p.locked_by_org ? 'verrouille_structure' : 'non_ajustable');
-        const r = paramValue(p, x.value, currency); if (r) return reject(r);
-        values[p.code] = clone(x.value); adjusted.params.add(p.code); break;
+        if (!p) return 'inconnu';
+        if (p.adjustable !== true) return p.locked_by_org ? 'verrouille_structure' : 'non_ajustable';
+        const r = paramValue(p, x.value, currency); if (r) return r;
+        const before = clone(values[p.code]);
+        values[p.code] = clone(x.value);
+        return { inverse: { type: 'param', code: p.code, value: before, _restore: true } };
       }
       case 'start_date': {
         const sda = doc.start_date_adjust;
-        if (!isObj(sda)) return reject('non_ajustable');
-        const firstDone = instantKey(ctx.first_realisation_at); const at = instantKey(x.at);
-        if (at === null) return reject('type');
-        if (firstDone !== null && at >= firstDone) return reject('fige');
-        const d = dayNumber(x.date); if (d === null) return reject('type');
-        if (d - origin < -sda.max_days_before || d - origin > sda.max_days_after) return reject('hors_bornes');
-        start = d; adjusted.start_date = d !== origin; break;
+        if (!isObj(sda)) return 'non_ajustable';
+        const d = dayNumber(x.date); const atD = businessDate(x.at, offset);
+        if (d === null || atD === null) return 'type';
+        const k = instantKey(x.at);
+        if (firstDone !== null && k >= firstDone) return 'fige';
+        const close = earliestWindowEnd(doc, start - startDay, startDay, values, windowOf, personal);
+        if (close !== null && atD > close) return 'fige';
+        if (d - origin < -sda.max_days_before || d - origin > sda.max_days_after) return 'hors_bornes';
+        for (const m of doc.milestones ?? []) {
+          const md = dayNumber(milestones[m.code]);
+          if (md !== null && Math.abs(md - (d - startDay + m.day)) > m.max_shift_days) return 'jalon';
+        }
+        const before = start; start = d;
+        return { inverse: { type: 'start_date', date: dateOf(before) } };
       }
       case 'task_window': {
         const t = tasks.get(x.task); const pt = personal.find((y) => y.code === x.task);
-        if (!t && !pt) return reject(steps.has(x.task) ? 'non_ajustable' : 'inconnu');
-        if (t && (WINDOW_GUARDED(t) || !isObj(t.window_adjust))) return reject('non_ajustable');
-        if (!isInt(x.before_days) || !isInt(x.after_days)) return reject('type');
+        if (!t && !pt) return steps.has(x.task) ? 'non_ajustable' : 'inconnu';
+        if (t && (WINDOW_GUARDED(t) || !isObj(t.window_adjust))) return 'non_ajustable';
+        const atD = businessDate(x.at, offset);
+        if (!isInt(x.before_days) || !isInt(x.after_days) || atD === null) return 'type';
         const maxB = t ? t.window_adjust.before_max : 30; const maxA = t ? t.window_adjust.after_max : 30;
-        if (x.before_days < 0 || x.after_days < 0 || x.before_days > maxB || x.after_days > maxA) return reject('hors_bornes');
-        windows[x.task] = { before_days: x.before_days, after_days: x.after_days }; adjusted.tasks.add(x.task); break;
+        if (x.before_days < 0 || x.after_days < 0 || x.before_days > maxB || x.after_days > maxA) return 'hors_bornes';
+        const base = t ? t.window : pt.window;
+        const before = windowOf(x.task, base) ?? { before_days: 0, after_days: 0 };
+        (events[x.task] ??= []).push({ date: atD, window: { before_days: x.before_days, after_days: x.after_days } });
+        return { inverse: { type: 'task_window', task: x.task, before_days: before.before_days, after_days: before.after_days } };
       }
       case 'task_add': {
-        if (doc.allow_personal_tasks === false) return reject('non_ajustable');
+        if (doc.allow_personal_tasks === false) return 'non_ajustable';
         const t = x.task;
-        if (!isObj(t) || !isStr(t.code) || !PERSO.test(t.code) || !isStr(t.label) || t.label.length < 1 || t.label.length > 280) return reject('type');
-        if (personal.some((y) => y.code === t.code)) return reject('doublon');
-        if (personal.length >= maxPerso) return reject('limite');
+        if (!isObj(t) || !isStr(t.code) || !PERSO.test(t.code) || !isStr(t.label) || t.label.length < 1 || t.label.length > 280) return 'type';
+        if (personal.some((y) => y.code === t.code)) return 'doublon';
+        if (personal.length >= maxPerso) return 'limite';
         const hd = isInt(t.day); const he = isInt(t.every_days);
-        if (hd === he || (t.day !== undefined && !hd) || (t.every_days !== undefined && !he)) return reject('type');
-        if (hd && (t.day < 0 || t.day > last)) return reject('hors_bornes');
+        if (hd === he || (t.day !== undefined && !hd) || (t.every_days !== undefined && !he)) return 'type';
+        if (hd && (t.day < 0 || t.day > last)) return 'hors_bornes';
         if (he) {
           const from = t.from_day ?? 0; const to = t.to_day ?? last;
-          if (!isInt(from) || !isInt(to)) return reject('type');
-          if (t.every_days < 1 || t.every_days > 365 || from < 0 || from > to || to > last) return reject('hors_bornes');
+          if (!isInt(from) || !isInt(to)) return 'type';
+          if (t.every_days < 1 || t.every_days > 365 || from < 0 || from > to || to > last) return 'hors_bornes';
         }
-        if (t.window !== undefined && !(isObj(t.window) && isInt(t.window.before_days) && isInt(t.window.after_days))) return reject('type');
-        if (t.window && (t.window.before_days < 0 || t.window.after_days < 0 || t.window.before_days > 30 || t.window.after_days > 30)) return reject('hors_bornes');
-        personal.push({ code: t.code, label: t.label, ...(hd ? { day: t.day } : { every_days: t.every_days, from_day: t.from_day ?? 0, to_day: t.to_day ?? last }), window: clone(t.window ?? { before_days: 0, after_days: 0 }), category: isStr(t.category) && SNAKE.test(t.category) ? t.category : 'autre' });
-        break;
+        if (t.window !== undefined && !(isObj(t.window) && isInt(t.window.before_days) && isInt(t.window.after_days))) return 'type';
+        if (t.window && (t.window.before_days < 0 || t.window.after_days < 0 || t.window.before_days > 30 || t.window.after_days > 30)) return 'hors_bornes';
+        const added = { code: t.code, label: t.label, ...(hd ? { day: t.day } : { every_days: t.every_days, from_day: t.from_day ?? 0, to_day: t.to_day ?? last }), window: clone(t.window ?? { before_days: 0, after_days: 0 }), category: isStr(t.category) && SNAKE.test(t.category) ? t.category : 'autre' };
+        personal.push(added);
+        return { inverse: { type: 'task_remove', code: t.code } };
       }
       case 'task_remove': {
         const k = personal.findIndex((y) => y.code === x.code);
-        if (k < 0) return reject(tasks.has(x.code) || steps.has(x.code) ? 'non_ajustable' : 'inconnu');
-        personal.splice(k, 1); delete windows[x.code]; off.delete(x.code); break;
+        if (k < 0) return tasks.has(x.code) || steps.has(x.code) ? 'non_ajustable' : 'inconnu';
+        const [removed] = personal.splice(k, 1); const ev = events[x.code]; delete events[x.code]; const wasOff = off.delete(x.code);
+        return { inverse: { type: '_restore_personal', task: removed, events: ev, off: wasOff, index: k } };
+      }
+      case '_restore_personal': {
+        if (personal.some((y) => y.code === x.task.code)) return 'doublon';
+        personal.splice(Math.min(x.index, personal.length), 0, x.task);
+        if (x.events) events[x.task.code] = x.events;
+        if (x.off) off.add(x.task.code);
+        return { inverse: { type: 'task_remove', code: x.task.code } };
       }
       case 'reminder_off': case 'reminder_on': {
         const t = tasks.get(x.task); const pt = personal.find((y) => y.code === x.task);
-        if (!t && !pt) return reject(steps.has(x.task) ? 'non_ajustable' : 'inconnu');
-        if (x.type === 'reminder_off') {
-          if (t && (t.critical === true || t.reminder?.enabled !== true || t.reminder?.farm_can_disable === false)) return reject('non_ajustable');
-          off.add(x.task); adjusted.tasks.add(x.task);
-        } else off.delete(x.task);
-        break;
+        if (!t && !pt) return steps.has(x.task) ? 'non_ajustable' : 'inconnu';
+        if (x.type === 'reminder_off' && t && (t.critical === true || t.reminder?.enabled !== true || t.reminder?.farm_can_disable === false)) return 'non_ajustable';
+        const was = off.has(x.task);
+        if (x.type === 'reminder_off') off.add(x.task); else off.delete(x.task);
+        return { inverse: { type: was ? 'reminder_off' : 'reminder_on', task: x.task } };
       }
-      case 'milestone': {
+      case 'milestone': case '_milestone_clear': {
         const m = (doc.milestones ?? []).find((y) => y.code === x.code);
-        if (!m) return reject('inconnu');
-        const d = dayNumber(x.date); if (d === null) return reject('type');
-        const expected = start - (ctx.start_day ?? 0) + m.day;
-        if (Math.abs(d - expected) > m.max_shift_days) return reject('hors_bornes');
-        milestones[m.code] = x.date; break;
+        if (!m) return 'inconnu';
+        const before = milestones[m.code];
+        if (x.type === '_milestone_clear') { delete milestones[m.code]; }
+        else {
+          const d = dayNumber(x.date); if (d === null) return 'type';
+          if (Math.abs(d - (start - startDay + m.day)) > m.max_shift_days) return 'hors_bornes';
+          milestones[m.code] = x.date;
+        }
+        return { inverse: before === undefined ? { type: '_milestone_clear', code: m.code } : { type: 'milestone', code: m.code, date: before } };
       }
-      default: return reject('type_inconnu');
+      default: return 'type_inconnu';
     }
-    accepted.push(id);
+  };
+
+  entries.forEach((x, i) => {
+    const id = isObj(x) && isStr(x.id) ? x.id : `#${i}`;
+    const reject = (reason) => rejected.push({ id, reason });
+    if (!isObj(x)) return reject('type_inconnu');
+    if (!isStr(x.id) || x.id.length === 0) return reject('id_invalide');
+    if (x.type === 'revert') {
+      // Un retour arriere est l'inverse de sa cible, applique a SA position avec SON horodatage et les memes refus
+      // (B2 : une date de demarrage figee ne se rouvre pas par un retour arriere).
+      const inv = inverse.get(x.target);
+      if (!isStr(x.target) || !inv || reverted.has(x.target)) return reject('revert_invalide');
+      const r = apply({ ...inv, at: x.at });
+      if (typeof r === 'string') return reject(r);
+      reverted.add(x.target); accepted.push(id); return;
+    }
+    if (isStr(x.type) && x.type.startsWith('_')) return reject('type_inconnu');
+    const r = apply(x);
+    if (typeof r === 'string') return reject(r);
+    inverse.set(x.id, r.inverse); accepted.push(id);
   });
+
+  const windows = {}; for (const [code, ev] of Object.entries(events)) if (ev.length) windows[code] = clone(ev[ev.length - 1].window);
+  const baseWindow = (code) => (tasks.get(code)?.window ?? personal.find((y) => y.code === code)?.window ?? { before_days: 0, after_days: 0 });
+  const adjustedTasks = [...new Set([...Object.keys(events).filter((c) => events[c].length && canon(windows[c]) !== canon(baseWindow(c))), ...off])];
   return {
-    ok: true, values, start_date: dateOf(start), windows, milestones, personal_tasks: personal, reminders_off: [...off],
+    ok: true, values, start_date: dateOf(start), windows, window_events: events, milestones, personal_tasks: personal, reminders_off: [...off],
     accepted, rejected,
-    adjusted: { params: [...adjusted.params], tasks: [...adjusted.tasks], start_date: adjusted.start_date },
+    adjusted: { params: (doc.params ?? []).map((p) => p.code).filter((c) => canon(values[c]) !== canon(defaults[c])), tasks: adjustedTasks, start_date: start !== origin },
   };
 }
 
@@ -509,14 +626,23 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   const today = dayNumber(ctx?.today); if (today === null) return { ok: false, error: 'invalid_date' };
   const closed = enr.closed_on === undefined || enr.closed_on === null ? null : dayNumber(enr.closed_on);
   if (enr.closed_on !== undefined && enr.closed_on !== null && closed === null) return { ok: false, error: 'invalid_date' };
-  const a = adj ?? { values: {}, windows: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } };
+  const a = adj ?? { values: {}, windows: {}, window_events: {}, milestones: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } };
   const optional = Array.isArray(ctx.optional_statuses) ? ctx.optional_statuses : [];
+  const offset = isInt(ctx.utc_offset_minutes) ? ctx.utc_offset_minutes : 0;
+  const maxBack = isInt(ctx.max_backdate_days) ? ctx.max_backdate_days : 7;
+  // Point 6 (D-17 P-12) : une etape dont la maladie releve d'un protocole `mandatory` du pays applicable au sujet est
+  // critique d'office, quel que soit le parcours (codes fournis par l'appelant depuis la pile resolue).
+  const mandatory = new Set(Array.isArray(ctx.mandatory_diseases) ? ctx.mandatory_diseases.filter(isStr) : []);
   const last = doc.duration_days - 1;
   const occ = [];
   const push = (src, kind, days, win, extra) => {
     days.forEach((d, n) => {
       if (d < b.sd || d > last) return;
-      const due = b.day0 + d + shift(d); const w = win ?? { before_days: 0, after_days: 0 };
+      const due = b.day0 + d + shift(d);
+      // B3 : un changement de fenetre (date metier de son at) ne s'applique qu'aux occurrences dont la fenetre n'etait pas
+      // close a cette date ; il ne rouvre jamais une occurrence close.
+      let w = win ?? { before_days: 0, after_days: 0 };
+      for (const ev of a.window_events?.[src.code] ?? []) { if (due + w.after_days < ev.date) break; w = ev.window; }
       occ.push({ key: `${src.code}#${n}`, code: src.code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(doc, d)?.code ?? null, ...extra });
     });
     if (occ.length > MAX_OCCURRENCES) throw new Error('too_many');
@@ -536,46 +662,76 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       const days = isInt(t.day) ? [t.day] : t.day_param ? [a.values[t.day_param] ?? (doc.params.find((p) => p.code === t.day_param)).default]
         : range(t.from_day ?? (ph ? ph.from_day : -(doc.lead_days ?? 0)), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
       const critical = t.critical === true;
-      push(t, 'tache', days, a.windows[t.code] ?? t.window, { late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null, critical, category: t.category, reminder: reminderOf(t, critical),
-        ajuste: a.windows[t.code] !== undefined || a.reminders_off.includes(t.code) || (t.day_param !== undefined && a.adjusted.params.includes(t.day_param)) });
+      push(t, 'tache', days, t.window, { late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null, critical, category: t.category, reminder: reminderOf(t, critical),
+        ajuste: a.adjusted.tasks.includes(t.code) || a.reminders_off.includes(t.code) || (t.day_param !== undefined && a.adjusted.params.includes(t.day_param)) });
     }
-    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { critical: s.critical !== false, category: 'sante', reminder: 'protocole', ajuste: false });
+    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false || mandatory.has(s.disease), category: 'sante', reminder: 'protocole', ajuste: false });
     for (const t of a.personal_tasks ?? []) {
       const days = isInt(t.day) ? [t.day] : range(t.from_day, t.to_day, t.every_days);
-      push(t, 'perso', days, a.windows[t.code] ?? t.window, { critical: false, category: t.category, reminder: a.reminders_off.includes(t.code) ? 'aucun' : 'app', ajuste: true });
+      push(t, 'perso', days, t.window, { critical: false, category: t.category, reminder: a.reminders_off.includes(t.code) ? 'aucun' : 'app', ajuste: true });
     }
   } catch { return { ok: false, error: 'too_many_occurrences' }; }
-  occ.sort((x, y) => x.due - y.due); // tri stable : ordre de generation a echeance egale
+  // B5 : departage EXPLICITE (echeance, puis rang de generation) : jamais un tri suppose stable (List.sort du Dart ne
+  // l'est pas au-dela de 32 elements).
+  occ.forEach((o, i) => { o.g = i; });
+  occ.sort((x, y) => x.due - y.due || x.g - y.g);
 
   const byKey = new Map(occ.map((o) => [o.key, o]));
-  const ignored = []; const orphans = []; const latest = new Map();
+  const ignored = []; const orphans = []; const latest = new Map(); const valids = new Map(); const retired = new Map();
   (Array.isArray(entries) ? entries : []).forEach((en, i) => {
     const ig = (reason) => ignored.push({ index: i, reason });
     if (!isObj(en) || !isStr(en.key)) return ig('cle_invalide');
+    if (!isStr(en.id) || en.id.length === 0) return ig('id_invalide');
     const at = instantKey(en.at); if (at === null) return ig('horodatage_invalide');
     const o = byKey.get(en.key);
     if (!o) { if (!orphans.includes(en.key)) orphans.push(en.key); return; }
     if (en.state === 'fait') {
       const d = dayNumber(en.done_date); if (d === null) return ig('date_invalide');
       if (d > today) return ig('date_future');
+      // Point 11 : date de realisation au plus max_backdate_days avant la date metier de la saisie, jamais apres.
+      const da = businessDate(en.at, offset);
+      if (d > da) return ig('date_future');
+      if (da - d > maxBack) return ig('antidate');
       if (d < b.s) return ig('avant_demarrage');
+    } else if (en.state === 'retire') {
+      // Contre-relecture v2 point 6 : retrait d'une realisation erronee (motif obligatoire), permis sur une critique ; ne
+      // vaut PAS annulation : l'occurrence redevient « non faite » et son statut est recalcule.
+      if (!REASONS.includes(en.reason)) return ig('motif_requis');
+      const r0 = retired.get(en.key);
+      if (r0 === undefined || at > r0) retired.set(en.key, at);
+      return;
     } else if (en.state === 'annule' || en.state === 'reporte') {
       if (!REASONS.includes(en.reason)) return ig('motif_requis');
       if (en.state === 'annule' && o.critical) return ig('critique');
       if (en.state === 'reporte') {
         if (!optional.includes('reportee')) return ig('statut_inactif');
         const nd = dayNumber(en.new_date); if (nd === null) return ig('date_invalide');
+        // Point 10 : report borne a [date metier de la saisie, dernier jour du parcours].
+        if (nd < businessDate(en.at, offset) || nd > b.day0 + doc.duration_days - 1) return ig('report_hors_bornes');
         if (o.critical && (nd < o.ws || nd > o.we)) return ig('critique');
       }
     } else return ig('etat_invalide');
-    const prev = latest.get(en.key);
-    if (!prev || at >= prev.at) latest.set(en.key, { at, en });
+    if (!valids.has(en.key)) valids.set(en.key, []);
+    valids.get(en.key).push({ at, en });
   });
+  // B4 : seule une entree VALIDE compte ; a egalite de at, le plus grand id (ordre des unites de code) : independant de
+  // l'ordre des lignes. Point 6 : une realisation `fait` anterieure au dernier `retire` de la cle ne compte plus.
+  const voided = new Set();
+  for (const [key, list] of valids) {
+    const rt = retired.get(key);
+    let best = null;
+    for (const v of list) {
+      if (rt !== undefined && v.en.state === 'fait' && v.at < rt) { voided.add(key); continue; }
+      if (!best || v.at > best.at || (v.at === best.at && v.en.id > best.en.id)) best = v;
+    }
+    if (best) latest.set(key, best);
+  }
 
   const out = occ.map((o) => {
     const r = { key: o.key, code: o.code, n: o.n, kind: o.kind, day: o.day, due_date: dateOf(o.due), window_start: dateOf(o.ws), window_end: dateOf(o.we),
       phase: o.phase, critical: o.critical, category: o.category, reminder: o.reminder, ajuste: o.ajuste };
     const en = latest.get(o.key)?.en;
+    if (voided.has(o.key)) r.realisation_retiree = true;
     if (en?.state === 'fait') {
       const snap = isObj(en.window_snapshot) && dayNumber(en.window_snapshot.start) !== null && dayNumber(en.window_snapshot.end) !== null ? en.window_snapshot : null;
       const ws = snap ? dayNumber(snap.start) : o.ws; const we = snap ? dayNumber(snap.end) : o.we; const d = dayNumber(en.done_date);
@@ -594,9 +750,34 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
     if (closed !== null && we >= closed) { r.status = 'sans_objet'; r.reason = 'lot_cloture'; return r; }
     if (ctx.suspended === true && o.kind === 'soin' && ws > today) { r.status = 'sans_objet'; r.reason = 'version_suspendue'; return r; }
     r.status = today < ws ? (r.reportee ? 'reportee' : 'a_venir') : today <= we ? 'en_cours' : 'non_realisee';
+    // D-17 P-13 : une occurrence non faite dont la fenetre est passee reste « rattrapable » (libelle ferme « En retard »)
+    // tant que today <= fin de fenetre + late_limit_days (sans limite : jusqu'a la fin du parcours) ; au-dela, « Pas faite ».
+    if (r.status === 'non_realisee') r.rattrapable = o.late_limit !== null && o.late_limit !== undefined ? today - we <= o.late_limit : today <= b.day0 + doc.duration_days - 1;
     return r;
   });
   return { ok: true, day0_date: dateOf(b.day0), occurrences: out, ignored_entries: ignored, orphans };
+}
+
+// ---- §9.6 bis Bascule de version : correspondance des cles (revue v2 point 16) -----------------------------------------
+// Les realisations saisies AVANT la bascule (at < switched_at) portent des cles de l'ancienne version. Une cle ancienne
+// est rattachee a l'occurrence de la nouvelle version de MEME CODE et de MEME JOUR du parcours ; sinon elle est orpheline
+// (gardee, jamais supprimee, jamais rattachee a une autre occurrence). Les entrees posterieures sont gardees telles quelles.
+export function remapEntries(oldDoc, newDoc, enr, adjOld, adjNew, entries, switchedAt) {
+  const sw = instantKey(switchedAt); if (sw === null) return { ok: false, error: 'invalid_date' };
+  const ctx = { today: '9999-12-31' };
+  const go = generateTasks(oldDoc, enr, adjOld, [], ctx); if (!go.ok) return go;
+  const gn = generateTasks(newDoc, enr, adjNew, [], ctx); if (!gn.ok) return gn;
+  const oldDay = new Map(go.occurrences.map((o) => [o.key, `${o.code}@${o.day}`]));
+  const newKey = new Map(gn.occurrences.map((o) => [`${o.code}@${o.day}`, o.key]));
+  const out = []; const orphans = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const at = isObj(e) ? instantKey(e.at) : null;
+    if (!isObj(e) || at === null || at >= sw) { out.push(e); continue; }
+    const k = newKey.get(oldDay.get(e.key));
+    if (k === undefined) { if (!orphans.includes(e.key)) orphans.push(e.key); continue; }
+    out.push(k === e.key ? e : { ...e, key: k, previous_key: e.key });
+  }
+  return { ok: true, entries: out, orphans };
 }
 
 // ---- §9.7 Protocole sanitaire pour le moteur de rappels (§2) ----------------------------------------------------------
@@ -617,22 +798,27 @@ export function healthProtocol(doc, diseases) {
 
 // ---- §9.8 Rappels de taches ---------------------------------------------------------------------------------------------
 const MOMENTS = ['ouverture', 'fermeture', 'retard', 'escalade'];
-export function taskReminders(occurrences, policy, today) {
+export function taskReminders(occurrences, policy, today, closedOn) {
   const t = dayNumber(today); if (t === null) return { ok: false, error: 'invalid_date' };
+  // Point 4 : lot clos -> aucun envoi apres la date de cloture (closedOn, date metier ; absent ou null = lot ouvert).
+  const closed = closedOn === undefined || closedOn === null ? null : dayNumber(closedOn);
+  if (closedOn !== undefined && closedOn !== null && closed === null) return { ok: false, error: 'invalid_date' };
   const r = policy.reminders; const maxRel = policy.limits.max_relances_per_task;
   const out = [];
   occurrences.forEach((o, idx) => {
     if (!['app', 'externe'].includes(o.reminder) || !['a_venir', 'en_cours', 'reportee', 'non_realisee'].includes(o.status)) return;
+    if (o.trop_tard === true) return; // point 3 : deja faite (trop tard), plus rien a rappeler
     const ws = dayNumber(o.window_start); const we = dayNumber(o.window_end);
     const cand = [['ouverture', ws - r.before_open_days, o.reminder]];
     if (r.at_close && we > ws) cand.push(['fermeture', we, o.reminder]);
     let rel = 0;
     if (r.after_close_days > 0 && rel < maxRel) { cand.push(['retard', we + r.after_close_days, o.reminder]); rel++; }
     const esc = r.escalation;
-    if (esc && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
+    if (esc && o.kind !== 'perso' && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
     const seen = new Set();
     for (const [moment, d, cls] of cand) {
-      if (d < t || d > t + 7 || seen.has(d)) continue;
+      // Lot clos : aucun envoi apres closed_on ; ni relance ni escalade le jour meme (contre-relecture v2 point 5).
+      if (d < t || d > t + 7 || seen.has(d) || (closed !== null && (d > closed || (d === closed && (moment === 'retard' || moment === 'escalade'))))) continue;
       seen.add(d);
       out.push({ key: o.key, moment, send_date: dateOf(d), channel_class: cls, critical: o.critical, _i: idx, _m: MOMENTS.indexOf(moment) });
     }
