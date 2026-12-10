@@ -58,7 +58,7 @@ describe('migration AdminNotifications (022)', () => {
     const u = await user(['ops']);
     await db.query(`INSERT INTO admin_notifications (recipient_id, action, entity, reason) VALUES ($1, 'arret_global', 'payment_routing', 'garde')`, [u]);
     const undone = await undoThrough(ds, 'AdminNotifications1761500000022');
-    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
+    expect(undone).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursKpiFinals1761500000036']);
     expect(await exists('public', 'admin_notifications')).toBe(false);
     expect(await exists(PAYMENT_BACKUP_SCHEMA, 'admin_notifications')).toBe(true);
     expect(await index('users_platform_staff_idx')).toBe(false);
@@ -67,7 +67,7 @@ describe('migration AdminNotifications (022)', () => {
     expect(await index('users_platform_staff_idx')).toBe(true);
     expect((await one(`SELECT reason FROM admin_notifications WHERE recipient_id = $1`, [u])).reason).toBe('garde');
     // a second cycle: the copy left by the first is replaced, nothing breaks
-    expect(await undoThrough(ds, 'AdminNotifications1761500000022')).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
+    expect(await undoThrough(ds, 'AdminNotifications1761500000022')).toEqual(['AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursKpiFinals1761500000036']);
     await ds.runMigrations({ transaction: 'each' });
     expect((await one(`SELECT count(*)::int AS n FROM admin_notifications WHERE recipient_id = $1`, [u])).n).toBe(1);
   });
@@ -93,7 +93,7 @@ describe('index payments_manual_refund_ref_uq (021, BE-A02-7)', () => {
     // an AUTOMATIC refund carrying the same string is not a manual reference
     await pay({ refund: { id: 'x', status: 'rembourse', external_ref: 'REF-X' } });
     const undone = await undoThrough(ds, 'PaymentAggregators1761500000021');
-    expect(undone).toEqual(['PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
+    expect(undone).toEqual(['PaymentAggregators1761500000021', 'AdminNotifications1761500000022', 'PasswordAuth1761500000025', 'TrialAccountColumns1761500000026', 'SignupTrialTables1761500000027', 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursKpiFinals1761500000036']);
     expect(await index('payments_manual_refund_ref_uq')).toBe(false);
     expect((await ds.runMigrations({ transaction: 'each' })).map((m: { name: string }) => m.name)).toEqual(undone);
     expect(await index('payments_manual_refund_ref_uq')).toBe(true);
@@ -101,12 +101,12 @@ describe('index payments_manual_refund_ref_uq (021, BE-A02-7)', () => {
 });
 
 describe('guard of the numbering of the migrations', () => {
-  it('the timestamps are unique and increase in the order of the list; 022, 025, 026, 027, 028, 029, 030, 031, 032, 033 and 034 follow 021', () => {
+  it('the timestamps are unique and increase in the order of the list; 022, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035 and 036 follow 021', () => {
     /* eslint-disable-next-line @typescript-eslint/no-var-requires */
     const { MIGRATIONS } = require('../src/database/data-source');
     const stamps = (MIGRATIONS as Array<{ name: string }>).map((m) => Number(/(\d{13})$/.exec(m.name)![1]));
     expect(new Set(stamps).size).toBe(stamps.length);
     expect([...stamps].sort((a, b) => a - b)).toEqual(stamps);
-    expect(stamps.slice(-12)).toEqual([1761500000021, 1761500000022, 1761500000025, 1761500000026, 1761500000027, 1761500000028, 1761500000029, 1761500000030, 1761500000031, 1761500000032, 1761500000033, 1761500000034]);
+    expect(stamps.slice(-14)).toEqual([1761500000021, 1761500000022, 1761500000025, 1761500000026, 1761500000027, 1761500000028, 1761500000029, 1761500000030, 1761500000031, 1761500000032, 1761500000033, 1761500000034, 1761500000035, 1761500000036]);
   });
 });

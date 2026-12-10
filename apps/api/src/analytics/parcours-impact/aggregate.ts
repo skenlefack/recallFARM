@@ -43,7 +43,8 @@ export interface ExecutionStats {
   on_time_contributors: number;
   late_mean_tenths: number | null;
   critical_missed: number;
-  grave: number;
+  /** Null when no farm had a valid `grave_delay_days` in its policy (serious delays not counted). */
+  grave: number | null;
   adjusted_bp: number | null;
 }
 
@@ -56,6 +57,12 @@ export interface ExecutionRow {
   farms: number | null;
   stats: ExecutionStats | null;
 }
+
+/** Sum of the known values; null when none is known. */
+const sumNullable = (l: Array<number | null>): number | null => {
+  const k = l.filter((v): v is number => v !== null);
+  return k.length ? k.reduce((a, b) => a + b, 0) : null;
+};
 
 /** One farm over several parcours of the same speculation: counts add up, indicators average (Q-PARC-02: mean of cycles). */
 export function mergeFarmCells(cells: readonly FarmCell[]): FarmCell {
@@ -75,7 +82,7 @@ export function mergeFarmCells(cells: readonly FarmCell[]): FarmCell {
       on_time_bp: den ? roundDivSigned(10000 * by.realisee_dans_les_delais, den) : null,
       late_mean_tenths: wSum ? roundDivSigned(lateW.reduce((a, x) => a + x.v * x.w, 0), wSum) : null,
       critical_missed: execs.reduce((a, e) => a + e.critical_missed, 0),
-      grave: execs.reduce((a, e) => a + e.grave, 0),
+      grave: sumNullable(execs.map((e) => e.grave)),
       adjusted: execs.reduce((a, e) => a + e.adjusted, 0),
     };
   }
@@ -167,7 +174,7 @@ export function aggregateExecution(farms: readonly FarmCell[]): ExecutionStats {
     on_time_contributors: rate.contributors,
     late_mean_tenths: late.length >= K_MIN ? median(late, true) : null,
     critical_missed: ex.reduce((a, e) => a + e.critical_missed, 0),
-    grave: ex.reduce((a, e) => a + e.grave, 0),
+    grave: sumNullable(ex.map((e) => e.grave)),
     adjusted_bp: total ? roundDivSigned(10000 * adjusted, total) : null,
   };
 }

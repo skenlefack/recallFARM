@@ -165,6 +165,8 @@ export class ParcoursEnrollment extends SyncedEntity {
   @Column('uuid', { nullable: true }) parent_enrollment_id: string | null;
   @Column('jsonb', { nullable: true }) upgrade_offer: Record<string, unknown> | null;
   @Column('timestamptz', { nullable: true }) first_realisation_at: Date | null;
+  /** Final value of each indicator ({code: value | null}), written at closing (Q-PARC-BE01-02); base of the farm and Structure "now". */
+  @Column('jsonb', { nullable: true }) kpi_finals: Record<string, number | null> | null;
 }
 
 /** Append-only journal of the changes a farm makes to its plan (SEC-PARC-29): UPDATE, DELETE and TRUNCATE are refused by trigger. */

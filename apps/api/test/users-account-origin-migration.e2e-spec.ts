@@ -13,7 +13,7 @@ import { undoThrough } from './migration-steps';
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5432/recallfarm_test';
 const NAME = 'UsersAccountOrigin1761500000032';
 /** Migrations executed after 032 (undone and replayed with it by `undoThrough`); each has its own up/down/up test. */
-const LATER = ['RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035'];
+const LATER = ['RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursKpiFinals1761500000036'];
 let db: Client;
 let ds: DataSource;
 const one = async (sql: string, p: unknown[] = []) => (await db.query(sql, p)).rows[0];
@@ -147,8 +147,7 @@ describe('migration 032 UsersAccountOrigin', () => {
 
   it('a down finding the copy already there refuses, nothing changed (column, trigger, rows)', async () => {
     const site = await siteUser();
-    await ds.undoLastMigration({ transaction: 'each' }); // the later migrations first (034, then 033): 032 must be the last one executed for this check
-    await ds.undoLastMigration({ transaction: 'each' });
+    for (let i = 0; i < LATER.length; i++) await ds.undoLastMigration({ transaction: 'each' }); // the later migrations first (036 to 033): 032 must be the last one executed for this check
     await db.query(`CREATE SCHEMA IF NOT EXISTS ${USERS_BACKUP_SCHEMA}`);
     await db.query(`CREATE TABLE ${ACCOUNT_ORIGIN_COPY} (id uuid)`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);

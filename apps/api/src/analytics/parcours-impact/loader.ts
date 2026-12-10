@@ -22,6 +22,7 @@ interface EnrollmentRow {
   start_day: number;
   status: string;
   closed_on: string | null;
+  kpi_finals: Record<string, number | null> | null;
   speculation: string | null;
   parcours_code: string;
   content: ParcoursDoc;
@@ -50,7 +51,7 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
   if (farms.length === 0) return [];
   const farmIds = farms.map((f) => f.id);
   const enrollments: EnrollmentRow[] = await ds.query(
-    `SELECT e.id, e.farm_id, e.subject_type, e.subject_id, e.start_date, e.start_day, e.status, e.closed_on,
+    `SELECT e.id, e.farm_id, e.subject_type, e.subject_id, e.start_date, e.start_day, e.status, e.closed_on, e.kpi_finals,
             p.speculation, p.code AS parcours_code, v.content, ov.content AS org_content
        FROM parcours_enrollments e
        JOIN parcours_versions v ON v.id = e.version_id
@@ -138,6 +139,7 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
         start_day: e.start_day,
         status: e.status,
         closed_on: e.closed_on,
+        kpi_finals: e.kpi_finals,
         journal: journal.filter((j) => j.enrollment_id === e.id),
         entries: logs.filter((l) => l.enrollment_id === e.id).flatMap((l) => Object.values(l.entries ?? {})),
         facts: subject?.facts ?? null,
@@ -155,7 +157,7 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
       currency: farm.currency,
       utc_offset_minutes: offsetMinutes(today, tz),
       today,
-      grave_delay_days: Number.isInteger(policy?.grave_delay_days) ? (policy.grave_delay_days as number) : Number.MAX_SAFE_INTEGER,
+      grave_delay_days: Number.isInteger(policy?.grave_delay_days) ? (policy.grave_delay_days as number) : null,
       optional_statuses: policy?.optional_statuses ?? [],
       cycles,
       baselines: Object.fromEntries(baselineRows.filter((b) => b.farm_id === farm.id).map((b) => [b.speculation, b.attributes])),

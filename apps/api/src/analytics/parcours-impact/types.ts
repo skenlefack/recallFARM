@@ -49,6 +49,8 @@ export interface CycleInput {
   closed_on: string | null;
   journal: JournalRow[];
   entries: unknown[];
+  /** Final values written at closing (`parcours_enrollments.kpi_finals`, keyed by the code of the indicator in the parcours); null when never written. */
+  kpi_finals: Record<string, number | null> | null;
   /** Facts of the subject read by the expressions of the pack kpis (`subject.*`). */
   facts: Record<string, unknown> | null;
   /** Sales minus expenses assigned to the subject, in the currency of the farm; null when the cycle has none. */
@@ -69,7 +71,8 @@ export interface FarmInput {
   currency: string;
   utc_offset_minutes: number;
   today: string;
-  grave_delay_days: number;
+  /** From the tracking policy; null when the pack gives none: serious delays are then not counted (engine). */
+  grave_delay_days: number | null;
   optional_statuses: string[];
   cycles: CycleInput[];
   /** `farm_baselines.attributes` by speculation. */

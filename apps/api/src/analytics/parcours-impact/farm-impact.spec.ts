@@ -28,6 +28,7 @@ const cycle = (over: Partial<CycleInput> = {}): CycleInput => ({
   closed_on: '2026-03-11',
   journal: [],
   entries: [],
+  kpi_finals: null,
   facts: { mort_pct: 4, poids: 1900 },
   net_minor: 500000,
   count: 100,
@@ -81,6 +82,21 @@ describe('computeCycle (P-8, P-10)', () => {
   it('an open cycle has its last day at the end of the parcours', () => {
     const r = computeCycle(cycle({ status: 'en_cours', closed_on: null }), farm([]))!;
     expect(r.targets.kx).toBe(5);
+  });
+});
+
+describe('kpi_finals (Q-PARC-BE01-02, x-impact)', () => {
+  it('the values written at closing, keyed by the code of the indicator, win over the expression', () => {
+    const r = computeCycle(cycle({ kpi_finals: { k1: 7, k2: 1500 } }), farm([]))!;
+    expect(r.actuals).toEqual({ kx: 7, ky: 1500 });
+  });
+  it('a null or missing final stays null: it is not computed again from the subject', () => {
+    const r = computeCycle(cycle({ kpi_finals: { k1: null } }), farm([]))!;
+    expect(r.actuals).toEqual({ kx: null, ky: null });
+  });
+  it('the farm and the Structure read the same value: the mean of the finals of the closed cycles', () => {
+    const cycles = [cycle({ enrollment_id: 'a', kpi_finals: { k1: 4 } }), cycle({ enrollment_id: 'b', kpi_finals: { k1: 6 }, closed_on: '2026-03-12' })];
+    expect(kpi(cellOf(computeFarmCells(farm(cycles), ['2026-Q1']), '2026-Q1'), 'kx').now).toBe(5);
   });
 });
 

@@ -47,6 +47,13 @@ export function computeCycle(c: CycleInput, f: Pick<FarmInput, 'currency' | 'utc
   const targets: Record<string, number | null> = {};
   for (const k of c.doc.kpis ?? []) {
     targets[k.kpi] = targetOn(k, lastDay);
+    if (c.kpi_finals !== null) {
+      // The value written at closing (the one the farm view shows): a key that is absent or null stays null, never re-evaluated.
+      const v = c.kpi_finals[k.code];
+      actuals[k.kpi] = isNum(v) ? v : null;
+      continue;
+    }
+    // Closed before the server wrote kpi_finals: the same expression on the subject as it is now (transitional, Q-PARC-DI02-01).
     const src = exprs[k.kpi];
     const r = src && c.facts ? evaluate(src, { subject: c.facts }) : null;
     actuals[k.kpi] = r && r.ok && isNum(r.value) ? r.value : null;
@@ -55,9 +62,9 @@ export function computeCycle(c: CycleInput, f: Pick<FarmInput, 'currency' | 'utc
   return { cycle: c, occurrences: gen.occurrences, actuals, targets, margin_minor: margin };
 }
 
-const metricsOf = (occ: Occurrence[], grave: number): ExecutionMetrics | null => {
+const metricsOf = (occ: Occurrence[], grave: number | null): ExecutionMetrics | null => {
   if (occ.length === 0) return null;
-  const { by_phase: _p, by_category: _c, ok: _o, ...m } = executionReport(occ, { grave_delay_days: grave });
+  const { by_phase: _p, by_category: _c, ok: _o, ...m } = executionReport(occ, { grave_delay_days: grave as number });
   return m;
 };
 

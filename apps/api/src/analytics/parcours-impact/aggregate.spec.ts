@@ -252,6 +252,14 @@ describe('mergeFarmCells (one farm over several parcours)', () => {
   });
 });
 
+describe('grave delays without a policy', () => {
+  it('stay null when no farm has a valid grave_delay_days, and add up the known ones otherwise', () => {
+    expect(aggregateExecution(many(5, { exec: exec(9000, { grave: null }) })).grave).toBeNull();
+    expect(aggregateExecution([...many(4, { exec: exec(9000, { grave: null }) }), farm({ exec: exec(9000, { grave: 2 }) })]).grave).toBe(2);
+    expect(mergeFarmCells([farm({ exec: exec(9000, { grave: null }) }), farm({ exec: exec(9000, { grave: 3 }) })]).exec!.grave).toBe(3);
+  });
+});
+
 describe('aggregateIndicators on its own', () => {
   it('returns the indicators sorted by kpi, evolution and gap from the engine', () => {
     const cells = many(5, { indicators: [ind(9, { kpi: 'zz' }), ind(4, { kpi: 'aa' })] });
