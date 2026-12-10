@@ -889,11 +889,14 @@ derniere finit a `duration_days - 1`) ; taches (`tasks_invalid` au-dela de 1 000
 `task_code_reserved` (prefixe `f_` reserve a la ferme), `task_duplicate` (codes uniques entre taches ET etapes
 sanitaires), `task_phase_unknown`, `task_schedule` (exactement un de `day`, `day_param`, `every_days` ; `from_day` et
 `to_day` seulement en recurrence), `task_day_invalid`, `task_day_outside_phase`, `task_day_param_invalid` (parametre
-`integer` valide dont `[min, max]` tient dans le parcours, et dans la phase sinon `task_day_outside_phase`),
+`integer` valide dont `[min + day_param_offset, max + day_param_offset]` tient dans le parcours, et dans la phase sinon
+`task_day_outside_phase` ; `day_param_offset` entier, defaut 0, seulement avec `day_param`, sinon `task_schedule`),
 `task_every_invalid` (1..365), `task_range_invalid`, `task_window_invalid`, `task_late_limit_invalid`,
 `task_window_adjust_forbidden` (tache critique ou sanitaire), `task_window_adjust_invalid` (fenetre par defaut hors des
 bornes ajustables)) ; etapes sanitaires (`health_steps_invalid` au-dela de 200 ; `step_invalid`, `step_code_invalid`,
-`step_duplicate`, `step_disease_invalid`, `step_offset_invalid`, `step_window_invalid`) ; parametres (`params_invalid`
+`step_duplicate`, `step_disease_invalid`, `step_offset_invalid` (ni `offset_days` entier du parcours ni `day_param`, ou
+`day_param_offset` sans `day_param`), `step_day_param_invalid` (`day_param` avec `offset_days`, parametre non `integer`, ou
+valeur admise + ecart hors du parcours), `step_window_invalid`) ; parametres (`params_invalid`
 au-dela de 50 ; `param_invalid`, `param_code_invalid`, `param_duplicate`, `param_type_invalid`, `param_bounds`,
 `param_values`, `param_money`, `param_adjustable_invalid`, `param_sanitary_adjustable`) ; indicateurs (`kpi_invalid`,
 `kpi_code_invalid`, `kpi_duplicate`, `kpi_ref_invalid`, `kpi_direction_invalid`, `kpi_target_invalid`,
@@ -1021,9 +1024,10 @@ due }, ... }` ; `ctx` : `{ today (date metier du pays), optional_statuses (polit
 `vaccination_protocol` `mandatory: true` de la pile resolue applicables au sujet (espece, type de production), fournies
 par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'office** (D-17 P-12, revue v2 point 6).
 1. Sources dans l'ordre : taches du parcours, etapes sanitaires (`kind: soin`), taches personnelles (`kind: perso`).
-   Jours : `day` ; `day_param` -> valeur ajustee du parametre ; recurrence de `from_day` (defaut : debut de la phase,
+   Jours : `day` ; `day_param` -> valeur ajustee du parametre **+ `day_param_offset`** (MP-PARC-03 : une tache ou une
+   etape critique suit un parametre ajustable, ex. controle du delai d'attente = jour de vente - 3) ; recurrence de `from_day` (defaut : debut de la phase,
    sinon `-lead_days`) a `to_day` (defaut : fin de la phase, sinon `duration_days - 1`) par pas de `every_days` ; etape :
-   `offset_days`. **Cle stable** `<code>#<n>` (`n` = rang du jour dans cette liste, calcule avant tout filtre).
+   `offset_days`, ou `day_param` + `day_param_offset` comme une tache. **Cle stable** `<code>#<n>` (`n` = rang du jour dans cette liste, calcule avant tout filtre).
 2. Jours `< start_day` non generes (entree en cours de parcours). Au-dela de 10 000 occurrences : `too_many_occurrences`.
 3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
    prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre : depart = `window` de la source, sinon
@@ -1090,7 +1094,8 @@ rendues a part, intactes, dans `orphan_entries` (revue du moteur S6). Le serveur
 Objet `{ kind: vaccination_protocol, code: parcours.<code>, species, production_type?, reference: start_date, mandatory:
 false, steps: [{ code, disease, offset_days, route?, withdrawal_*_days? }] }` passe au moteur de rappels §2 avec le sujet
 `{ start_date: day0 }` (regles 1 a 8 inchangees). `diseases` (codes de la pile, ou `null` = pas de controle) : etape
-d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`. Troisieme argument `closed_steps` (D-17
+d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`. Quatrieme argument `values` (sortie `values` de §9.4) : le jour d'une etape a `day_param` = valeur ajustee (entier dans
+`[min, max]`, sinon defaut) + `day_param_offset`, rendu dans `offset_days` du protocole. Troisieme argument `closed_steps` (D-17
 P-14) : codes des etapes dont l'occurrence porte `start_frozen` (close avant un deplacement de la date) : ecartees
 (`reason: close`), pour que le moteur de rappels, qui ne connait qu'une date de reference, ne les deplace pas.
 

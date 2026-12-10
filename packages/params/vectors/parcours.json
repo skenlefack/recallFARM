@@ -670,6 +670,66 @@
    ]
   },
   {
+   "name": "MP03 day_param_offset : jour du parametre + ecart hors du parcours pour une valeur admise",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "x",
+      "day_param": "p_day",
+      "day_param_offset": -8,
+      "category": "c"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "tasks[0].day_param",
+     "code": "task_day_param_invalid"
+    }
+   ]
+  },
+  {
+   "name": "MP03 day_param_offset sans day_param : task_schedule",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "x",
+      "day": 2,
+      "day_param_offset": 1,
+      "category": "c"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "tasks[0]",
+     "code": "task_schedule"
+    }
+   ]
+  },
+  {
+   "name": "MP03 etape avec offset_days ET day_param",
+   "doc": "mini",
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s2",
+      "disease": "d2",
+      "offset_days": 3,
+      "day_param": "p_day"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "health_steps[0].day_param",
+     "code": "step_day_param_invalid"
+    }
+   ]
+  },
+  {
    "name": "jalons dans un ordre non croissant",
    "doc": "mini",
    "patch": {
@@ -4787,6 +4847,269 @@
    }
   },
   {
+   "name": "MP03 : tache critique et etape qui suivent le parametre de vente (jour 7 par defaut) avec un ecart",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_att",
+      "day_param": "p_day",
+      "day_param_offset": -3,
+      "critical": true,
+      "category": "c"
+     }
+    ],
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "t_att#0": {
+      "day": 4,
+      "due_date": "2026-03-05",
+      "critical": true
+     },
+     "s2#0": {
+      "day": 5,
+      "due_date": "2026-03-06",
+      "kind": "soin"
+     }
+    }
+   }
+  },
+  {
+   "name": "MP03 : parametre de vente ajuste a 9 : tache et etape suivent (jour 6 et 7)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "param",
+     "code": "p_day",
+     "value": 9
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_att",
+      "day_param": "p_day",
+      "day_param_offset": -3,
+      "critical": true,
+      "category": "c"
+     }
+    ],
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "t_att#0": {
+      "day": 6,
+      "due_date": "2026-03-07"
+     },
+     "s2#0": {
+      "day": 7,
+      "due_date": "2026-03-08"
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
@@ -7003,6 +7326,37 @@
       "reason": "close"
      }
     ]
+   }
+  },
+  {
+   "name": "MP03 : etape suivant un parametre ajuste (9 - 2 = jour 7) dans le protocole du moteur de rappels",
+   "doc": "mini",
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "diseases": null,
+   "values": {
+    "p_day": 9
+   },
+   "expected": {
+    "ok": true,
+    "protocol": {
+     "steps": [
+      {
+       "code": "s2",
+       "disease": "d2",
+       "offset_days": 7
+      }
+     ]
+    },
+    "ignored": []
    }
   },
   {

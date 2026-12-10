@@ -149,7 +149,7 @@ test('degres-jours, delai d attente, depart a rebours, protocole sanitaire', () 
   for (const c of V.withdrawal) assert.deepEqual(O.withdrawalUntil(c.act, c.product_days, c.floor_days), c.expected, c.name);
   for (const c of V.anchor) assert.deepEqual(O.startFromTarget(docOf(c.doc, c.patch), c.target), c.expected, c.name);
   for (const c of V.health) {
-    const r = O.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps);
+    const r = O.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps, c.values);
     subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, c.name);
     subset(r.protocol, c.expected.protocol, `${c.name} protocole`);
   }

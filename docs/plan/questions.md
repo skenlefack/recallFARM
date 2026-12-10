@@ -583,3 +583,18 @@ Pour le PO : 03 (preuve d'expertise), 04 (experts de Structure), 08 (nom du vali
 | Q-WEB-PARC-08 | **Verrous de Structure sur un montant** : `ParamLock.min/max` sont des nombres sans devise ; pour un parametre `money`, quelle devise ? | **OUVERTE (architecte)** : la console compare aux bornes de la premiere devise du parametre ; a trancher (`by_currency` dans le verrou ?). |
 | Q-WEB-PARC-09 | **Apport agrege et ajustements des membres (C10)** relevent de WEB-PARC-02 (`apps/web/src/org/parcours`). | **Applique** : C10 ne porte ici que la derivation et les verrous. |
 
+## Reponses de l'architecte aux questions de BE-PARC-01 (2026-12-10, contrat parcours 0.2.0, branche feat/P2-parcours-contrats-v2)
+
+| ID | Reponse |
+|----|---------|
+| Q-PARC-BE01-01 | **Approuve** : repli `DEFAULT_TRACKING_POLICY` tant que la pile n a pas d objet `task_tracking_policy` (aucun statut optionnel, `max_personal_tasks` 20, plafond 200, antidatage 7 jours). Une fois `pays.CM` 1.5.0 fusionne (MP-PARC-06), seule la politique de la pile compte ; une cle absente suit ENGINES §9.8 (moment ignore) et §9.9 (`grave: null`), jamais un defaut code en dur. |
+| Q-PARC-BE01-02 | **Tranchee** (contrat `x-impact`, `EnrollmentView.kpi_finals`) : a la cloture d une inscription, le serveur calcule et ecrit `kpi_finals` (code d indicateur -> valeur) avec l objet `kpi` de la pile (moteur d expressions sur le sujet a la cloture) ; null si l objet manque. `FarmImpactView.now` = moyenne des `kpi_finals` des inscriptions closes des 12 derniers mois ; `margin_per_subject.now` = marge realisee generique (`x-baseline.margin`). DI-PARC-02 agrege les MEMES valeurs par ferme consentante (contributors, k >= 5). |
+| Q-PARC-BE01-03 | **Approuve** : `switched_from_version_id` et `switched_from_org_version_id` ajoutes a `EnrollmentView` ; la demande a DI-PARC-01 (requests.md de BE01) est fondee. |
+| Q-PARC-BE01-04 | **Tranchee** (`x-signature`) : signature Ed25519 du JSON canonique des packs de l enveloppe `SignedParcoursEnvelope` complete ; MP-PARC-04 la pose a la publication ; le manifeste rend la colonne ou la recalcule a l identique, un e2e verifie l egalite. |
+| Q-PARC-BE01-05 | **Fait** : `utc_offset_minutes` (obligatoire) et `timezone` dans la reponse du manifeste, objet ferme. |
+| Q-PARC-BE01-06 | **Declarees** (`x-realisation-reasons`) : `cle_inconnue` (REST) et `tache_close` (SEC-PARC-39 : seul `retire` sur une occurrence realisee, annulee ou sans objet) ; la synchro garde la cle inconnue en orpheline. |
+| Q-PARC-BE01-07 | **Tranchee** : `imposee_sanitaire` = bascule par un traitement SERVEUR juste apres la publication (toutes les inscriptions ouvertes de la version precedente, `switched_at` = instant du traitement, journal rejoue sur la nouvelle version, message a l eleveur) ; les appareils la recoivent a la synchronisation suivante. `proposee` reste une action de la ferme (`POST /upgrade`). |
+| Q-PARC-BE01-08 | **Approuve** : un parcours global vaut pour tous les pays ; SEC-PARC-06 « globaux de son pays » se lit « globaux publies + parcours de ses Structures actives » ; le pays intervient par `parcours_prices` et les protocoles du pack pays. |
+| Q-PARC-BE01-09 | **Approuve** : `applied` avec `server_fields { outcome: refuse, reason, received_at }` (ajout seul, SEC-PARC-29). |
+| Q-PARC-BE01-10 | **Approuve** (`x-signature.surcharge`). |
+| Q-PARC-MARK-01 | (console et MP-PARC-03) Format des marques `a_valider`. **Tranchee** : `MarkerRef = { list, code }` (marque du document : `{ list: null, code: null }`, jalons compris : `list: milestones`) ; `ParcoursVersionView.markers` = COMPTE, `marked` = LISTE ; `TransitionDto.acknowledged_markers` = `tous` ou liste de `MarkerRef`. La forme textuelle `liste[code]` de la console est a remplacer. |
