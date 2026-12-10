@@ -42,7 +42,9 @@ function generate(spec: Json): Json {
     c.journal,
   );
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
-  return P.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
+  // adj_patch: first-level properties of the adjusted state replaced (forged state, review (a)).
+  const a2 = adj.ok && c.adj_patch ? { ...adj, ...c.adj_patch } : adj;
+  return P.generateTasks(doc, enr, a2.ok ? a2 : null, c.entries, c.ctx);
 }
 const policyOf = (c: Json): Json => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
 /** Opt-in bench (like workflows.spec.ts): PARCOURS_BENCH=1 npx jest src/params/engine/parcours.spec.ts */
@@ -71,6 +73,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       'business_date',
       'first_realisation',
       'remap',
+      'start_preview',
     ];
     expect(Object.keys(V).sort()).toEqual([...groups, 'fixtures', 'note', 'version'].sort());
     for (const g of groups) {
@@ -200,7 +203,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       expect(P.startFromTarget(docOf(c.doc, c.patch), c.target)).toEqual(c.expected);
     });
     it.each(named('health'))('health: %s', (n, c) => {
-      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases);
+      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps, c.values);
       subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, n);
       subset(r.protocol, c.expected.protocol, `${n} protocole`);
     });
@@ -232,6 +235,12 @@ describe('parcours.json (shared vectors, TS)', () => {
     expect(a.occurrences).toEqual(b.occurrences);
   });
 
+  describe('start_preview (D-17 P-14)', () => {
+    it.each(named('start_preview'))('%s', (_n, c) => {
+      expect(P.previewStartDate(docOf(c.doc, c.patch), c.ctx, c.journal, c.candidate)).toEqual(c.expected);
+    });
+  });
+
   describe('remap (version switch, point 16)', () => {
     it.each(named('remap'))('%s', (n, c) => {
       const oldDoc = docOf(c.old, c.old_patch);
@@ -240,6 +249,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       const r: Json = P.remapEntries(oldDoc, newDoc, c.enrollment, P.applyFarmAdjustments(oldDoc, ctx, []) as Json, P.applyFarmAdjustments(newDoc, ctx, []) as Json, c.entries, c.switched_at);
       expect(r.ok).toBe(c.expected.ok);
       expect(r.orphans).toEqual(c.expected.orphans);
+      if (c.expected.orphan_entry_ids) expect(r.orphan_entries.map((e: Json) => e.id)).toEqual(c.expected.orphan_entry_ids);
       expect(r.entries.length).toBe(c.expected.entries.length);
       c.expected.entries.forEach((e: Json, i: number) => subset(r.entries[i], e, `${n} [${i}]`));
     });

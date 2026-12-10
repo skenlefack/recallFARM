@@ -670,6 +670,66 @@
    ]
   },
   {
+   "name": "MP03 day_param_offset : jour du parametre + ecart hors du parcours pour une valeur admise",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "x",
+      "day_param": "p_day",
+      "day_param_offset": -8,
+      "category": "c"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "tasks[0].day_param",
+     "code": "task_day_param_invalid"
+    }
+   ]
+  },
+  {
+   "name": "MP03 day_param_offset sans day_param : task_schedule",
+   "doc": "mini",
+   "patch": {
+    "tasks": [
+     {
+      "code": "x",
+      "day": 2,
+      "day_param_offset": 1,
+      "category": "c"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "tasks[0]",
+     "code": "task_schedule"
+    }
+   ]
+  },
+  {
+   "name": "MP03 etape avec offset_days ET day_param",
+   "doc": "mini",
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s2",
+      "disease": "d2",
+      "offset_days": 3,
+      "day_param": "p_day"
+     }
+    ]
+   },
+   "expected": [
+    {
+     "path": "health_steps[0].day_param",
+     "code": "step_day_param_invalid"
+    }
+   ]
+  },
+  {
    "name": "jalons dans un ordre non croissant",
    "doc": "mini",
    "patch": {
@@ -1825,7 +1885,7 @@
    }
   },
   {
-   "name": "moteur B1 : elargissement d une fenetre close puis decalage du demarrage : fige (la fenetre close n est pas rouverte)",
+   "name": "moteur B1 sous P-14 : elargissement d une fenetre close puis decalage : tous deux acceptes (la generation ne rouvre rien)",
    "doc": "mini",
    "patch": {
     "tasks": [
@@ -1871,19 +1931,15 @@
    ],
    "expected": {
     "accepted": [
-     "w"
+     "w",
+     "s"
     ],
-    "rejected": [
-     {
-      "id": "s",
-      "reason": "fige"
-     }
-    ],
-    "start_date": "2026-03-01"
+    "rejected": [],
+    "start_date": "2026-03-04"
    }
   },
   {
-   "name": "moteur B1 variante : tache personnelle close retiree, decalage du demarrage fige, retour arriere du retrait",
+   "name": "moteur B1 variante sous P-14 : tache personnelle close retiree, decalage accepte, retour arriere du retrait",
    "doc": "mini",
    "patch": {
     "tasks": [],
@@ -1929,15 +1985,11 @@
     "accepted": [
      "a",
      "r",
+     "s",
      "v"
     ],
-    "rejected": [
-     {
-      "id": "s",
-      "reason": "fige"
-     }
-    ],
-    "start_date": "2026-03-01"
+    "rejected": [],
+    "start_date": "2026-03-04"
    },
    "personal_codes": [
     "f_x"
@@ -2156,7 +2208,7 @@
    }
   },
   {
-   "name": "moteur B1 (scenario Dart) : jour 5, fenetre {0,1}, elargie a 20 le 9 mars apres fermeture puis decalage : fige",
+   "name": "moteur B1 (scenario Dart) sous P-14 : jour 5, fenetre {0,1}, elargie a 20 le 9 mars apres fermeture puis decalage : acceptes",
    "doc": "mini",
    "patch": {
     "tasks": [
@@ -2202,19 +2254,15 @@
    ],
    "expected": {
     "accepted": [
-     "w"
+     "w",
+     "s"
     ],
-    "rejected": [
-     {
-      "id": "s",
-      "reason": "fige"
-     }
-    ],
-    "start_date": "2026-03-01"
+    "rejected": [],
+    "start_date": "2026-03-06"
    }
   },
   {
-   "name": "moteur B1 jalons compris : un jalon qui avance l echeance ferme la fenetre plus tot, decalage fige",
+   "name": "moteur B1 jalons compris sous P-14 : jalon saisi puis decalage dans sa borne : acceptes",
    "doc": "mini",
    "patch": {
     "tasks": [
@@ -2254,15 +2302,11 @@
    ],
    "expected": {
     "accepted": [
-     "m"
+     "m",
+     "s"
     ],
-    "rejected": [
-     {
-      "id": "s",
-      "reason": "fige"
-     }
-    ],
-    "start_date": "2026-03-01"
+    "rejected": [],
+    "start_date": "2026-03-02"
    }
   },
   {
@@ -2336,7 +2380,7 @@
    }
   },
   {
-   "name": "B3 : date de demarrage deplacee apres la fermeture d une fenetre, sans realisation : figee",
+   "name": "P-14 (remplace B3 « figee a la fermeture ») : date deplacee apres la fermeture d une fenetre, sans realisation : acceptee (evenement date)",
    "doc": "mini",
    "ctx": {
     "currency": "XAF",
@@ -2351,13 +2395,19 @@
     }
    ],
    "expected": {
-    "rejected": [
-     {
-      "id": "a1",
-      "reason": "fige"
-     }
+    "accepted": [
+     "a1"
     ],
-    "start_date": "2026-03-01"
+    "rejected": [],
+    "start_date": "2026-03-04",
+    "start_origin": "2026-03-01",
+    "start_events": [
+     {
+      "date": "2026-03-04",
+      "day0": "2026-03-04",
+      "seq": 0
+     }
+    ]
    }
   },
   {
@@ -4564,6 +4614,502 @@
    }
   },
   {
+   "name": "P-14 : decalage de +3 le 4 mars avant toute realisation : occurrences closes gardees, ouvertes deplacees",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "day0_date": "2026-03-04",
+    "by_key": {
+     "t_daily#0": {
+      "due_date": "2026-03-01",
+      "status": "non_realisee",
+      "start_frozen": true
+     },
+     "t_daily#2": {
+      "due_date": "2026-03-03",
+      "status": "non_realisee",
+      "start_frozen": true
+     },
+     "t_rec#0": {
+      "due_date": "2026-03-06",
+      "status": "a_venir"
+     },
+     "t_daily#3": {
+      "due_date": "2026-03-07",
+      "status": "a_venir"
+     },
+     "s1#0": {
+      "due_date": "2026-03-08",
+      "status": "a_venir"
+     }
+    }
+   }
+  },
+  {
+   "name": "P-14 : avancer de 2 jours le 4 mars ferme d un coup des fenetres ouvertes (non_realisee)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-02-27",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "day0_date": "2026-02-27",
+    "by_key": {
+     "t_daily#0": {
+      "due_date": "2026-03-01",
+      "start_frozen": true
+     },
+     "t_rec#0": {
+      "due_date": "2026-03-01",
+      "status": "non_realisee"
+     },
+     "t_daily#3": {
+      "due_date": "2026-03-02",
+      "status": "non_realisee"
+     },
+     "t_crit#0": {
+      "due_date": "2026-03-02",
+      "status": "non_realisee"
+     },
+     "s1#0": {
+      "due_date": "2026-03-03",
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "P-14 : retour arriere de la date le 4 mars, soumis aux memes regles : les occurrences closes sous la date deplacee la gardent",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-01T08:00:00Z"
+    },
+    {
+     "id": "r",
+     "type": "revert",
+     "target": "s",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "day0_date": "2026-03-01",
+    "by_key": {
+     "t_daily#0": {
+      "due_date": "2026-03-03",
+      "status": "non_realisee",
+      "start_frozen": true
+     },
+     "t_daily#1": {
+      "due_date": "2026-03-02",
+      "status": "non_realisee"
+     },
+     "t_crit#0": {
+      "due_date": "2026-03-04",
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "P-14 : decalage refuse apres une realisation (fige), echeances inchangees",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-02T08:00:00Z"
+    }
+   ],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_daily#0",
+     "state": "fait",
+     "done_date": "2026-03-01",
+     "at": "2026-03-01T09:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "day0_date": "2026-03-01",
+    "by_key": {
+     "t_daily#2": {
+      "due_date": "2026-03-03"
+     }
+    }
+   }
+  },
+  {
+   "name": "B1 sous P-14 (generation) : fenetre close elargie puis decalage : l occurrence close garde echeance et fenetre",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t",
+     "before_days": 0,
+     "after_days": 5,
+     "at": "2026-03-05T08:00:00Z"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-04",
+     "at": "2026-03-05T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-05"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t",
+      "day": 2,
+      "window": {
+       "before_days": 0,
+       "after_days": 0
+      },
+      "window_adjust": {
+       "before_max": 0,
+       "after_max": 5
+      },
+      "category": "c"
+     }
+    ],
+    "health_steps": [],
+    "start_date_adjust": {
+     "max_days_before": 5,
+     "max_days_after": 10
+    }
+   },
+   "expected": {
+    "day0_date": "2026-03-04",
+    "by_key": {
+     "t#0": {
+      "due_date": "2026-03-03",
+      "window_end": "2026-03-03",
+      "status": "non_realisee",
+      "start_frozen": true
+     }
+    }
+   }
+  },
+  {
+   "name": "MP03 : tache critique et etape qui suivent le parametre de vente (jour 7 par defaut) avec un ecart",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_att",
+      "day_param": "p_day",
+      "day_param_offset": -3,
+      "critical": true,
+      "category": "c"
+     }
+    ],
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "t_att#0": {
+      "day": 4,
+      "due_date": "2026-03-05",
+      "critical": true
+     },
+     "s2#0": {
+      "day": 5,
+      "due_date": "2026-03-06",
+      "kind": "soin"
+     }
+    }
+   }
+  },
+  {
+   "name": "MP03 : parametre de vente ajuste a 9 : tache et etape suivent (jour 6 et 7)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "param",
+     "code": "p_day",
+     "value": 9
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 1,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_att",
+      "day_param": "p_day",
+      "day_param_offset": -3,
+      "critical": true,
+      "category": "c"
+     }
+    ],
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "t_att#0": {
+      "day": 6,
+      "due_date": "2026-03-07"
+     },
+     "s2#0": {
+      "day": 7,
+      "due_date": "2026-03-08"
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
@@ -6763,6 +7309,57 @@
    }
   },
   {
+   "name": "P-14 : etape close avant un deplacement de la date ignoree par le moteur de rappels",
+   "doc": "mini",
+   "diseases": null,
+   "closed_steps": [
+    "s1"
+   ],
+   "expected": {
+    "ok": true,
+    "protocol": {
+     "steps": []
+    },
+    "ignored": [
+     {
+      "step": "s1",
+      "reason": "close"
+     }
+    ]
+   }
+  },
+  {
+   "name": "MP03 : etape suivant un parametre ajuste (9 - 2 = jour 7) dans le protocole du moteur de rappels",
+   "doc": "mini",
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s2",
+      "disease": "d2",
+      "day_param": "p_day",
+      "day_param_offset": -2
+     }
+    ]
+   },
+   "diseases": null,
+   "values": {
+    "p_day": 9
+   },
+   "expected": {
+    "ok": true,
+    "protocol": {
+     "steps": [
+      {
+       "code": "s2",
+       "disease": "d2",
+       "offset_days": 7
+      }
+     ]
+    },
+    "ignored": []
+   }
+  },
+  {
    "name": "maladie absente de la pile : etape ecartee",
    "doc": "mini",
    "diseases": [
@@ -6919,6 +7516,86 @@
       "key": "t_daily#0"
      }
     ]
+   }
+  }
+ ],
+ "start_preview": [
+  {
+   "name": "P-14 apercu : avancer de 2 jours le 4 mars ferme 3 occurrences ouvertes",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "candidate": {
+    "date": "2026-02-27",
+    "at": "2026-03-04T08:00:00Z"
+   },
+   "expected": {
+    "ok": true,
+    "accepted": true,
+    "closing": [
+     {
+      "key": "t_rec#0",
+      "due_date_before": "2026-03-03",
+      "due_date_after": "2026-03-01",
+      "critical": false
+     },
+     {
+      "key": "t_daily#3",
+      "due_date_before": "2026-03-04",
+      "due_date_after": "2026-03-02",
+      "critical": false
+     },
+     {
+      "key": "t_crit#0",
+      "due_date_before": "2026-03-04",
+      "due_date_after": "2026-03-02",
+      "critical": true
+     }
+    ]
+   }
+  },
+  {
+   "name": "P-14 apercu : reculer de 3 jours ne ferme rien",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "candidate": {
+    "date": "2026-03-04",
+    "at": "2026-03-04T08:00:00Z"
+   },
+   "expected": {
+    "ok": true,
+    "accepted": true,
+    "closing": []
+   }
+  },
+  {
+   "name": "P-14 apercu : apres une realisation, refus fige annonce",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "start_day": 0,
+    "first_realisation_at": "2026-03-01T09:00:00Z"
+   },
+   "journal": [],
+   "candidate": {
+    "date": "2026-03-02",
+    "at": "2026-03-02T08:00:00Z"
+   },
+   "expected": {
+    "ok": true,
+    "accepted": false,
+    "reason": "fige",
+    "closing": []
    }
   }
  ],

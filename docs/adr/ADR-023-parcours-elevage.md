@@ -63,7 +63,7 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    etapes sanitaires, taches personnelles) avec une **cle stable** `<code>#<n>` (n = rang de l'occurrence), une echeance
    (date metier du pays : jour 0 + jour de l'occurrence) et une fenetre `[echeance - avant, echeance + apres]`. Rien
    n'est materialise : la generation est recalculee a chaque lecture (memes entrees, memes cles) ; changer la date de
-   demarrage (seulement avant la premiere realisation et avant la fermeture d une premiere fenetre, -30/+90 jours au plus, D-17 P-12, revue v2 B3) ou un parametre (`day_param`)
+   demarrage (tant qu aucune tache n est realisee, -30/+90 jours au plus, D-17 P-12 et P-14 ; le deplacement ne touche que les occurrences encore ouvertes) ou un parametre (`day_param`)
    deplace les echeances sans changer les cles. Statuts fermes : `a_venir`, `en_cours`,
    `realisee_dans_les_delais`, `realisee_hors_delais`, `non_realisee`, `annulee`, `sans_objet`, et `reportee`
    (optionnel, active par la politique de suivi). Une realisation garde la fenetre **capturee au moment de la saisie**
@@ -134,7 +134,8 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
   publies servis par le manifeste `params` (signes) : la ferme ne recoit que les parcours de ses speculations et les
   versions epinglees par ses lots ouverts (document <= 256 Kio canoniques, SEC-PARC-20 ; ~10 Ko compresse pour un parcours
   courant).
-- Nouveau role de plateforme `expert_elevage` ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
+- Role d'expert = attestation active (`expert_attestations`), jamais une chaine de `platform_roles` ni `referent_sanitaire`
+  (role des packs) ; la console l'appelle « expert » (contrat `x-role-matrix.actor_definitions`) ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
   mobile a maquetter (aucune maquette n'existe).
 - Les statuts du studio de packs (`en_revue`, `teste`, `retire`) ne changent pas (Q-PARC-06).
 - Les parcours des 5 filieres restent des brouillons `a_valider` jusqu'a validation par des experts nommes.

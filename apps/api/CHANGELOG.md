@@ -14,6 +14,23 @@
   series sont bornees au parcours sans changer les cles (rang dans la serie entiere).
 - Tests ajoutes : rappel coupe sur une tache critique (refus du journal et rappel `app` garde a la generation), retrait
   apres deux realisations (la seconde est ecartee). `remapEntries` documente le sort des entrees orphelines.
+### Modifie (spec corrigee, main 3df98c6c)
+- Date de demarrage figee sur la fenetre EFFECTIVE de chaque occurrence (B1 : generation elle-meme, jalons et taches
+  personnelles retirees compris) ; instant d'effet `max(at, received_at)` et refus `antidate` (A6) ; ordre ecrit de
+  `adjusted.tasks` (A1) ; `quantity: null` = absent (A2) ; limite controlee au retour d'un retrait (A5) ; surcharge sans
+  desserrement temporel d'un element protege (S6) ; lecture defensive de l'etat ajuste et de la politique de suivi
+  (cle absente = moment ignore, `grave: null`) ; `remapEntries` rend `orphan_entries`. Nouveau test
+  `parcours.corpus.spec.ts` : les 600 cas de `vectors/parcours-corpus.json` rejoues contre `result`.
+### Modifie (D-17 P-14, main 80385f08)
+- Date de demarrage modifiable tant qu'aucune realisation : les deplacements sont des evenements dates
+  (`max(at, received_at)`, `start_events`, `start_origin`) appliques dans l'ordre avec les changements de fenetre, seulement
+  aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
+  (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
+  closed_steps)` ecarte les etapes closes (`close`).
+### Modifie (`day_param_offset`, main 7c0a03f0)
+- Jour d'une tache ou d'une etape sanitaire = valeur d'un parametre ajustable + `day_param_offset` (une etape porte soit
+  `offset_days`, soit `day_param` + ecart) ; codes `step_day_param_invalid` et `task_day_param_invalid` etendu ; la
+  surcharge ne modifie pas l'ecart d'un element protege ; `healthProtocol(doc, diseases, closed_steps, values)`.
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 

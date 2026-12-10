@@ -1,6 +1,8 @@
+import '../../features/parcours/parcours_strings.dart';
 // English — falls back to French for any missing key.
 // ignore_for_file: lines_longer_than_80_chars
 const Map<String, String> kStringsEn = {
+  ...kParcoursStringsEn,  // ME-PARC-01
   'navigation': 'Navigation',
   'nav_home': 'Home',
   'nav_livestock': 'Livestock',

@@ -32,7 +32,7 @@ const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ??
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
   assert.equal(V.version, 2);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap'];
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap', 'start_preview'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -149,7 +149,7 @@ test('degres-jours, delai d attente, depart a rebours, protocole sanitaire', () 
   for (const c of V.withdrawal) assert.deepEqual(O.withdrawalUntil(c.act, c.product_days, c.floor_days), c.expected, c.name);
   for (const c of V.anchor) assert.deepEqual(O.startFromTarget(docOf(c.doc, c.patch), c.target), c.expected, c.name);
   for (const c of V.health) {
-    const r = O.healthProtocol(docOf(c.doc, c.patch), c.diseases);
+    const r = O.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps, c.values);
     subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, c.name);
     subset(r.protocol, c.expected.protocol, `${c.name} protocole`);
   }
@@ -194,4 +194,8 @@ test('point 16 : bascule de version, rattachement des realisations par code et j
 test('date metier d un instant (decalage du pays) et premiere realisation', () => {
   for (const c of V.business_date) { const d = O.businessDate(c.at, c.offset); assert.equal(d === null ? null : O.dateOf(d), c.expected, c.name); }
   for (const c of V.first_realisation) assert.equal(O.firstRealisationAt(c.entries), c.expected, c.name);
+});
+
+test('D-17 P-14 : apercu d un deplacement de la date (occurrences qui se fermeraient)', () => {
+  for (const c of V.start_preview) assert.deepEqual(O.previewStartDate(docOf(c.doc, c.patch), c.ctx, c.journal, c.candidate), c.expected, c.name);
 });

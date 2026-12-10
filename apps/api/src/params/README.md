@@ -9,7 +9,9 @@ mêmes vecteurs de `packages/params/vectors` (RG-PAR-02). La couverture exigée 
 - **Fonctions** :
   - `parcoursErrors` : structure du document ;
   - `resolveParcours` : global puis surcharge de Structure, resserrement sanitaire, verrous de Structure ;
-  - `applyFarmAdjustments` : rejoue le journal d'ajustements de la ferme (retours arrière, dates figées) ;
+  - `applyFarmAdjustments` : rejoue le journal d'ajustements de la ferme (retours arrière, déplacements datés de la date
+    de démarrage, figée à la première réalisation, D-17 P-14) ;
+  - `previewStartDate` : aperçu d'un déplacement de la date (occurrences qui se fermeraient) ;
   - `phaseOn` : phase du jour ;
   - `generateTasks` : occurrences datées et statuts ;
   - `remapEntries` : bascule de version ;
@@ -25,13 +27,15 @@ mêmes vecteurs de `packages/params/vectors` (RG-PAR-02). La couverture exigée 
   fournis par l'appelant. Les noms de champs et les codes d'erreur sont ceux d'ENGINES §9.15.
 - **Tests** :
   - `engine/parcours.spec.ts` rejoue tous les groupes de `vectors/parcours.json` ;
+  - `engine/parcours.corpus.spec.ts` rejoue le corpus croisé `vectors/parcours-corpus.json` (600 cas, mêmes cas que le Dart) ;
   - `engine/parcours.branches.spec.ts` couvre les branches restantes ;
   - `test/parcours/differential.test.mjs` compare le moteur à l'oracle de l'architecte
     (`tests/contract/parcours/lib/parcours-oracle.mjs`, référence de test, jamais importé par le produit) sur
     3 × 2 000 documents mutés. Lancer : `node --test test/parcours/differential.test.mjs` depuis `apps/api`.
-- **Robustesse** : un état ajusté forgé par un appelant (série illisible, valeur de jour non entière) ne bloque jamais
-  la génération. Une série illisible ne produit aucune occurrence ; une valeur de jour non entière est remplacée par le
-  défaut du paramètre. La génération est bornée à 10 000 occurrences (`too_many_occurrences`).
+- **Robustesse** : un état ajusté forgé par un appelant ne bloque jamais la génération (lecture défensive). Une série
+  illisible ne produit aucune occurrence ; une valeur de jour hors des bornes du paramètre est remplacée par son défaut ;
+  une fenêtre ou une tâche personnelle illisible est ignorée. Une clé absente de la politique de suivi désactive le moment
+  concerné. La génération est bornée à 10 000 occurrences (`too_many_occurrences`).
 - **Banc** : `PARCOURS_BENCH=1 npx jest src/params/engine/parcours.spec.ts -t bench`. Mesure hors jest sur ce poste :
   7 300 occurrences (365 j × 20 tâches) en environ 7 à 19 ms selon la charge. La cible sur mobile (Dart AOT) est
   mesurée par MP-PARC-02.
