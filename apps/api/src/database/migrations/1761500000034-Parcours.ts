@@ -130,6 +130,7 @@ export class Parcours1761500000034 implements MigrationInterface {
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_strip_markers(jsonb)`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_markers(jsonb, text)`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_terminal(uuid)`);
+    await q.query(`DROP FUNCTION IF EXISTS rf_parcours_scrub(jsonb)`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_server_time()`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_identity_guard()`);
     await q.query(`DROP FUNCTION IF EXISTS rf_expert_attestation_guard()`);
@@ -171,10 +172,20 @@ export class Parcours1761500000034 implements MigrationInterface {
         END IF;
       END
       $$`);
-    // Terminal state of a farm (EF-CON-04): the farm is deleted AND its owner's account is closed. Only then may a journal be erased.
+    // Terminal state of a farm (EF-CON-04): the farm is deleted AND its owner's account is closed AND anonymised, the condition of migration 018 (a deleted_at alone is also set by the cancellation of an import). Only then may a journal be erased.
+    // Free text of the journals (contract AdjustmentDto, TaskEntryDto): removed at any depth. `label` is the text of a personal task
+    // (task.label), `value` is dropped when it is a string (a number or a boolean is not personal).
+    await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_scrub(j jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+      SELECT CASE jsonb_typeof(j)
+        WHEN 'object' THEN COALESCE((SELECT jsonb_object_agg(e.key, rf_parcours_scrub(e.value)) FROM jsonb_each(j) e
+                                      WHERE e.key NOT IN ('note', 'title', 'comment', 'text', 'name', 'label', 'proof_ref') AND NOT (e.key = 'value' AND jsonb_typeof(e.value) = 'string')), '{}'::jsonb)
+        WHEN 'array' THEN COALESCE((SELECT jsonb_agg(rf_parcours_scrub(e.value) ORDER BY e.ord) FROM jsonb_array_elements(j) WITH ORDINALITY e(value, ord)), '[]'::jsonb)
+        ELSE j END
+      $$`);
     await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_terminal(p_farm uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
       SELECT EXISTS (SELECT 1 FROM public.farms f JOIN public.users u ON u.id = f.owner_id
-                      WHERE f.id = p_farm AND f.deleted_at IS NOT NULL AND (u.account_status = 'cloture' OR u.deleted_at IS NOT NULL))
+                      WHERE f.id = p_farm AND f.deleted_at IS NOT NULL
+                        AND (u.account_status = 'cloture' AND u.deleted_at IS NOT NULL AND u.phone = 'supprime:' || u.id::text))
       $$`);
     await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_server_time() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
@@ -196,6 +207,12 @@ export class Parcours1761500000034 implements MigrationInterface {
     // retiree is terminal; revoked_at / revoked_by are written once; fraud can be added to a withdrawal, never removed (review point 6, M4).
     await q.query(`CREATE OR REPLACE FUNCTION rf_expert_attestation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
+        IF TG_OP = 'DELETE' THEN
+          IF OLD.status = 'retiree' THEN
+            RAISE EXCEPTION 'expert_attestations : une attestation retiree ne se supprime pas' USING ERRCODE = 'insufficient_privilege';
+          END IF;
+          RETURN OLD;
+        END IF;
         IF (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS DISTINCT FROM OLD.revoked_at)
            OR (OLD.revoked_by IS NOT NULL AND NEW.revoked_by IS DISTINCT FROM OLD.revoked_by)
            OR (OLD.revoked_fraud AND NOT NEW.revoked_fraud) THEN
@@ -342,10 +359,8 @@ export class Parcours1761500000034 implements MigrationInterface {
           RAISE EXCEPTION 'parcours : effacement refuse, la ferme n''est pas supprimee avec un compte clos' USING ERRCODE = 'insufficient_privilege';
         END IF;
         PERFORM set_config('rf.parcours_purge', 'on', true);
-        UPDATE public.parcours_adjustments SET
-          payload = payload - 'note' - 'title' - 'label' - 'text' - 'comment' - 'name' WHERE farm_id = p_farm;
-        UPDATE public.parcours_task_logs SET entries = (SELECT COALESCE(jsonb_object_agg(e.key, e.value - 'note' - 'proof_ref'), '{}'::jsonb) FROM jsonb_each(entries) e)
-         WHERE farm_id = p_farm;
+        UPDATE public.parcours_adjustments SET payload = rf_parcours_scrub(payload) WHERE farm_id = p_farm;
+        UPDATE public.parcours_task_logs SET entries = rf_parcours_scrub(entries) WHERE farm_id = p_farm;
         UPDATE public.parcours_enrollments SET deleted_at = COALESCE(deleted_at, now()) WHERE farm_id = p_farm;
         UPDATE public.farm_baselines SET deleted_at = COALESCE(deleted_at, now()), attributes = '{}'::jsonb WHERE farm_id = p_farm;
         PERFORM set_config('rf.parcours_purge', 'off', true);
@@ -362,7 +377,7 @@ export class Parcours1761500000034 implements MigrationInterface {
     await q.query(`CREATE TRIGGER parcours_task_logs_entries_guard BEFORE UPDATE OR DELETE ON parcours_task_logs FOR EACH ROW EXECUTE FUNCTION rf_parcours_task_log_guard()`);
     await q.query(`CREATE TRIGGER parcours_task_logs_no_truncate BEFORE TRUNCATE ON parcours_task_logs FOR EACH STATEMENT EXECUTE FUNCTION rf_parcours_task_log_guard()`);
     await q.query(`CREATE TRIGGER parcours_identity_guard BEFORE UPDATE ON parcours FOR EACH ROW EXECUTE FUNCTION rf_parcours_identity_guard()`);
-    await q.query(`CREATE TRIGGER expert_attestations_guard BEFORE UPDATE ON expert_attestations FOR EACH ROW EXECUTE FUNCTION rf_expert_attestation_guard()`);
+    await q.query(`CREATE TRIGGER expert_attestations_guard BEFORE UPDATE OR DELETE ON expert_attestations FOR EACH ROW EXECUTE FUNCTION rf_expert_attestation_guard()`);
     await q.query(`CREATE TRIGGER parcours_transitions_server_time BEFORE INSERT ON parcours_transitions FOR EACH ROW EXECUTE FUNCTION rf_parcours_server_time()`);
     await q.query(`CREATE TRIGGER parcours_adjustments_server_time BEFORE INSERT ON parcours_adjustments FOR EACH ROW EXECUTE FUNCTION rf_parcours_server_time()`);
     for (const t of SYNCED_TABLES) {

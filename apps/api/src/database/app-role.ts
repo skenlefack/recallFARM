@@ -39,7 +39,7 @@ export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_s
  * Tables dont le role applicatif ne peut PAS supprimer de ligne (migration 021, ADR-017 : versions et secrets d'agregateurs ne se suppriment
  * pas ; la desactivation passe par l'etat).
  */
-export const NO_DELETE_TABLES: readonly string[] = ['payment_aggregator_secrets', 'payment_aggregator_versions', 'parcours_adjustments', 'parcours_transitions', 'parcours_reviews', 'parcours_task_logs'];
+export const NO_DELETE_TABLES: readonly string[] = ['payment_aggregator_secrets', 'payment_aggregator_versions', 'parcours_adjustments', 'parcours_transitions', 'parcours_reviews', 'parcours_task_logs', 'expert_attestations'];
 
 /**
  * Colonnes qu'il ne peut PAS mettre a jour (UPDATE accorde colonne par colonne pour le reste) : le re-enveloppement des secrets
