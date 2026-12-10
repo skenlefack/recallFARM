@@ -13,6 +13,7 @@ import { readJson, makeValidator, unknownKeywords, ROOT } from '../payment-aggre
 const F = readJson('docs/contracts/inscription-essai.openapi.json');
 const A = readJson('docs/contracts/auth-mot-de-passe.openapi.json');
 const API = readJson('apps/api/openapi.json');
+const PARC = readJson('docs/contracts/parcours.openapi.json');
 const PACK = readJson('docs/contracts/schemas/pack-objet-essai.schema.json');
 const POLICY = readJson('docs/contracts/schemas/pack-objet-politique-droits.schema.json');
 const VEC = readJson('packages/params/vectors/entitlements.json');
@@ -263,7 +264,7 @@ test('lecture seule : exceptions reelles (export, suppression, consentements, pa
   assert.ok(!allowed.includes('POST /v1/reminders/{id}/snooze'), 'seul « fait » est permis (D-11 point 6)');
   for (const w of pol.allowed_writes) {
     const m = w.method.toLowerCase();
-    assert.ok(API.paths[w.path]?.[m] || F.paths[w.path]?.[m] || A.paths[w.path]?.[m], `${w.method} ${w.path} doit exister (apps/api/openapi.json ou un fragment)`);
+    assert.ok(API.paths[w.path]?.[m] || F.paths[w.path]?.[m] || A.paths[w.path]?.[m] || PARC.paths[w.path]?.[m], `${w.method} ${w.path} doit exister (apps/api/openapi.json ou un fragment)`);
     assert.ok(w.why, `${w.method} ${w.path} : raison`);
   }
   assert.ok(pol.reads_always_allowed === true);
@@ -445,7 +446,14 @@ test('lecture seule (revue A-5, m9) : un seul mecanisme (garde globale + allowed
     const n = [allowed.has(w), pub.has(w), oop(w), refused.has(w)].filter(Boolean).length;
     assert.equal(n, 1, `${w} : classee ${n} fois (permise, publique, hors politique, refusee) ; une route nouvelle se classe dans x-read-only-policy`);
   }
-  for (const r of refused) assert.ok(writes.includes(r), `${r} : refusee mais absente de apps/api/openapi.json`);
+  // Ecritures des fragments de contrat pas encore implementees (ex. parcours) : classees une fois elles aussi.
+  const fragWrites = (pol.write_inventory.fragments ?? []).flatMap((f) => Object.entries(readJson(f).paths).flatMap(([p, o]) => ['post', 'put', 'patch', 'delete'].filter((m) => o[m]).map((m) => `${m.toUpperCase()} ${p}`)));
+  for (const w of fragWrites.filter((x) => !writes.includes(x))) {
+    const n = [allowed.has(w), pub.has(w), oop(w), refused.has(w)].filter(Boolean).length;
+    assert.equal(n, 1, `${w} (fragment) : classee ${n} fois`);
+  }
+  for (const r of refused) assert.ok(writes.includes(r) || fragWrites.includes(r), `${r} : refusee mais absente de apps/api/openapi.json et des fragments`);
+  for (const must of ['POST /v1/farms/{farmId}/parcours-enrollments', 'POST /v1/parcours-enrollments/{enrollmentId}/task-entries', 'POST /v1/parcours-enrollments/{enrollmentId}/adjustments']) assert.ok(refused.has(must), must);
   for (const must of ['POST /v1/sync/push', 'POST /v1/farms', 'POST /v1/reminders/{id}/snooze', 'POST /v1/health-events']) assert.ok(refused.has(must), must);
 });
 
