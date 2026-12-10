@@ -1818,19 +1818,22 @@
      "id": "a1",
      "type": "milestone",
      "code": "m1",
-     "date": "2026-03-08"
+     "date": "2026-03-08",
+     "at": "2026-03-08T08:00:00Z"
     },
     {
      "id": "a2",
      "type": "milestone",
      "code": "m1",
-     "date": "2026-03-10"
+     "date": "2026-03-10",
+     "at": "2026-03-10T08:00:00Z"
     },
     {
      "id": "a3",
      "type": "milestone",
      "code": "zz",
-     "date": "2026-03-08"
+     "date": "2026-03-08",
+     "at": "2026-03-08T08:00:00Z"
     }
    ],
    "expected": {
@@ -2291,7 +2294,8 @@
      "id": "m",
      "type": "milestone",
      "code": "m1",
-     "date": "2026-03-04"
+     "date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
     },
     {
      "id": "s",
@@ -2307,6 +2311,91 @@
     ],
     "rejected": [],
     "start_date": "2026-03-02"
+   }
+  },
+  {
+   "name": "J1 : jalon date dans le futur de sa saisie refuse (date_future)",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "m",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-09",
+     "at": "2026-03-08T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "m",
+      "reason": "date_future"
+     }
+    ],
+    "milestones": {}
+   }
+  },
+  {
+   "name": "J1 : jalon sans horodatage refuse (type)",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "m",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-06"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "m",
+      "reason": "type"
+     }
+    ]
+   }
+  },
+  {
+   "name": "A2 : retour arriere d une date de demarrage antidate de plus de 7 jours avant sa propre reception : antidate",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-01T08:00:00Z"
+    },
+    {
+     "id": "r",
+     "type": "revert",
+     "target": "s",
+     "at": "2026-03-01T09:00:00Z",
+     "received_at": "2026-03-12T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "s"
+    ],
+    "rejected": [
+     {
+      "id": "r",
+      "reason": "antidate"
+     }
+    ],
+    "start_date": "2026-03-03"
    }
   },
   {
@@ -2507,7 +2596,8 @@
      "id": "a1",
      "type": "milestone",
      "code": "m1",
-     "date": "2026-03-09"
+     "date": "2026-03-09",
+     "at": "2026-03-09T08:00:00Z"
     },
     {
      "id": "a2",
@@ -3381,7 +3471,7 @@
    }
   },
   {
-   "name": "jalon saisi 2 jours apres la date prevue : echeances a partir du jour 5 decalees",
+   "name": "jalon saisi le 8 mars, 2 jours apres la date prevue : echeances ouvertes a partir du jour 5 decalees (t_rec#1, close le 7, ne bouge pas : J1)",
    "doc": "mini",
    "enrollment": {
     "start_date": "2026-03-01",
@@ -3392,7 +3482,8 @@
      "id": "a1",
      "type": "milestone",
      "code": "m1",
-     "date": "2026-03-08"
+     "date": "2026-03-08",
+     "at": "2026-03-08T08:00:00Z"
     }
    ],
    "entries": [],
@@ -3408,7 +3499,7 @@
       "due_date": "2026-03-08"
      },
      "t_rec#1": {
-      "due_date": "2026-03-08"
+      "due_date": "2026-03-06"
      },
      "t_param#0": {
       "due_date": "2026-03-10"
@@ -5105,6 +5196,117 @@
      "s2#0": {
       "day": 7,
       "due_date": "2026-03-08"
+     }
+    }
+   }
+  },
+  {
+   "name": "J1 : jalon saisi apres la fermeture d une occurrence : non_realisee inchangee (ni rouverte ni deplacee)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "m",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-09",
+     "at": "2026-03-11T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-11"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "u",
+      "day": 8,
+      "category": "c"
+     }
+    ],
+    "health_steps": []
+   },
+   "expected": {
+    "by_key": {
+     "u#0": {
+      "due_date": "2026-03-09",
+      "status": "non_realisee"
+     }
+    }
+   }
+  },
+  {
+   "name": "A1 : jalon puis deplacement de date ; l occurrence figee garde le decalage calcule avec SON jour 0",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "m",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-02",
+     "at": "2026-03-06T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-06"
+   },
+   "expected": {
+    "day0_date": "2026-03-02",
+    "by_key": {
+     "t_rec#1": {
+      "due_date": "2026-03-04",
+      "start_frozen": true,
+      "status": "non_realisee"
+     },
+     "t_j5#0": {
+      "due_date": "2026-03-04",
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "A3 : deplacement vers la meme date : aucune occurrence marquee start_frozen",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-01",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "by_key": {
+     "t_daily#0": {
+      "due_date": "2026-03-01",
+      "status": "non_realisee",
+      "_absent": [
+       "start_frozen"
+      ]
      }
     }
    }
