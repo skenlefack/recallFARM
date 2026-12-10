@@ -649,7 +649,12 @@ describe('v10 — publication et retour arriere du studio : marqueur durable et 
     await studio().patch(author, draft.id, { content });
     await studio().submit(author, draft.id);
     await studio().review(reviewer, draft.id, { decision: 'approuve' });
-    // RG-PAR-05: the rabies period of a mandatory protocol changes, a referent_sanitaire approves too.
+    // RG-PAR-05: the rabies period of a mandatory protocol changes, an attested referent_sanitaire approves too (C-01, MP-PARC-05).
+    await sql(
+      `INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on)
+       VALUES (gen_random_uuid(), $1, 'veterinaire', 'CM', 'plateforme', 'ONV-CM-0002', $2, now(), '2099-12-31')`,
+      ['00000000-0000-4000-8000-0000000000c4', publisher.id],
+    );
     await studio().review({ id: '00000000-0000-4000-8000-0000000000c4', phone: '+237690009504', platform_roles: ['referent_sanitaire'] }, draft.id, { decision: 'approuve' });
     expect((await studio().publish(publisher, draft.id, {})).status).toBe('publie');
     await eventually(() => done(draft.id, 1));

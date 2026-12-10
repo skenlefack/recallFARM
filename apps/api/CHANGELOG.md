@@ -1,5 +1,39 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
+
+### Corrige (studio des packs, modele de menace Parcours C-01 a C-05)
+- **C-01** (SEC-PARC-07) : une approbation ne compte comme celle d'un referent sanitaire (RG-PAR-05) qu'avec le role `referent_sanitaire`
+  detenu explicitement (jamais par `platform_admin`) ET une attestation d'expert `active`, non expiree, verifiee par une autre personne, de
+  portee plateforme ou de la Structure du pack (`expert_attestations`). La ligne `referent_review` garde l'attestation et l'empreinte
+  approuvee ; les lignes anterieures sans attestation ne comptent plus. Un retrait d'attestation apres l'approbation n'efface pas la preuve.
+- **C-02** (SEC-PARC-12) : un pack `org` qui ajoute, modifie ou retire un contenu sanitaire (protocole, maladie ou acte, produit
+  medicamenteux, delai d'attente, antimicrobien...) exige un referent atteste, meme sans `review_required` ; `force_entities` ne leve pas
+  cette erreur (422 RG-PAR-05).
+- **C-03** (SEC-PARC-05) : `PATCH` et soumission reverifient role et portee pour l'auteur aussi.
+- **Q-PARC-SEC-12** (SEC-PARC-02) : toute route du studio sur le pack `org` d'une autre Structure repond 404, identique a une ressource
+  inexistante, avant tout autre controle et sans rien ecrire (au lieu de 403).
+- **C-04** (SEC-PARC-16) : chaque action du studio (creation, edition, soumission, relecture, publication, retour arriere) ecrit une ligne
+  `audit_log` (`entity = param_pack_version` : roles a l'instant, Structure, empreintes ; diff RFC 6902 borne a 64 Kio pour une edition) ;
+  la ligne `edit` de `param_publications` garde les deux empreintes.
+- **C-05** (SEC-PARC-18, cote serveur) : `scope_ref` pose par le serveur dans le contenu des brouillons et signe a la publication.
+- Tests : `src/studio/studio-guards.spec.ts`, `src/studio/studio.service.spec.ts`, `test/studio-securite-parcours.e2e-spec.ts` ; alignes :
+  `test/studio-security.e2e-spec.ts` (403 -> 404 entre Structures), `test/sec-droits.e2e-spec.ts` et `test/params-upgrade.e2e-spec.ts`
+  (referent avec attestation active).
+### Corrige (revue de securite de MP-PARC-05)
+- **E-1, E-2** : une approbation de referent ne vaut que pour le tour en cours (apres la derniere soumission, edition ou refus),
+  pour l'empreinte exacte du contenu publie, et si son auteur ne l'a pas refusee ensuite.
+- **E-3** (Q-PARC-SEC-04) : `referent_sanitaire` n'ouvre le studio hors d'une Structure qu'avec une attestation de portee plateforme ;
+  expert de Structure = adhesion active + attestation de portee organisation (expert de A : 404 sur B, 403 sur `pays.CM`).
+- **M-1** : contenu sanitaire d'un pack org en liste fermee inversee (`NON_HEALTH_KINDS` : unit, currency, payment_method, plan,
+  plan_price, trial, entitlement_policy) ; `kpi` (seuil de mortalite), workflows, messages, regles d'alerte, `i18n`... exigent le referent.
+- **M-2, F-4** : retour arriere org vers une version sanitaire, ou qui modifie ou retire le contenu sanitaire servi, refuse (422 RG-PAR-05)
+  sans referent atteste a la meme empreinte.
+- **F-5** : `GET /studio/packs` ne liste a un expert de Structure que les packs de sa Structure (les packs de base aux administrateurs).
+- **M-3** : `NEVER_INHERITED` (`referent_sanitaire`, `expert_elevage`) dans `hasPlatformRole` et le garde `@PlatformRoles`
+  (`src/common/auth.ts`, exception de perimetre accordee) ; spec `src/common/auth.spec.ts`.
+- e2e : les 4 preuves de concept de la revue et le retour arriere dans `test/studio-securite-parcours.e2e-spec.ts` (17 cas).
+
 ## Non publie — P2 Parcours, MP-PARC-01 (branche feat/P2-parcours-MP01)
 
 ### Ajoute
@@ -27,6 +61,11 @@
   aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
   (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
   closed_steps)` ecarte les etapes closes (`close`).
+### Modifie (revue J1 et complements, spec feat/P2-parcours-contrats-v2 489aa98d a d86ab81f)
+- Un jalon est un evenement date (`at` obligatoire, refus `type`, `antidate`, `date_future`, `milestone_events`) applique
+  seulement aux occurrences ouvertes a sa date d'effet ; decalage calcule avec le jour 0 de l'occurrence et ses seuls
+  jalons appliques ; boucle d'evenements par tache a trois types (date de demarrage, jalon, fenetre a rang egal).
+  `firstRealisationAt` = min(at, received_at) ; `previewStartDate` accepte le candidat `{ revert: id }` ; corpus de 601 cas.
 ### Modifie (`day_param_offset`, main 7c0a03f0)
 - Jour d'une tache ou d'une etape sanitaire = valeur d'un parametre ajustable + `day_param_offset` (une etape porte soit
   `offset_days`, soit `day_param` + ecart) ; codes `step_day_param_invalid` et `task_day_param_invalid` etendu ; la

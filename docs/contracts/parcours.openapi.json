@@ -3489,15 +3489,40 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "required": [
-         "date"
-        ],
         "additionalProperties": false,
+        "oneOf": [
+         {
+          "required": [
+           "date"
+          ],
+          "not": {
+           "required": [
+            "revert"
+           ]
+          }
+         },
+         {
+          "required": [
+           "revert"
+          ],
+          "not": {
+           "required": [
+            "date"
+           ]
+          }
+         }
+        ],
         "properties": {
          "date": {
           "type": "string",
           "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+         },
+         "revert": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Id d une entree start_date du journal : apercu de son retour arriere (qui peut aussi fermer des fenetres)."
          },
          "at": {
           "type": "string",
@@ -7659,7 +7684,7 @@
        "string",
        "null"
       ],
-      "description": "Raison du moteur (ENGINES.md §9.4 : inconnu, non_ajustable, verrouille_structure, type, devise, hors_bornes, fige, jalon, doublon, limite, revert_invalide, id_invalide, type_inconnu)."
+      "description": "Raison du moteur (ENGINES.md §9.4 : inconnu, non_ajustable, verrouille_structure, type, devise, hors_bornes, fige, jalon, antidate, date_future, doublon, limite, revert_invalide, id_invalide, type_inconnu)."
      },
      "version_hash": {
       "type": "string",
@@ -8877,7 +8902,7 @@
    "to": "publie",
    "checks": [
     "attestation presente et empreinte identique",
-    "publieur hors des editeurs",
+    "global : publieur (param_publisher) hors des editeurs de la version (RG-PAR-04) ; org : l administrateur de la Structure peut publier une version qu il a ecrite, la separation des taches etant tenue par l expert NON editeur qui l a validee (D-17 P-6, Q-MP04-03)",
     "aucune dispense review_required (SEC-PARC-12)",
     "version publiee precedente -> archive",
     "signature de l enveloppe"
@@ -9358,6 +9383,7 @@
    "membre_structure": "adhesion active autre (membre, agent, veterinaire sans attestation)",
    "eleveur": "proprietaire ou membre d une ferme, sans role de studio"
   },
+  "publication_org": "Q-MP04-03 (architecte, 2026-12-10) : au niveau org, l administrateur de la Structure peut publier une version qu il a lui-meme ecrite (cellule autorise) ; la regle des quatre yeux est tenue par la validation obligatoire d un expert qui n a rien edite (x-transitions valider, SEC-PARC-10, 12). Au niveau global, le publieur n est jamais un editeur (autorise_si_non_editeur).",
   "referent_sanitaire": "role des PACKS (RG-PAR-05, studio des packs) : n est pas un acteur de cette matrice et ne valide aucun parcours sans attestation d expert (Q-PARC-SEC-02) ; s il detient une attestation, il agit comme expert_plateforme ou expert_structure.",
   "note": "SEC-PARC-01 : refus par defaut ; une cellule absente est un defaut du contrat. platform_admin sans attestation n est jamais expert (C-01). Acteur d une autre Structure : 404 identique a une ressource inexistante."
  },
