@@ -8,6 +8,10 @@
   version proposee, journal d ajustements juge a la reception (received_at stocke et rejoue, verrous de Structure en vigueur, refus
   gardes), taches et realisations x-task-log (UUID v5, union, window_snapshot serveur), rapports lot et ferme, situation de depart
   (formulaire farm_baseline), apport ferme. Module livestock/parcours (README).
+- **Revue BE-PARC-01** : moteur a jour (received_at et max_backdate_days rejoues, casts retires), jugement en memoire (push de 40
+  entrees 16,2 s -> 1,1 s ; 10 realisations REST 8,3 s -> 5,4 s), verrou par inscription, farm_id obligatoire en synchro, pas de
+  revision perimee pour les parcours, `start-date-preview` (P-14), `kpi_finals` et apport `now`, bascule imposee serveur, signature
+  `signPack` (x-signature), manifeste ferme (`utc_offset_minutes`, `timezone`), jalons refuses temporairement.
 - **Synchro** (exception Q-PARC-11) : parcours_enrollments, parcours_adjustments, parcours_task_logs, farm_baselines en push et pull.
 - Tests : livestock/parcours/parcours-rules.spec.ts, test/parcours-farm.e2e-spec.ts.
 ## Non publie — P2 Parcours, MP-PARC-01 (branche feat/P2-parcours-MP01)

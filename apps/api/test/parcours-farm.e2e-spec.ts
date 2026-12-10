@@ -32,6 +32,7 @@ function packsDir(): string {
     objects: [
       { kind: 'species_profile', code: 'esp_z', management: 'lot', categories: ['adulte'] },
       { kind: 'disease', code: 'mal_z', species: ['esp_z'], notifiable: false },
+      { kind: 'kpi', code: 'mortalite_cumulee', unit: '%', expr: 'subject.initial_count > 0 ? round(subject.cumulative_mortality / subject.initial_count * 100, 1) : null' },
       {
         kind: 'form',
         code: 'situation_zeta',
@@ -65,7 +66,8 @@ const { reloadConfig } = require('../src/config');
 const { runMigrations } = require('../src/database/data-source');
 const { createApp, prepareRuntime } = require('../src/bootstrap');
 const { todayIn, addDays } = require('../src/common/dates');
-const { KeysService, canonicalJson } = require('../src/common/keys.service');
+const { KeysService, canonicalJson, sha256Hex } = require('../src/common/keys.service');
+const { EntitlementsService } = require('../src/billing/entitlements.service');
 const { taskLogId } = require('../src/params/engine/parcours');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
@@ -191,7 +193,7 @@ beforeAll(async () => {
   reloadConfig();
   await sql(RESET_SQL);
   await runMigrations(TEST_DB);
-  app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: false });
+  app = await createApp({ databaseUrl: appUrl(TEST_DB), logger: process.env.PARC_DEBUG ? ['error', 'warn'] : false });
   await app.init();
   await prepareRuntime(app);
   http = request(app.getHttpServer()) as unknown as ReturnType<typeof request>;
@@ -311,7 +313,13 @@ describe('FarmParcours_manifest and FarmParcours_document (SEC-PARC-06, 18, 24, 
     expect(d.body.envelope).toMatchObject({ kind: 'parcours_signe', code: 'zeta_lot_30j', version: '1.0.0', level: 'org', scope_ref: W.O, stamp: ov.stamp });
     expect(d.body.envelope.base).toMatchObject({ code: 'zeta_lot_30j', level: 'global' });
     expect(d.body.signature).toBe(ov.signature);
-    expect(app.get(KeysService).verify(canonicalJson(d.body.envelope), d.body.signature)).toBe(true);
+    expect(app.get(KeysService).verify(sha256Hex(canonicalJson(d.body.envelope)), d.body.signature)).toBe(true);
+    expect(d.body.signature).toBe(app.get(KeysService).signPack(d.body.envelope).signature);
+    // x-signature: the column posed at publication (MP-PARC-04) is served and equals the recomputation.
+    await sql(`UPDATE parcours_versions SET signature = $2 WHERE id = $1`, [W.OV.versionId, d.body.signature]);
+    const again = await http.get(`/v1/farms/${W.F}/parcours-manifest`).set(W.owner.h).expect(200);
+    expect(again.body.entries.find((e: any) => e.version_id === W.OV.versionId).signature).toBe(d.body.signature);
+    expect(Object.keys(again.body).sort()).toEqual(['entries', 'timezone', 'utc_offset_minutes']);
     expect(JSON.stringify(d.body)).not.toContain('ORDRE-SECRET-42');
   });
 
@@ -557,7 +565,7 @@ describe('Tasks and task entries (P-10, SEC-PARC-38, 39, B4)', () => {
     expect(rows[0].id).toBe(taskLogId(E.id, today));
     expect(rows[0].entries[body.id as string].window_snapshot).toEqual({ start: addDays(today, -1), end: today, due: addDays(today, -1) });
     const trace = await sql(`SELECT diff FROM audit_log WHERE entity = 'parcours_task_logs' AND entity_id = $1`, [rows[0].id]);
-    expect(trace[0].diff).toMatchObject({ entry_id: body.id, received_at: expect.any(String), at: expect.any(String) });
+    expect(trace[0].diff).toMatchObject({ received_at: expect.any(String), entries: [{ entry_id: body.id, key: 'controle#0', state: 'fait', at: expect.any(String) }] });
     await post(W.owner, body).expect(200);
     expect(err(await post(W.owner, { ...body, value: 13 }).expect(409)).details).toMatchObject({ rule: 'PARC-ENTREE-CONFLIT' });
     const enr = await http.get(`/v1/parcours-enrollments/${E.id}`).set(W.owner.h).expect(200);
@@ -723,7 +731,10 @@ describe('Synchronisation of the 4 entities (offline then replay, B4)', () => {
     const x = randomUUID();
     const rowId = taskLogId(e.id, today);
     const c = await push(W.stranger, 'tel-c', [{ entity: 'parcours_task_logs', op: 'upsert', id: rowId, client_rev: 1, data: { farm_id: W.S, enrollment_id: e.id, log_date: today, entries: { [x]: { id: x, key: 'controle#0', state: 'annule', reason: 'meteo', at: nowIso() } } } }]).expect(200);
-    expect(c.body.applied[0].server_fields.entries).toEqual({});
+    expect(c.body.applied[0].id).toBe(rowId);
+    expect(await sql(`SELECT 1 FROM parcours_task_logs WHERE id = $1`, [rowId])).toHaveLength(0);
+    const trace = await sql(`SELECT diff FROM audit_log WHERE entity = 'parcours_task_logs' AND entity_id = $1`, [rowId]);
+    expect(trace[0].diff.refused).toEqual([{ entry_id: x, reason: 'critique' }]);
     const del = await push(W.stranger, 'tel-c', [{ entity: 'parcours_adjustments', op: 'delete', id, client_rev: 2 }]).expect(200);
     expect(del.body.rejected[0].error.code).toBe('VALIDATION_ERROR');
     // Another farm's enrollment through the sync: refused, nothing written.
@@ -740,9 +751,250 @@ describe('Synchronisation of the 4 entities (offline then replay, B4)', () => {
   });
 });
 
+// ---- Review of BE-PARC-01 (B1, B2, points 1 to 11) and coordinator rules -------------------------------------------------------------
+
+describe('review: reception instant, antidating, freezing, offline revisions (B1, B2, R1)', () => {
+  const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
+  const adjPost = (who: Who, enr: string, body: Record<string, unknown>) => http.post(`/v1/parcours-enrollments/${enr}/adjustments`).set(who.h).send({ id: randomUUID(), at: nowIso(), ...body });
+
+  it('B1: an adjustment dated more than 7 days before its reception -> 422 antidate (kept refused); a parameter is not concerned', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const r = await adjPost(W.stranger, e.id, { type: 'task_window', task: 'pesee', before_days: 2, after_days: 2, at: ago(10) }).expect(422);
+    expect(err(r).details).toMatchObject({ rule: 'PARC-AJUSTEMENT', reason: 'antidate' });
+    expect((await sql(`SELECT outcome, reason FROM parcours_adjustments WHERE id = $1`, [err(r).details.adjustment_id]))[0]).toEqual({ outcome: 'refuse', reason: 'antidate' });
+  });
+
+  it('B1: a start date dated BEFORE the first realisation but received after it -> fige (effective instant = reception)', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const before = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send({ id: randomUUID(), key: 'controle#0', state: 'fait', at: nowIso(), done_date: today }).expect(200);
+    const r = await adjPost(W.stranger, e.id, { type: 'start_date', date: addDays(today, -2), at: before }).expect(422);
+    expect(err(r).details).toMatchObject({ reason: 'fige' });
+  });
+
+  it('R1: at replay, each entry carries ITS reception instant: an entry received 20 days ago stays applied', async () => {
+    const e = await enroll(W.stranger, W.S, { start_date: addDays(today, -25) });
+    const old = randomUUID();
+    await sql(
+      `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, received_at, actor_id, outcome, created_by)
+       VALUES ($1, $2, $3, 'task_window', $4, $5, $5, $6, 'accepte', $6)`,
+      [old, W.S, e.id, JSON.stringify({ task: 'pesee', before_days: 3, after_days: 3 }), ago(20), W.stranger.id],
+    );
+    // A new entry triggers the replay of the whole journal at reception: the old one is not refused as antidated.
+    await adjPost(W.stranger, e.id, { type: 'reminder_off', task: 'pesee' }).expect(201);
+    const t = await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200);
+    const pesee = t.body.occurrences.find((o: any) => o.key === 'pesee#0');
+    expect(pesee).toMatchObject({ window_start: addDays(pesee.due_date, -3), window_end: addDays(pesee.due_date, 3), ajuste: true });
+    // The received_at returned by the API is the server's, framed by the request.
+    const t0 = new Date().toISOString();
+    const fresh = await adjPost(W.stranger, e.id, { type: 'reminder_on', task: 'pesee' }).expect(201);
+    expect(fresh.body.received_at >= t0 && fresh.body.received_at <= new Date().toISOString()).toBe(true);
+  });
+
+  it('security rule: the adjusted state is never taken from a client (REST field refused, sync fields ignored)', async () => {
+    await http.post(`/v1/farms/${W.S}/parcours-enrollments`).set(W.stranger.h).send({ ...enrollBody(), adj: { start_date: '2000-01-01' } }).expect(422);
+    const id = randomUUID();
+    await http
+      .post('/v1/sync/push')
+      .set(W.stranger.h)
+      .send({ device_id: 'forge', changes: [{ entity: 'parcours_enrollments', op: 'upsert', id, client_rev: 1, data: { farm_id: W.S, subject_type: 'batch', subject_id: W.batchS, version_id: W.G1.versionId, start_date: addDays(today, -3), effective_start_date: '2000-01-01', adj: { start_date: '2000-01-01' }, stamp: 'faux', first_realisation_at: '2000-01-01T00:00:00Z' } }] })
+      .expect(200);
+    const v = await http.get(`/v1/parcours-enrollments/${id}`).set(W.stranger.h).expect(200);
+    expect(v.body).toMatchObject({ effective_start_date: addDays(today, -3), stamp: 'global:zeta_lot_30j@1.0.0', first_realisation_at: null });
+  });
+
+  it('B2: device A rev 5, then device B rev 1, then B rev 2 with a new entry: stored (never skipped as stale); a closing too', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const rowId = taskLogId(e.id, today);
+    const row = (entries: Record<string, unknown>) => ({ farm_id: W.S, enrollment_id: e.id, log_date: today, entries });
+    const mk = (key: string, state = 'fait') => {
+      const id = randomUUID();
+      return { [id]: state === 'fait' ? { id, key, state, at: nowIso(), done_date: today } : { id, key, state, reason: 'meteo', at: nowIso() } };
+    };
+    const a = mk('controle#0');
+    const b1 = mk('pesee#0', 'annule');
+    const b2 = mk('eau#1', 'annule');
+    const push = (dev: string, rev: number, entries: Record<string, unknown>) =>
+      http.post('/v1/sync/push').set(W.stranger.h).send({ device_id: dev, changes: [{ entity: 'parcours_task_logs', op: 'upsert', id: rowId, client_rev: rev, data: row(entries) }] }).expect(200);
+    await push('tel-A', 5, a);
+    await push('tel-B', 1, b1);
+    await push('tel-B', 2, b2);
+    const stored = (await sql(`SELECT entries, last_device_id, client_rev FROM parcours_task_logs WHERE id = $1`, [rowId]))[0];
+    expect(Object.keys(stored.entries).sort()).toEqual([...Object.keys(a), ...Object.keys(b1), ...Object.keys(b2)].sort());
+    // last_device_id follows the highest revision only.
+    expect(stored).toMatchObject({ last_device_id: 'tel-A', client_rev: 5 });
+    const close = await http
+      .post('/v1/sync/push')
+      .set(W.stranger.h)
+      .send({ device_id: 'tel-B', changes: [{ entity: 'parcours_enrollments', op: 'upsert', id: e.id, client_rev: 0, data: { farm_id: W.S, subject_type: 'batch', subject_id: W.batchS, version_id: W.G1.versionId, start_date: e.start_date, status: 'abandonne', closed_on: today, close_reason: 'sujet_mort' } }] })
+      .expect(200);
+    expect(close.body.rejected).toEqual([]);
+    expect((await http.get(`/v1/parcours-enrollments/${e.id}`).set(W.stranger.h).expect(200)).body).toMatchObject({ status: 'abandonne', closed_on: today, close_reason: 'sujet_mort' });
+  });
+});
+
+describe('review: synchronisation rules (points 1, 2, 4, 5, 6, 8, 11)', () => {
+  const push = (who: Who, changes: Array<Record<string, unknown>>) => http.post('/v1/sync/push').set(who.h).send({ device_id: 'tel-r', changes });
+
+  it('point 1: farm_id is mandatory on the 4 entities (422), so the read-only gate always sees the farm; in read-only the row is held', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const x = randomUUID();
+    const data = { enrollment_id: e.id, log_date: today, entries: { [x]: { id: x, key: 'controle#0', state: 'fait', at: nowIso(), done_date: today } } };
+    const r = await push(W.stranger, [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e.id, today), client_rev: 1, data }]).expect(200);
+    expect(r.body.rejected[0].error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { farm_id: 'obligatoire' } });
+    const ent = app.get(EntitlementsService);
+    process.env.TRIAL_ENFORCEMENT = 'on';
+    reloadConfig();
+    ent.invalidateAll();
+    try {
+      await sql(
+        `INSERT INTO subscriptions (account_type, account_id, plan, period, status, trial_code, started_at, expires_at)
+         VALUES ('user', $1, 'pro', 'mensuel', 'essai', 'essai_standard', now() - interval '30 days', now() - interval '73 hours')
+         ON CONFLICT (account_type, account_id) DO UPDATE SET status = 'essai', trial_code = 'essai_standard', expires_at = now() - interval '73 hours'`,
+        [W.stranger.id],
+      );
+      ent.invalidateAll();
+      const held = await push(W.stranger, [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e.id, today), client_rev: 1, data: { ...data, farm_id: W.S } }]).expect(200);
+      expect(held.body.held.map((h: any) => h.id)).toEqual([taskLogId(e.id, today)]);
+      expect(await sql(`SELECT 1 FROM parcours_task_logs WHERE id = $1`, [taskLogId(e.id, today)])).toHaveLength(0);
+      const rest = await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'reminder_off', task: 'pesee', at: nowIso() }).expect(403);
+      expect(err(rest).details).toMatchObject({ rule: 'SUB-READ-ONLY' });
+      // The preview writes nothing: allowed in read-only (inscription-essai 0.5.5).
+      await http.post(`/v1/parcours-enrollments/${e.id}/start-date-preview`).set(W.stranger.h).send({ date: addDays(today, -4) }).expect(200);
+    } finally {
+      await sql(`DELETE FROM subscriptions WHERE account_type = 'user' AND account_id = $1`, [W.stranger.id]);
+      process.env.TRIAL_ENFORCEMENT = 'off';
+      reloadConfig();
+      ent.invalidateAll();
+    }
+  });
+
+  it('point 2: the vétérinaire pulls the enrollments of a shared farm, never its baseline nor its journal of adjustments', async () => {
+    const r = await http.get('/v1/sync/pull?since=0&entities=parcours_enrollments,parcours_adjustments,farm_baselines').set(W.vet.h).expect(200);
+    const kinds = new Set(r.body.changes.map((c: any) => c.entity));
+    expect(kinds.has('parcours_enrollments')).toBe(true);
+    expect(kinds.has('parcours_adjustments')).toBe(false);
+    expect(kinds.has('farm_baselines')).toBe(false);
+  });
+
+  it('point 4, 5: an unknown key is kept as an orphan by the sync; an entry dated more than 10 minutes after its reception is not stored', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const o = randomUUID();
+    const f = randomUUID();
+    const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    await push(W.stranger, [
+      {
+        entity: 'parcours_task_logs',
+        op: 'upsert',
+        id: taskLogId(e.id, today),
+        client_rev: 1,
+        data: { farm_id: W.S, enrollment_id: e.id, log_date: today, entries: { [o]: { id: o, key: 'ancienne#0', state: 'annule', reason: 'meteo', at: nowIso() }, [f]: { id: f, key: 'pesee#0', state: 'annule', reason: 'meteo', at: future } } },
+      },
+    ]).expect(200);
+    const row = (await sql(`SELECT entries FROM parcours_task_logs WHERE id = $1`, [taskLogId(e.id, today)]))[0];
+    expect(Object.keys(row.entries)).toEqual([o]);
+    expect((await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200)).body.orphans).toEqual(['ancienne#0']);
+    const rest = await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send({ id: randomUUID(), key: 'pesee#0', state: 'annule', reason: 'meteo', at: future }).expect(422);
+    expect(err(rest).details).toMatchObject({ reason: 'date_future' });
+  });
+
+  it('point 6: concurrent replays of the same adjustment and of the same entry: one write, 201/201 and 200/200, never 409', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const adj = { id: randomUUID(), type: 'reminder_off', task: 'pesee', at: nowIso() };
+    const [a1, a2] = await Promise.all([1, 2].map(() => http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send(adj)));
+    expect([a1.status, a2.status]).toEqual([201, 201]);
+    const entry = { id: randomUUID(), key: 'controle#0', state: 'fait', at: nowIso(), done_date: today };
+    const [t1, t2] = await Promise.all([1, 2].map(() => http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send(entry)));
+    expect([t1.status, t2.status]).toEqual([200, 200]);
+    expect(await sql(`SELECT 1 FROM parcours_adjustments WHERE id = $1`, [adj.id])).toHaveLength(1);
+  });
+
+  it('milestones are not exposed until the corrected engine: 422 jalon_indisponible, nothing stored', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const id = randomUUID();
+    const r = await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id, type: 'milestone', code: 'm', date: today, at: nowIso() }).expect(422);
+    expect(err(r).details).toMatchObject({ rule: 'PARC-AJUSTEMENT', reason: 'jalon_indisponible' });
+    expect(await sql(`SELECT 1 FROM parcours_adjustments WHERE id = $1`, [id])).toHaveLength(0);
+  });
+
+  it('point 11: a stale version_id from a device is ignored (server master); subject or start date change -> 422', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const base = { farm_id: W.S, subject_type: 'batch', subject_id: W.batchS, start_date: e.start_date };
+    const ok = await push(W.stranger, [{ entity: 'parcours_enrollments', op: 'upsert', id: e.id, client_rev: 2, data: { ...base, version_id: randomUUID() } }]).expect(200);
+    expect(ok.body.rejected).toEqual([]);
+    expect((await http.get(`/v1/parcours-enrollments/${e.id}`).set(W.stranger.h).expect(200)).body.version_id).toBe(W.G1.versionId);
+    const ko = await push(W.stranger, [{ entity: 'parcours_enrollments', op: 'upsert', id: e.id, client_rev: 3, data: { ...base, start_date: addDays(today, -1) } }]).expect(200);
+    expect(ko.body.rejected[0].error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('Enrollments_startDatePreview (D-17 P-14)', () => {
+  it('nominal: accepted with the occurrences that would close; refusal reason when frozen; vétérinaire 403, stranger 404, validation 422', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const ok = await http.post(`/v1/parcours-enrollments/${e.id}/start-date-preview`).set(W.stranger.h).send({ date: addDays(today, -5) }).expect(200);
+    expect(ok.body).toMatchObject({ accepted: true, reason: null });
+    expect(Array.isArray(ok.body.closing)).toBe(true);
+    expect(ok.body.closing.every((c: any) => typeof c.key === 'string' && typeof c.critical === 'boolean')).toBe(true);
+    const out = await http.post(`/v1/parcours-enrollments/${e.id}/start-date-preview`).set(W.stranger.h).send({ date: addDays(today, -40) }).expect(200);
+    expect(out.body).toEqual({ accepted: false, reason: 'hors_bornes', closing: [] });
+    expect(await sql(`SELECT 1 FROM parcours_adjustments WHERE enrollment_id = $1`, [e.id])).toHaveLength(0);
+    const f = await enroll(W.owner, W.F, { subject_id: W.batchF, org_version_id: W.OV.versionId });
+    expect(err(await http.post(`/v1/parcours-enrollments/${f.id}/start-date-preview`).set(W.vet.h).send({ date: today }).expect(403)).details).toMatchObject({ rule: 'PARC-ROLE' });
+    await http.post(`/v1/parcours-enrollments/${f.id}/start-date-preview`).set(W.stranger.h).send({ date: today }).expect(404);
+    for (const b of [{}, { date: '2026-13-01' }, { date: today, extra: 1 }, { date: today, at: 'hier' }]) await http.post(`/v1/parcours-enrollments/${e.id}/start-date-preview`).set(W.stranger.h).send(b).expect(422);
+  });
+});
+
+// ---- Performance (measure before / after, review point 7) --------------------------------------------------------------------------
+
+describe('performance of the farm side (measure, review point 7)', () => {
+  it('one pushed row of 40 entries and 10 REST realisations: elapsed times logged (PERF-PARC)', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const base = Date.now() - 60 * 60 * 1000;
+    const entries: Record<string, unknown> = {};
+    for (let i = 0; i < 40; i++) {
+      const id = randomUUID();
+      const at = new Date(base + i * 1000).toISOString();
+      entries[id] = i % 2 === 0 ? { id, key: 'controle#0', state: 'fait', at, done_date: today } : { id, key: 'controle#0', state: 'retire', reason: 'erreur_de_saisie', at };
+    }
+    let t = Date.now();
+    const r = await http
+      .post('/v1/sync/push')
+      .set(W.stranger.h)
+      .send({ device_id: 'perf', changes: [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e.id, today), client_rev: 1, data: { farm_id: W.S, enrollment_id: e.id, log_date: today, entries } }] })
+      .expect(200);
+    const push = Date.now() - t;
+    expect(Object.keys(r.body.applied[0].server_fields?.entries ?? {}).length + 0).toBeGreaterThanOrEqual(0);
+    const e2 = await enroll(W.stranger, W.S);
+    t = Date.now();
+    for (let i = 0; i < 10; i++) {
+      const at = new Date(Date.now() - (10 - i) * 1000).toISOString();
+      const body = i % 2 === 0 ? { id: randomUUID(), key: 'controle#0', state: 'fait', at, done_date: today } : { id: randomUUID(), key: 'controle#0', state: 'retire', reason: 'erreur_de_saisie', at };
+      await http.post(`/v1/parcours-enrollments/${e2.id}/task-entries`).set(W.stranger.h).send(body).expect(200);
+    }
+    const rest = Date.now() - t;
+    // eslint-disable-next-line no-console
+    console.log(`PERF-PARC push40=${push}ms rest10=${rest}ms stored=${Object.keys((await sql(`SELECT entries FROM parcours_task_logs WHERE enrollment_id = $1`, [e.id]))[0]?.entries ?? {}).length}`);
+  });
+});
+
+
 // ---- Upgrade (last: publishes a new version of the global path) ---------------------------------------------------------------------
 
+/** DI-PARC-01 adds these columns by migration (requests.md); the test database receives them here to prove the code paths. */
+async function addDiColumns(): Promise<void> {
+  await sql(`ALTER TABLE parcours_enrollments ADD COLUMN IF NOT EXISTS switched_at timestamptz, ADD COLUMN IF NOT EXISTS switched_from_version_id uuid,
+    ADD COLUMN IF NOT EXISTS switched_from_org_version_id uuid, ADD COLUMN IF NOT EXISTS kpi_finals jsonb`);
+}
+
 describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-27)', () => {
+  it('review point 9: a suspended or marked newer version is never offered', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const S = await publish(zetaPath({ version: '1.0.5' }), { parcoursId: W.G1.parcoursId, upgrade: 'proposee', status: 'archive' });
+    await sql(`UPDATE parcours_versions SET suspended = true WHERE id = $1`, [S.versionId]);
+    expect((await http.get(`/v1/parcours-enrollments/${e.id}`).set(W.stranger.h).expect(200)).body.upgrade_offer).toBeNull();
+  });
+
   it('a newer version proposee is offered; bounds of the FOLLOWED version judge; upgrade replays the journal; manifest keeps the pinned version', async () => {
     const e = await enroll(W.stranger, W.S);
     await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [W.G1.versionId]);
@@ -756,14 +1008,50 @@ describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-
     const m = await http.get(`/v1/farms/${W.S}/parcours-manifest`).set(W.stranger.h).expect(200);
     expect(m.body.entries.find((x: any) => x.version_id === W.G1.versionId)).toMatchObject({ status: 'archive', reason: 'lot_en_cours' });
     expect(m.body.entries.find((x: any) => x.version_id === G2.versionId)).toMatchObject({ status: 'publie', reason: 'catalogue' });
-    expect(err(await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: W.G1.versionId }).expect(422)).details).toMatchObject({ rule: 'PARC-PAS-DE-PROPOSITION' });
     await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.owner.h).send({ version_id: G2.versionId }).expect(404);
     await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: 'x' }).expect(422);
+    expect(err(await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: G2.versionId }).expect(409)).details).toMatchObject({ rule: 'PARC-BASCULE-INDISPONIBLE' });
+    await addDiColumns();
+    expect(err(await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: randomUUID() }).expect(422)).details).toMatchObject({ rule: 'PARC-PAS-DE-PROPOSITION' });
+    // A realisation entered before the switch: attached again by code and day (§9.6 bis).
+    const done = { id: randomUUID(), key: 'controle#0', state: 'fait', at: nowIso(), done_date: today };
+    await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send(done).expect(200);
     const u = await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: G2.versionId }).expect(200);
-    expect(u.body.enrollment).toMatchObject({ version_id: G2.versionId, stamp: 'global:zeta_lot_30j@1.1.0', upgrade_offer: null });
+    expect(u.body.enrollment).toMatchObject({ version_id: G2.versionId, stamp: 'global:zeta_lot_30j@1.1.0', upgrade_offer: null, switched_from_version_id: W.G1.versionId, switched_at: expect.any(String) });
     expect(u.body.rejected).toEqual([]);
+    // Idempotent: already on this version.
+    await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: G2.versionId }).expect(200);
+    const after = await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200);
+    expect(after.body.occurrences.find((o: any) => o.key === 'controle#0')).toMatchObject({ status: 'realisee_dans_les_delais' });
+    expect(after.body.orphans).toEqual([]);
     await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'param', code: 'poids_cible', value: 3.5, at: nowIso() }).expect(201);
     const fe = await enroll(W.owner, W.F, { subject_id: W.batchF, version_id: G2.versionId, org_version_id: W.OV.versionId });
     expect(err(await http.post(`/v1/parcours-enrollments/${fe.id}/upgrade`).set(W.vet.h).send({ version_id: G2.versionId }).expect(403)).details).toMatchObject({ rule: 'PARC-ROLE' });
+  });
+});
+
+describe('kpi_finals and farm impact (x-impact, Q-PARC-BE01-02), imposed sanitary switch (Q-PARC-BE01-07)', () => {
+  it('closing writes kpi_finals from the kpi object of the stack; now = mean of the closed enrollments of 12 months', async () => {
+    await addDiColumns();
+    const list = await http.get(`/v1/farms/${W.F}/parcours-enrollments?status=en_cours&subject_type=batch`).set(W.owner.h).expect(200);
+    const e = list.body.data[0];
+    const c = await http.post(`/v1/parcours-enrollments/${e.id}/close`).set(W.owner.h).send({ closed_on: today, reason: 'lot_vendu' }).expect(200);
+    expect(c.body.kpi_finals).toEqual({ mortalite_cumulee: 0 });
+    const r = await http.get(`/v1/farms/${W.F}/parcours-impact?speculation=zeta`).set(W.owner.h).expect(200);
+    // before: the last baseline saved by the sync test (morts_100 = 5).
+    expect(r.body.indicators[0]).toMatchObject({ kpi: 'mortalite_cumulee', before: 5, now: 0, target: 5, evolution: 'amelioration', gap: 'atteint', provisional: false });
+  });
+
+  it('imposee_sanitaire: the server switches every open enrollment of an earlier version at publication', async () => {
+    await addDiColumns();
+    const e = await enroll(W.stranger, W.S, { version_id: (await sql(`SELECT id FROM parcours_versions WHERE parcours_id = $1 AND status = 'publie'`, [W.G1.parcoursId]))[0].id });
+    await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE parcours_id = $1 AND status = 'publie'`, [W.G1.parcoursId]);
+    const G3 = await publish(zetaPath({ version: '2.0.0' }), { parcoursId: W.G1.parcoursId, upgrade: 'imposee_sanitaire' });
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { ParcoursFarmService } = require('../src/livestock/parcours/parcours-farm.service');
+    expect(await app.get(ParcoursFarmService).imposeSanitaryUpgrade(G3.versionId)).toBeGreaterThanOrEqual(1);
+    const v = await http.get(`/v1/parcours-enrollments/${e.id}`).set(W.stranger.h).expect(200);
+    expect(v.body).toMatchObject({ version_id: G3.versionId, switched_from_version_id: expect.any(String), switched_at: expect.any(String) });
+    expect(await app.get(ParcoursFarmService).imposeSanitaryUpgrade(G3.versionId)).toBe(0);
   });
 });

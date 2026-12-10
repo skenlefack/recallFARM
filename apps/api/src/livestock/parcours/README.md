@@ -21,6 +21,14 @@ Regles a retenir
   recalcule par le serveur ; `received_at` trace dans `audit_log` ; une tache realisee, annulee ou sans objet ne prend qu'un `retire`.
 - Synchro (exception Q-PARC-11) : id de ligne = UUID v5 verifie (`PARC-ID-LIGNE`), union des entrees par id, entree refusee par
   le moteur non stockee (etat du serveur dans `server_fields`), journal en ajout seul (suppression refusee).
+- Etat ajuste : jamais stocke ni pris d un client ; toujours recalcule par rejeu du journal, chaque entree avec SON `received_at`
+  (instant d effet = max(at, received_at) ; antidatage > 7 jours refuse `antidate` ; date de demarrage figee des la 1re realisation).
+- Ecritures serialisees par inscription : transaction + `pg_advisory_xact_lock(4, ...)` (ADR-013, espace demande) ; rejeux concurrents 201/200.
+- Synchro : `farm_id` obligatoire (la garde de lecture seule le lit) ; pas de garde « revision perimee » pour ces 4 entites (union
+  d entrees immuables) ; `last_device_id` suit la plus haute revision ; cle inconnue gardee en orpheline ; entree datee > reception
+  + 10 min non stockee ; aucune ligne vide ; un audit par ligne. Le veterinaire ne recoit ni la situation de depart ni le journal.
+- Bascule de version (`/upgrade`, `imposeSanitaryUpgrade`) et `kpi_finals` : actifs quand DI-PARC-01 a ajoute les colonnes
+  (`switched_*`, `kpi_finals`), 409 `PARC-BASCULE-INDISPONIBLE` sinon. Jalons : 422 `jalon_indisponible` (temporaire).
 - Questions ouvertes : `docs/plan/questions.md` Q-PARC-BE01-01 a 10.
 
 Tests : `parcours-rules.spec.ts` (unitaires), `test/parcours-farm.e2e-spec.ts` (chaque route : nominal, autorisation refusee,

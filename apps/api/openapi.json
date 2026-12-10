@@ -129,7 +129,7 @@
             "type": "string"
           },
           "value": {
-            "description": "Valeur du parametre (nombre, texte ou Money), jugee par le moteur.",
+            "description": "Valeur du parametre : nombre fini, texte de 50 caracteres au plus (choix) ou Money { amount_minor entier, currency } ; bornes jugees par le moteur.",
             "type": "object"
           }
         },
@@ -8995,6 +8995,23 @@
         ],
         "type": "object"
       },
+      "StartDatePreviewDto": {
+        "properties": {
+          "at": {
+            "description": "Defaut : maintenant.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "type": "object"
+      },
       "StatusTooSoonErrorView": {
         "properties": {
           "error": {
@@ -15411,8 +15428,11 @@
           "required": true
         },
         "responses": {
-          "201": {
-            "description": ""
+          "200": {
+            "description": "Deja cree (rejoue)"
+          },
+          "409": {
+            "description": "Identifiant deja utilise par une autre exploitation"
           }
         },
         "security": [
@@ -17793,13 +17813,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}": {
+    "/v1/parcours-enrollments/{enrollmentId}": {
       "get": {
         "operationId": "Enrollments_get",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -17822,13 +17842,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/adjustments": {
+    "/v1/parcours-enrollments/{enrollmentId}/adjustments": {
       "get": {
         "operationId": "Adjustments_list",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -17875,7 +17895,7 @@
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -17893,8 +17913,8 @@
           "required": true
         },
         "responses": {
-          "201": {
-            "description": ""
+          "409": {
+            "description": "Meme id, contenu different"
           }
         },
         "security": [
@@ -17908,13 +17928,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/close": {
+    "/v1/parcours-enrollments/{enrollmentId}/close": {
       "post": {
         "operationId": "Enrollments_close",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -17947,13 +17967,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/report": {
+    "/v1/parcours-enrollments/{enrollmentId}/report": {
       "get": {
         "operationId": "Report_enrollment",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -17976,13 +17996,52 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/task-entries": {
+    "/v1/parcours-enrollments/{enrollmentId}/start-date-preview": {
+      "post": {
+        "operationId": "Enrollments_startDatePreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "enrollmentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDatePreviewDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Apercu AVANT validation d un deplacement de la date de demarrage (D-17 P-14) ; aucune ecriture",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{enrollmentId}/task-entries": {
       "post": {
         "operationId": "Tasks_record",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -18000,8 +18059,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "PARC-ENTREE-CONFLIT : meme id d entree, contenu different"
           }
         },
         "security": [
@@ -18015,13 +18074,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/tasks": {
+    "/v1/parcours-enrollments/{enrollmentId}/tasks": {
       "get": {
         "operationId": "Tasks_list",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -18080,13 +18139,13 @@
         ]
       }
     },
-    "/v1/parcours-enrollments/{id}/upgrade": {
+    "/v1/parcours-enrollments/{enrollmentId}/upgrade": {
       "post": {
         "operationId": "Enrollments_upgrade",
         "parameters": [
           {
             "in": "path",
-            "name": "id",
+            "name": "enrollmentId",
             "required": true,
             "schema": {
               "type": "string"
@@ -18104,8 +18163,8 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "PARC-BASCULE-INDISPONIBLE : bascule pas encore disponible (colonnes switched_*)"
           }
         },
         "security": [

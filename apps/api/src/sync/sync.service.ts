@@ -37,7 +37,9 @@ export const PULL_ENTITIES = [...PUSH_ENTITIES, 'reminders', 'alerts', 'params']
 /** Farm action needed to write an entity (01 §3.2): acts of health for the vétérinaire, stocks and sales are not his. */
 const writeActionOf = (entity: string): 'write' | 'write_health' | 'write_finance' =>
   entity === 'health_events' ? 'write_health' : ['stock_movements', 'sales', 'expenses'].includes(entity) ? 'write_finance' : 'write';
-const readActionOf = (entity: string): 'read' | 'read_finance' => (['stock_movements', 'sales', 'expenses'].includes(entity) ? 'read_finance' : 'read');
+// The vétérinaire reads neither the farm's baseline (margins) nor its journal of adjustments, as by REST (review of BE-PARC-01, point 2).
+const readActionOf = (entity: string): 'read' | 'read_finance' =>
+  ['stock_movements', 'sales', 'expenses', 'farm_baselines', 'parcours_adjustments'].includes(entity) ? 'read_finance' : 'read';
 const TABLE: Record<string, string> = {
   farms: 'farms', batches: 'batches', dogs: 'dogs', animals: 'animals', daily_logs: 'daily_logs', health_events: 'health_events', tasks: 'tasks',
   stock_movements: 'stock_movements', sales: 'products_sales', expenses: 'expenses', reminders: 'reminders', alerts: 'alert_events',
@@ -663,7 +665,9 @@ export class SyncService {
     if (existing) await this.access.farm(user, (ch.entity === 'farms' ? existing.id : existing.farm_id) as string, writeActionOf(ch.entity));
     // Stale write: the row already holds a newer revision from this very device (a push that stalled past its lease, a resend
     // after a lost receipt). Acknowledge without writing, so that an old revision never overwrites a newer one.
-    if (existing && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
+    // Not for the breeding paths (review B2): their rows are unions of immutable entries (or a server rule for the enrollment);
+    // a lower revision of the same device may carry NEW entries, never skipped.
+    if (existing && !PARCOURS_ENTITIES.includes(ch.entity) && this.isStale(existing, deviceId, ch)) return { kind: 'applied_now', id: ch.id };
     let farmCurrency: string | undefined;
     if (needsFarmCurrency(ch.entity, raw)) {
       const fid = (raw.farm_id ?? existing?.farm_id) as string | undefined;

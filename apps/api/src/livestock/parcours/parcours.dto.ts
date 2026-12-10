@@ -68,11 +68,33 @@ function IsTaskRef(opts?: ValidationOptions) {
     if (typeof v.label !== 'string' || v.label.length < 1 || v.label.length > 280) return false;
     for (const k of ['day', 'from_day', 'to_day']) if (v[k] !== undefined && !Number.isInteger(v[k])) return false;
     if (v.every_days !== undefined && !(Number.isInteger(v.every_days) && (v.every_days as number) >= 1 && (v.every_days as number) <= 365)) return false;
-    if (v.window !== undefined && !isObj(v.window)) return false;
+    // Window of a personal task: exactly { before_days, after_days }, integers 0..30 (ENGINES.md §9.4).
+    if (v.window !== undefined) {
+      const w = v.window;
+      if (!isObj(w) || Object.keys(w).some((k) => k !== 'before_days' && k !== 'after_days')) return false;
+      for (const k of ['before_days', 'after_days']) if (!(Number.isInteger(w[k]) && (w[k] as number) >= 0 && (w[k] as number) <= 30)) return false;
+    }
     if (v.category !== undefined && !(typeof v.category === 'string' && SNAKE.test(v.category))) return false;
     return true;
   };
   return ValidateBy({ name: 'isTaskRef', validator: { validate: ok, defaultMessage: () => 'code de tache, ou tache personnelle { code f_*, label 1..280 }' } }, opts);
+}
+
+/** `value` of a param adjustment: a finite number, a choice code (text of 50 at most), or a Money (integer minor units + ISO currency). */
+function IsAdjustmentValue(opts?: ValidationOptions) {
+  return ValidateBy(
+    {
+      name: 'isAdjustmentValue',
+      validator: {
+        validate: (v) =>
+          (typeof v === 'number' && Number.isFinite(v)) ||
+          (typeof v === 'string' && v.length >= 1 && v.length <= 50) ||
+          (isObj(v) && Object.keys(v).length === 2 && Number.isSafeInteger(v.amount_minor) && typeof v.currency === 'string' && /^[A-Z]{3}$/.test(v.currency)),
+        defaultMessage: () => 'nombre, code de choix (50 caracteres au plus) ou montant { amount_minor, currency }',
+      },
+    },
+    opts,
+  );
 }
 
 /** `value` of a task entry: number, boolean or text of 280 characters at most. */
@@ -145,6 +167,11 @@ export class CloseDto {
   @ApiProperty({ enum: PARCOURS_REASONS }) @IsIn(PARCOURS_REASONS) reason: (typeof PARCOURS_REASONS)[number];
 }
 
+export class StartDatePreviewDto {
+  @ApiProperty({ format: 'date' }) @IsBusinessDate() date: string;
+  @ApiPropertyOptional({ format: 'date-time', description: 'Defaut : maintenant.' }) @IsOptional() @IsInstant() at?: string;
+}
+
 export class UpgradeDto {
   @ApiProperty({ format: 'uuid' }) @IsUUID() version_id: string;
 }
@@ -154,7 +181,10 @@ export class AdjustmentDto {
   @ApiProperty({ enum: ADJUSTMENT_TYPES }) @IsIn(ADJUSTMENT_TYPES) type: (typeof ADJUSTMENT_TYPES)[number];
   @ApiProperty({ format: 'date-time' }) @IsInstant() at: string;
   @ApiPropertyOptional({ pattern: SNAKE.source }) @IsOptional() @Matches(SNAKE) code?: string;
-  @ApiPropertyOptional({ description: 'Valeur du parametre (nombre, texte ou Money), jugee par le moteur.' }) @IsOptional() value?: unknown;
+  @ApiPropertyOptional({ description: 'Valeur du parametre : nombre fini, texte de 50 caracteres au plus (choix) ou Money { amount_minor entier, currency } ; bornes jugees par le moteur.' })
+  @IsOptional()
+  @IsAdjustmentValue()
+  value?: unknown;
   @ApiPropertyOptional({ format: 'date' }) @IsOptional() @IsBusinessDate() date?: string;
   @ApiPropertyOptional() @IsOptional() @IsTaskRef() task?: string | Record<string, unknown>;
   @ApiPropertyOptional({ minimum: 0, maximum: 365 }) @IsOptional() @IsInt() @Min(0) @Max(365) before_days?: number;

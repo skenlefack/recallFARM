@@ -10,6 +10,7 @@ import { decodeCursor, encodeCursor } from '../../common/pagination';
 import { dbOf } from '../../common/tx-context';
 import { Farm } from '../../database/entities';
 import { FUTURE_TOLERANCE_DAYS } from '../../health/date-tolerance';
+import { evaluate } from '../../params/expr';
 import {
   AdjustContext,
   applyFarmAdjustments,
@@ -21,7 +22,9 @@ import {
   GenerateResult,
   Occurrence,
   ParcoursDoc,
+  parcoursDate,
   parcoursDay,
+  previewStartDate,
   remapEntries,
   startFromTarget,
   targetOn,
@@ -40,10 +43,9 @@ import {
   CatalogueItem,
   CountryPrices,
   currentValue,
-  docLabel,
   DEFAULT_TRACKING_POLICY,
+  docLabel,
   envelopeOf,
-  envelopeText,
   FarmTrackingPolicy,
   flattenEntries,
   hasPendingMark,
@@ -69,7 +71,9 @@ import {
 } from './parcours-rules';
 
 type Row = Record<string, unknown>;
+type JRow = Row & { at: string | null; id: string };
 type Need = 'read' | 'write';
+type DocInfo = { doc: ParcoursDoc; top: VersionRow; global: VersionRow; overlay: VersionRow | null; stamp: string };
 
 /** Table of each subject type of the code (ENGINES.md §4): the path names the type, never a species. */
 const SUBJECT_TABLE: Record<string, string> = { batch: 'batches', dog: 'dogs', animal: 'animals' };
@@ -78,24 +82,42 @@ const VERSION_SELECT = `SELECT v.id, v.parcours_id, p.code, p.level, p.organisat
   v.version, v.status, v.suspended, v.content, v.content_hash, v.signature, v.attestation, v.upgrade
   FROM parcours_versions v JOIN parcours p ON p.id = v.parcours_id`;
 
-/** Everything the engines need about one enrollment, computed once per request. */
-export interface EnrollmentState {
+const ENROLLMENT_SELECT = `SELECT e.*, e.start_date::text AS start_date, e.closed_on::text AS closed_on FROM parcours_enrollments e`;
+
+/** Advisory lock space of the breeding paths (ADR-013 R2, two int4 form; registration asked to the architect in requests.md). */
+export const ADVISORY_SPACE_PARCOURS = 4;
+/** An entry dated later than its reception plus this margin (phone clock ahead) is refused (review point 5). */
+export const FUTURE_AT_MARGIN_MS = 10 * 60 * 1000;
+/** Window of the closed enrollments whose kpi_finals make FarmImpactView.now (x-impact). */
+const IMPACT_MONTHS = 12;
+
+/** What is read from the database once per enrollment and request; everything after is computed in memory. */
+export interface EnrollmentCtx {
   enr: Row;
   farm: Farm;
+  d: DocInfo;
+  tz: string;
+  policy: FarmTrackingPolicy;
+  mandatory: string[];
+  /** Rows of parcours_task_logs, and where each stored entry sits (one read per request, review point 7). */
+  rows: Array<{ id: string; log_date: string; entries: Record<string, unknown> }>;
+  stored: Map<string, { row_id: string; entry: Row }>;
+  /** Stored entries, flat, remapped after a version switch (orphans apart, §9.6 bis). */
+  entries: Row[];
+  orphans: string[];
+  /** Accepted journal in replay order, each entry with its own reception instant (A6). */
+  journal: JRow[];
+}
+
+/** Engines' inputs and outputs for an enrollment. */
+export interface EnrollmentState extends EnrollmentCtx {
   doc: ParcoursDoc;
   top: VersionRow;
   global: VersionRow;
   overlay: VersionRow | null;
-  /** Accepted journal in replay order (engine shape). */
-  journal: Row[];
-  /** Every entry of every task-log row of the batch, remapped after a version switch. */
-  entries: Row[];
   adj: FarmAdjustments;
   gen: GenerateResult;
   today: string;
-  tz: string;
-  policy: FarmTrackingPolicy;
-  mandatory: string[];
   currency: string;
 }
 
@@ -104,12 +126,14 @@ const reject = (rule: string, message: string, details: Record<string, unknown> 
 /**
  * Farm side of the breeding paths (BE-PARC-01, contract parcours.openapi.json 0.2.x). Role AND scope: the farm must be visible to
  * the caller (owner, member of its Structure, agent of its farmer_scope, designated vétérinaire), otherwise 404 as for an unknown
- * farm; a visible farm without the right for the action: 403 PARC-ROLE. The engine of ENGINES.md §9 judges everything at reception.
+ * farm; a visible farm without the right for the action: 403 PARC-ROLE. The engine of ENGINES.md §9 judges everything at reception;
+ * the adjusted state is NEVER stored nor taken from a client: it is always recomputed by replaying the journal (security rule).
  */
 @Injectable()
 export class ParcoursFarmService {
   private readonly logger = new Logger('ParcoursFarm');
-  private switchColumns: Promise<boolean> | null = null;
+  /** Columns found present (cached once true: a migration adds columns, never removes them while the process runs). */
+  private readonly columns = new Set<string>();
 
   constructor(
     private readonly ds: DataSource,
@@ -123,6 +147,14 @@ export class ParcoursFarmService {
     return dbOf(this.ds);
   }
 
+  /** One transaction, serialised per enrollment (concurrent replays of the same entry: one write, the other reads it back). */
+  private locked<T>(enrollmentId: string, fn: () => Promise<T>): Promise<T> {
+    return this.audit.atomic(async () => {
+      await this.db.query(`SELECT pg_advisory_xact_lock($1, hashtext($2))`, [ADVISORY_SPACE_PARCOURS, `enrollment:${enrollmentId}`]);
+      return fn();
+    });
+  }
+
   // ---- Access --------------------------------------------------------------------------------------------------------------
 
   /** Visible farm (404 otherwise, SEC-PARC-02); `write` = owner, org manager or agent in scope (403 PARC-ROLE for the vétérinaire). */
@@ -130,16 +162,13 @@ export class ParcoursFarmService {
     const farm = await this.db.getRepository(Farm).findOne({ where: { id: farmId } });
     if (!farm || !(await this.access.canAccessFarm(user, farm, 'read'))) throw Errors.notFound('Exploitation');
     if (need === 'write' && !(await this.access.canAccessFarm(user, farm, 'write'))) {
-      throw new AppError('FORBIDDEN', "Votre rôle ne permet pas cette action sur les parcours de cette exploitation", { details: { rule: 'PARC-ROLE' } });
+      throw new AppError('FORBIDDEN', 'Votre rôle ne permet pas cette action sur les parcours de cette exploitation', { details: { rule: 'PARC-ROLE' } });
     }
     return farm;
   }
 
   private async enrollmentRow(id: string): Promise<Row | null> {
-    const rows: Row[] = await this.db.query(
-      `SELECT e.*, e.start_date::text AS start_date, e.closed_on::text AS closed_on FROM parcours_enrollments e WHERE e.id = $1 AND e.deleted_at IS NULL`,
-      [id],
-    );
+    const rows: Row[] = await this.db.query(`${ENROLLMENT_SELECT} WHERE e.id = $1 AND e.deleted_at IS NULL`, [id]);
     return rows[0] ?? null;
   }
 
@@ -147,6 +176,23 @@ export class ParcoursFarmService {
     const enr = await this.enrollmentRow(id);
     if (!enr) throw Errors.notFound('Inscription');
     return { enr, farm: await this.farmFor(user, enr.farm_id as string, need) };
+  }
+
+  /** Are these columns of parcours_enrollments present (DI-PARC-01 adds them; review point 3: schema of the connection only)? */
+  async hasColumns(...names: string[]): Promise<boolean> {
+    const key = names.join(',');
+    if (this.columns.has(key)) return true;
+    const r: Array<{ n: number }> = await this.db.query(
+      `SELECT count(*)::int AS n FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'parcours_enrollments' AND column_name = ANY($1)`,
+      [names],
+    );
+    const ok = r[0].n === names.length;
+    if (ok) this.columns.add(key);
+    return ok;
+  }
+  private hasSwitchColumns(): Promise<boolean> {
+    return this.hasColumns('switched_at', 'switched_from_version_id', 'switched_from_org_version_id');
   }
 
   // ---- Versions, catalogue, manifest ------------------------------------------------------------------------------------------
@@ -180,7 +226,7 @@ export class ParcoursFarmService {
     return selectCatalogue(await this.publishedFor(org), { speculations: farm.speculations ?? [], activeOrg: org }, filter);
   }
 
-  private async countryPrices(resolved: Resolved, code: string): Promise<CountryPrices | null> {
+  private countryPrices(resolved: Resolved, code: string): CountryPrices | null {
     const o = this.params.get<{ code: string; prices?: unknown }>(resolved, 'parcours_prices', code);
     if (!o || o.prices === null || typeof o.prices !== 'object') return null;
     return { code, prices: o.prices as Record<string, number> };
@@ -191,12 +237,10 @@ export class ParcoursFarmService {
     const items = await this.catalogueItems(farm, filter);
     const resolved = await this.params.resolveFarm(farm);
     const countryCurrency = (await this.params.countryPack(farm.country))?.currency ?? null;
-    const data = [];
-    for (const it of items) data.push(catalogueEntry(it, { currency: farm.currency, countryPrices: await this.countryPrices(resolved, it.code), countryCurrency, lang }));
-    return { data };
+    return { data: items.map((it) => catalogueEntry(it, { currency: farm.currency, countryPrices: this.countryPrices(resolved, it.code), countryCurrency, lang })) };
   }
 
-  /** Versions served to a farm, each with the global version its overlay applies to (base of the envelope). */
+  /** Versions served to a farm, each with the global version its overlay applies to (base of the envelope, x-signature.surcharge). */
   private async manifestVersions(farm: Farm): Promise<Map<string, { v: VersionRow; base: VersionRow | null; reason: 'catalogue' | 'lot_en_cours' }>> {
     const out = new Map<string, { v: VersionRow; base: VersionRow | null; reason: 'catalogue' | 'lot_en_cours' }>();
     for (const it of await this.catalogueItems(farm)) {
@@ -212,11 +256,19 @@ export class ParcoursFarmService {
     const byId = await this.versionsById([...new Set(pins.flatMap((p) => [p.version_id, p.org_version_id].filter((x): x is string => !!x)))]);
     for (const p of pins) {
       const g = byId.get(p.version_id);
-      if (g && !out.has(g.id)) out.set(g.id, { v: g, base: null, reason: 'lot_en_cours' });
+      if (g && !out.has(g.id) && !hasPendingMark(g.content)) out.set(g.id, { v: g, base: null, reason: 'lot_en_cours' });
       const o = p.org_version_id ? byId.get(p.org_version_id) : undefined;
       if (o && !out.has(o.id) && !hasPendingMark(o.content)) out.set(o.id, { v: o, base: g ?? null, reason: 'lot_en_cours' });
     }
     return out;
+  }
+
+  /**
+   * x-signature: Ed25519 (KeysService.signPack) of the canonical JSON of the COMPLETE envelope. The column set at publication
+   * (MP-PARC-04) is served when present; otherwise it is recomputed, identical (Ed25519 is deterministic).
+   */
+  envelopeSignature(v: VersionRow, envelope: Record<string, unknown>): string {
+    return v.signature ?? this.keys.signPack(envelope).signature;
   }
 
   async manifest(user: AuthUser, farmId: string) {
@@ -229,14 +281,14 @@ export class ParcoursFarmService {
           version_id: v.id,
           stamp: env.stamp as string,
           content_hash: v.content_hash,
-          signature: this.keys.sign(envelopeText(env)),
+          signature: this.envelopeSignature(v, env),
           status: v.status as 'publie' | 'archive',
           suspended: v.suspended,
           reason,
         };
       })
       .sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : a.version_id < b.version_id ? -1 : 1));
-    // Q-PARC-19: the phone dates its entries with the country's offset received here (ENGINES.md §9.4).
+    // Q-PARC-19, Q-PARC-BE01-05: the phone dates its entries with the country's offset received here (ENGINES.md §9.4).
     return { entries, utc_offset_minutes: utcOffsetMinutes(tz, new Date()), timezone: tz };
   }
 
@@ -246,7 +298,7 @@ export class ParcoursFarmService {
     // A version outside the farm's manifest (another Structure, a draft, unknown): 404, never a hint (SEC-PARC-06).
     if (!found) throw Errors.notFound('Parcours');
     const envelope = envelopeOf(found.v, found.base);
-    return { envelope, signature: this.keys.sign(envelopeText(envelope)) };
+    return { envelope, signature: this.envelopeSignature(found.v, envelope) };
   }
 
   // ---- Farm context ---------------------------------------------------------------------------------------------------------
@@ -263,30 +315,19 @@ export class ParcoursFarmService {
     };
   }
 
-  /** Columns of the version switch (ENGINES.md §9.6 bis), present once DI-PARC-01 adds them (Q-PARC-BE01-03). */
-  private hasSwitchColumns(): Promise<boolean> {
-    this.switchColumns ??= this.ds
-      .query(
-        `SELECT count(*)::int AS n FROM information_schema.columns
-          WHERE table_name = 'parcours_enrollments' AND column_name IN ('switched_at', 'switched_from_version_id', 'switched_from_org_version_id')`,
-      )
-      .then((r: Array<{ n: number }>) => r[0].n === 3);
-    return this.switchColumns;
-  }
-
   /** Document in force for an enrollment: pinned versions, Structure locks judged at reception (SEC-PARC-27, 41). */
-  async enrollmentDoc(enr: Row, farm: Farm, ids?: { version_id: string; org_version_id: string | null }): Promise<{ doc: ParcoursDoc; top: VersionRow; global: VersionRow; overlay: VersionRow | null; stamp: string }> {
+  async enrollmentDoc(enr: Row, farm: Farm, ids?: { version_id: string; org_version_id: string | null }, org?: string | null): Promise<DocInfo> {
     const vid = ids?.version_id ?? (enr.version_id as string);
     const oid = ids ? ids.org_version_id : ((enr.org_version_id as string | null) ?? null);
     const byId = await this.versionsById([vid, ...(oid ? [oid] : [])]);
     const global = byId.get(vid);
     const overlay = oid ? (byId.get(oid) ?? null) : null;
     if (!global || (oid && !overlay)) throw reject('PARC-INVALIDE', 'Version du parcours introuvable');
-    const org = await this.activeOrg(farm);
-    const member = org !== null && (overlay ? overlay.organisation_id === org : global.level === 'global');
+    const active = org === undefined ? await this.activeOrg(farm) : org;
+    const member = active !== null && (overlay ? overlay.organisation_id === active : global.level === 'global');
     let current: Record<string, unknown> | null = null;
     if (member && global.level === 'global') {
-      const cur = await this.versionsWhere(`v.status = 'publie' AND p.level = 'org' AND p.organisation_id = $1 AND p.code = $2 AND p.mode = 'surcharge'`, [org, global.code]);
+      const cur = await this.versionsWhere(`v.status = 'publie' AND p.level = 'org' AND p.organisation_id = $1 AND p.code = $2 AND p.mode = 'surcharge'`, [active, global.code]);
       current = cur[0]?.content ?? null;
     }
     const r = resolvedDoc(global.content, global.level === 'global' ? judgingOverlay(overlay?.content ?? null, current, member) : null);
@@ -299,68 +340,85 @@ export class ParcoursFarmService {
     return this.db.query(`SELECT id, log_date::text AS log_date, entries FROM parcours_task_logs WHERE enrollment_id = $1 AND deleted_at IS NULL`, [enrollmentId]);
   }
 
-  private async acceptedJournal(enrollmentId: string): Promise<Row[]> {
-    const rows: Array<{ id: string; type: string; at: Date; received_at: Date; payload: Record<string, unknown> }> = await this.db.query(
-      `SELECT id, type, at, received_at, payload FROM parcours_adjustments WHERE enrollment_id = $1 AND outcome = 'accepte' AND deleted_at IS NULL ORDER BY at, id`,
-      [enrollmentId],
-    );
-    return orderJournal(rows.map((r) => journalEntry(r) as Row & { at: string | null; id: string }));
+  /** Accepted journals of several enrollments, each entry with its stored reception instant (replayed: R1, A6). */
+  private async acceptedJournals(ids: string[]): Promise<Map<string, JRow[]>> {
+    const rows: Array<{ enrollment_id: string; id: string; type: string; at: Date; received_at: Date; payload: Record<string, unknown> }> = ids.length
+      ? await this.db.query(
+          `SELECT enrollment_id, id, type, at, received_at, payload FROM parcours_adjustments
+            WHERE enrollment_id = ANY($1::uuid[]) AND outcome = 'accepte' AND deleted_at IS NULL ORDER BY at, id`,
+          [ids],
+        )
+      : [];
+    const out = new Map<string, JRow[]>(ids.map((i) => [i, []]));
+    for (const r of rows) out.get(r.enrollment_id)!.push(journalEntry(r) as JRow);
+    for (const [k, v] of out) out.set(k, orderJournal(v));
+    return out;
   }
 
-  /** Engines' inputs and outputs for an enrollment (§9.4 then §9.6). [extra] = entries judged but not stored yet. */
-  async state(enr: Row, farm: Farm, opts: { now?: Date; journal?: Row[]; extraEntries?: Row[]; docOverride?: Awaited<ReturnType<ParcoursFarmService['enrollmentDoc']>> } = {}): Promise<EnrollmentState> {
-    const now = opts.now ?? new Date();
-    const d = opts.docOverride ?? (await this.enrollmentDoc(enr, farm));
+  private adjustCtx(c: { enr: Row; farm: Farm; tz: string; policy: FarmTrackingPolicy }, entries: Row[] | null, now: Date, receivedAt?: string): AdjustContext {
+    return {
+      currency: c.farm.currency,
+      start_date: c.enr.start_date as string,
+      start_day: c.enr.start_day as number,
+      // Without the entries (list views), the stored first realisation (derived from them at each write).
+      first_realisation_at: entries ? firstRealisationAt(entries) : iso((c.enr.first_realisation_at as Date | null) ?? null),
+      utc_offset_minutes: utcOffsetMinutes(c.tz, now),
+      max_personal_tasks: c.policy.max_personal_tasks,
+      max_backdate_days: MAX_BACKDATE_DAYS,
+      ...(receivedAt ? { received_at: receivedAt } : {}),
+    };
+  }
+
+  /** Loads everything an enrollment needs (database), once per request. */
+  async loadCtx(enr: Row, farm: Farm, opts: { d?: DocInfo } = {}): Promise<EnrollmentCtx> {
+    const d = opts.d ?? (await this.enrollmentDoc(enr, farm));
     const resolved = await this.params.resolveFarm(farm);
     const tz = await this.params.countryTimezone(farm.country);
-    const today = todayIn(tz, now);
     const policy = this.policyOf(resolved);
     const species = (d.doc.subject as { species?: string } | undefined)?.species;
     const mandatory = species ? mandatoryDiseases(this.params.protocols(resolved, species, typeof d.doc.production_type === 'string' ? d.doc.production_type : null) as unknown as Row[]) : [];
-    const remap = await this.remapped(enr, farm, d, flattenEntries(await this.taskRows(enr.id as string)));
-    let entries: Row[] = remap.entries;
-    entries = [...entries, ...(opts.extraEntries ?? [])];
-    const journal = opts.journal ?? (await this.acceptedJournal(enr.id as string));
-    const offset = utcOffsetMinutes(tz, now);
-    const adj = applyFarmAdjustments(
-      d.doc,
-      {
-        currency: farm.currency,
-        start_date: enr.start_date as string,
-        start_day: enr.start_day as number,
-        first_realisation_at: firstRealisationAt(entries),
-        utc_offset_minutes: offset,
-        max_personal_tasks: policy.max_personal_tasks,
-        max_backdate_days: MAX_BACKDATE_DAYS,
-      },
-      journal,
-    );
+    const rows = await this.taskRows(enr.id as string);
+    const stored = new Map<string, { row_id: string; entry: Row }>();
+    for (const r of rows) for (const [k, e] of Object.entries(r.entries ?? {})) stored.set(k, { row_id: r.id, entry: e as Row });
+    const remap = await this.remapped(enr, farm, d, flattenEntries(rows));
+    const journal = (await this.acceptedJournals([enr.id as string])).get(enr.id as string)!;
+    return { enr, farm, d, tz, policy, mandatory, rows, stored, entries: remap.entries, orphans: remap.orphans, journal };
+  }
+
+  /** Pure: replays the journal (§9.4) and generates the occurrences (§9.6). [extraEntries]: judged, not stored yet. */
+  compute(c: EnrollmentCtx, opts: { now?: Date; journal?: JRow[]; extraEntries?: Row[]; receivedAt?: string } = {}): EnrollmentState {
+    const now = opts.now ?? new Date();
+    const today = todayIn(c.tz, now);
+    const entries = [...c.entries, ...(opts.extraEntries ?? [])];
+    const journal = opts.journal ?? c.journal;
+    const adj = applyFarmAdjustments(c.d.doc, this.adjustCtx(c, entries, now, opts.receivedAt), journal);
     if (!adj.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${adj.error})`);
-    const gen = generateTasks(d.doc, { start_date: adj.start_date, start_day: enr.start_day, closed_on: enr.closed_on ?? null }, adj, entries, {
+    const gen = generateTasks(c.d.doc, { start_date: adj.start_date, start_day: c.enr.start_day, closed_on: c.enr.closed_on ?? null }, adj, entries, {
       today,
-      optional_statuses: policy.optional_statuses,
-      suspended: d.top.suspended || d.global.suspended,
-      utc_offset_minutes: offset,
+      optional_statuses: c.policy.optional_statuses,
+      suspended: c.d.top.suspended || c.d.global.suspended,
+      utc_offset_minutes: utcOffsetMinutes(c.tz, now),
       max_backdate_days: MAX_BACKDATE_DAYS,
-      mandatory_diseases: mandatory,
+      mandatory_diseases: c.mandatory,
     });
     if (!gen.ok) throw reject('PARC-INVALIDE', `Taches non calculables (${gen.error})`);
     // Entries left without an occurrence by a version switch: kept apart, named in `orphans`, never lost (§9.6 bis).
-    for (const k of remap.orphans) if (!gen.orphans.includes(k)) gen.orphans.push(k);
-    return { enr, farm, doc: d.doc, top: d.top, global: d.global, overlay: d.overlay, journal, entries, adj, gen, today, tz, policy, mandatory, currency: farm.currency };
+    for (const k of c.orphans) if (!gen.orphans.includes(k)) gen.orphans.push(k);
+    return { ...c, entries, journal, doc: c.d.doc, top: c.d.top, global: c.d.global, overlay: c.d.overlay, adj, gen, today, currency: c.farm.currency };
   }
 
-  /** §9.6 bis: entries entered before the last version switch are attached by code and day of the path. */
-  private async remapped(enr: Row, farm: Farm, d: { doc: ParcoursDoc }, entries: Row[]): Promise<{ entries: Row[]; orphans: string[] }> {
-    if (!enr.switched_at || !enr.switched_from_version_id || !(await this.hasSwitchColumns())) return { entries, orphans: [] };
+  async state(enr: Row, farm: Farm): Promise<EnrollmentState> {
+    return this.compute(await this.loadCtx(enr, farm));
+  }
+
+  /** §9.6 bis: entries entered before the last version switch are attached by code and day of the path; orphans apart. */
+  private async remapped(enr: Row, farm: Farm, d: DocInfo, entries: Row[]): Promise<{ entries: Row[]; orphans: string[] }> {
+    if (!enr.switched_at || !enr.switched_from_version_id) return { entries, orphans: [] };
     try {
       const old = await this.enrollmentDoc(enr, farm, { version_id: enr.switched_from_version_id as string, org_version_id: (enr.switched_from_org_version_id as string | null) ?? null });
       const r = remapEntries(old.doc, d.doc, { start_date: enr.start_date, start_day: enr.start_day }, null, null, entries, iso(enr.switched_at as Date)!);
       if (!r.ok) return { entries, orphans: [] };
-      // Contract update (main 3df98c6c): orphans are returned apart in `orphan_entries`; the rows keep them (append only).
-      const apart = r.orphan_entries;
-      const kept = (r.entries as Row[]).filter((e) => !Array.isArray(apart) || !apart.includes(e));
-      return { entries: kept, orphans: r.orphans };
+      return { entries: r.entries as Row[], orphans: r.orphans };
     } catch (e) {
       if (e instanceof AppError) return { entries, orphans: [] }; // previous version unreadable: entries stay as they are (never lost)
       throw e;
@@ -369,19 +427,13 @@ export class ParcoursFarmService {
 
   // ---- Enrollments -----------------------------------------------------------------------------------------------------------
 
-  async enrollmentView(enr: Row, farm: Farm, st?: EnrollmentState): Promise<Record<string, unknown>> {
-    let effective: string | undefined;
-    let offer: Record<string, unknown> | null = null;
-    try {
-      const s = st ?? (await this.state(enr, farm));
-      effective = s.adj.start_date;
-      if (enr.status === 'en_cours') {
-        const siblings = await this.versionsWhere(`v.parcours_id = $1 AND v.status = 'publie'`, [s.global.parcours_id]);
-        offer = upgradeOffer(s.global, siblings, compareSemver);
-      }
-    } catch (e) {
-      if (!(e instanceof AppError)) throw e;
-    }
+  /** Offer of a newer version (review point 9): never a suspended or marked version, nor the path of a Structure the farm left. */
+  private offerFor(global: VersionRow, siblings: VersionRow[], activeOrg: string | null) {
+    if (global.level === 'org' && global.organisation_id !== activeOrg) return null;
+    return upgradeOffer(global, siblings.filter((v) => !v.suspended && !hasPendingMark(v.content)), compareSemver);
+  }
+
+  view(enr: Row, extra: { effective?: string; offer?: Record<string, unknown> | null } = {}): Record<string, unknown> {
     return {
       id: enr.id,
       farm_id: enr.farm_id,
@@ -392,12 +444,15 @@ export class ParcoursFarmService {
       org_version_id: enr.org_version_id ?? null,
       start_date: enr.start_date,
       start_day: enr.start_day,
-      ...(effective ? { effective_start_date: effective } : {}),
+      ...(extra.effective ? { effective_start_date: extra.effective } : {}),
       status: enr.status,
       closed_on: enr.closed_on ?? null,
       close_reason: enr.close_reason ?? null,
-      upgrade_offer: offer,
+      upgrade_offer: extra.offer ?? null,
       parent_enrollment_id: enr.parent_enrollment_id ?? null,
+      switched_from_version_id: (enr.switched_from_version_id as string | undefined) ?? null,
+      switched_from_org_version_id: (enr.switched_from_org_version_id as string | undefined) ?? null,
+      kpi_finals: (enr.kpi_finals as Record<string, number | null> | undefined) ?? null,
       switched_at: iso((enr.switched_at as Date | undefined) ?? null),
       first_realisation_at: iso(enr.first_realisation_at as Date | null),
       sync_version: Number(enr.sync_version),
@@ -405,20 +460,61 @@ export class ParcoursFarmService {
     };
   }
 
+  /**
+   * Views of several enrollments WITHOUT their task state (review point 7): effective start date by replaying the journal only
+   * (stored first realisation), offers from the published siblings; documents, journals and siblings read once per call.
+   */
+  async views(enrs: Row[], farm: Farm): Promise<Record<string, unknown>[]> {
+    const org = await this.activeOrg(farm);
+    const resolved = await this.params.resolveFarm(farm);
+    const tz = await this.params.countryTimezone(farm.country);
+    const policy = this.policyOf(resolved);
+    const journals = await this.acceptedJournals(enrs.map((e) => e.id as string));
+    const docs = new Map<string, DocInfo | null>();
+    const siblings = new Map<string, VersionRow[]>();
+    const out: Record<string, unknown>[] = [];
+    for (const enr of enrs) {
+      const k = `${String(enr.version_id)}|${String(enr.org_version_id ?? '')}`;
+      if (!docs.has(k)) {
+        try {
+          docs.set(k, await this.enrollmentDoc(enr, farm, undefined, org));
+        } catch (e) {
+          if (!(e instanceof AppError)) throw e;
+          docs.set(k, null);
+        }
+      }
+      const d = docs.get(k);
+      if (!d) {
+        out.push(this.view(enr));
+        continue;
+      }
+      const adj = applyFarmAdjustments(d.doc, this.adjustCtx({ enr, farm, tz, policy }, null, new Date()), journals.get(enr.id as string));
+      let offer: Record<string, unknown> | null = null;
+      if (enr.status === 'en_cours') {
+        if (!siblings.has(d.global.parcours_id)) siblings.set(d.global.parcours_id, await this.versionsWhere(`v.parcours_id = $1 AND v.status = 'publie'`, [d.global.parcours_id]));
+        offer = this.offerFor(d.global, siblings.get(d.global.parcours_id)!, org);
+      }
+      out.push(this.view(enr, { effective: adj.ok ? adj.start_date : undefined, offer }));
+    }
+    return out;
+  }
+
+  async enrollmentView(enr: Row, farm: Farm): Promise<Record<string, unknown>> {
+    return (await this.views([enr], farm))[0];
+  }
+
   async listEnrollments(user: AuthUser, farmId: string, q: { subject_type?: string; subject_id?: string; status?: string; limit?: number; cursor?: string }) {
     const farm = await this.farmFor(user, farmId, 'write');
     const limit = q.limit ?? 50;
     const offset = decodeCursor(q.cursor);
     const rows: Row[] = await this.db.query(
-      `SELECT e.*, e.start_date::text AS start_date, e.closed_on::text AS closed_on FROM parcours_enrollments e
+      `${ENROLLMENT_SELECT}
         WHERE e.farm_id = $1 AND e.deleted_at IS NULL AND ($2::text IS NULL OR e.subject_type = $2) AND ($3::uuid IS NULL OR e.subject_id = $3)
           AND ($4::text IS NULL OR e.status = $4)
         ORDER BY e.start_date DESC, e.id OFFSET $5 LIMIT $6`,
       [farmId, q.subject_type ?? null, q.subject_id ?? null, q.status ?? null, offset, limit + 1],
     );
-    const data = [];
-    for (const r of rows.slice(0, limit)) data.push(await this.enrollmentView(r, farm));
-    return { data, next_cursor: rows.length > limit ? encodeCursor(offset + limit) : null };
+    return { data: await this.views(rows.slice(0, limit), farm), next_cursor: rows.length > limit ? encodeCursor(offset + limit) : null };
   }
 
   async getEnrollment(user: AuthUser, id: string) {
@@ -427,18 +523,21 @@ export class ParcoursFarmService {
   }
 
   /**
-   * POST farms/{farmId}/parcours-enrollments, idempotent on the client id (200 for a replay). Rules (x-rules): a published version
-   * of the farm's catalogue at reception, the subject type of the path, several active enrollments per subject allowed.
+   * POST farms/{farmId}/parcours-enrollments, idempotent on the client id (200 for a replay, also a concurrent one). Rules
+   * (x-rules): a published version of the farm's catalogue at reception, the subject type of the path, several active
+   * enrollments per subject allowed.
    */
   async createEnrollment(user: AuthUser, farmId: string, dto: EnrollmentDto, opts: { deviceId?: string } = {}): Promise<{ created: boolean; enr: Row; farm: Farm }> {
     const farm = await this.farmFor(user, farmId, 'write');
-    const existing: Row[] = await this.db.query(`SELECT id, farm_id FROM parcours_enrollments WHERE id = $1`, [dto.id]);
-    if (existing[0]) {
+    const replay = async (): Promise<{ created: boolean; enr: Row; farm: Farm } | null> => {
+      const existing: Row[] = await this.db.query(`SELECT id, farm_id, deleted_at FROM parcours_enrollments WHERE id = $1`, [dto.id]);
+      if (!existing[0]) return null;
       if (existing[0].farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: dto.id });
-      const enr = await this.enrollmentRow(dto.id);
-      if (!enr) throw Errors.conflict('Cette inscription a été supprimée', { rule: 'DELETED' });
-      return { created: false, enr, farm };
-    }
+      if (existing[0].deleted_at) throw Errors.conflict('Cette inscription a été supprimée', { rule: 'DELETED' });
+      return { created: false, enr: (await this.enrollmentRow(dto.id))!, farm };
+    };
+    const first = await replay();
+    if (first) return first;
     const subject: Row[] = await this.db.query(`SELECT farm_id FROM ${SUBJECT_TABLE[dto.subject_type]} WHERE id = $1 AND deleted_at IS NULL`, [dto.subject_id]);
     if (!subject[0] || subject[0].farm_id !== farmId) throw reject('PARC-SUJET', 'Sujet introuvable dans cette exploitation', { field: 'subject_id' });
     const item = (await this.catalogueItems(farm)).find((c) => c.version_id === dto.version_id && c.org_version_id === (dto.org_version_id ?? null));
@@ -461,14 +560,54 @@ export class ParcoursFarmService {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'en_cours', $10, $11, $11, $12, $13) ON CONFLICT (id) DO NOTHING RETURNING id`,
       [dto.id, farmId, dto.subject_type, dto.subject_id, item.version_id, item.org_version_id, item.stamp, dto.start_date, startDay, dto.parent_enrollment_id ?? null, user.id, dto.client_rev, opts.deviceId ?? null],
     );
-    const enr = (await this.enrollmentRow(dto.id))!;
-    if (inserted.length) await this.audit.recordWrite(user, farm, 'parcours_enrollments', dto.id, false);
-    return { created: inserted.length > 0, enr, farm };
+    // Inserted meanwhile by a concurrent request: the same checks as a replay (another farm: 409).
+    if (!inserted.length) return (await replay())!;
+    await this.audit.recordWrite(user, farm, 'parcours_enrollments', dto.id, false);
+    return { created: true, enr: (await this.enrollmentRow(dto.id))!, farm };
   }
 
-  /** Close the batch on this path: open occurrences whose window ends on or after the closing date become `sans_objet` (engine). */
-  async close(user: AuthUser, id: string, dto: CloseDto, opts: { deviceId?: string; clientRev?: number } = {}) {
+  /**
+   * Final value of each indicator of the path at closing (x-impact, Q-PARC-BE01-02): the `kpi` object of the stack named by the
+   * path's indicator, evaluated by the expression engine on the subject as it stands; null when the object or a value is missing.
+   * Keyed by the indicator of the stack (`kpi`), comparable across paths.
+   */
+  async kpiFinals(enr: Row, farm: Farm, doc: ParcoursDoc, closedOn: string): Promise<Record<string, number | null> | null> {
+    const kpis = doc.kpis ?? [];
+    if (!kpis.length) return null;
+    const table = SUBJECT_TABLE[enr.subject_type as string];
+    const rows: Row[] = await this.db.query(`SELECT * FROM ${table} WHERE id = $1`, [enr.subject_id]);
+    const s = rows[0];
+    if (!s) return null;
+    const subject: Row = { ...((s.attributes as Row | null) ?? {}), ...s };
+    if (enr.subject_type === 'batch') {
+      const feed: Array<{ feed: number | null }> = await this.db.query(
+        `SELECT sum(feed_kg)::float AS feed FROM daily_logs WHERE subject_type = 'batch' AND subject_id = $1 AND deleted_at IS NULL`,
+        [enr.subject_id],
+      );
+      Object.assign(subject, { cumulative_mortality: s.mortality_total, cumulative_feed_kg: feed[0]?.feed ?? 0 });
+    }
+    const resolved = await this.params.resolveFarm(farm);
+    const out: Record<string, number | null> = {};
+    for (const k of kpis) {
+      const obj = this.params.get<{ expr?: string }>(resolved, 'kpi', k.kpi);
+      // A period indicator (`log.`) has no final value on a closed subject.
+      if (!obj?.expr || obj.expr.includes('log.')) {
+        out[k.kpi] = null;
+        continue;
+      }
+      const r = evaluate(obj.expr, { subject, now: closedOn });
+      out[k.kpi] = r.ok && typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : null;
+    }
+    return out;
+  }
+
+  /**
+   * Close the batch on this path: open occurrences whose window ends on or after the closing date become `sans_objet` (engine).
+   * [status]: `abandonne` when the farm says so (synchronisation, review point 10), else `clos`. kpi_finals written at closing.
+   */
+  async close(user: AuthUser, id: string, dto: CloseDto, opts: { deviceId?: string; clientRev?: number; status?: 'clos' | 'abandonne' } = {}) {
     const { enr, farm } = await this.enrollmentFor(user, id, 'write');
+    const status = opts.status ?? 'clos';
     if (enr.status !== 'en_cours') {
       if (enr.closed_on === dto.closed_on && enr.close_reason === dto.reason) return this.enrollmentView(enr, farm);
       // Never requalify the occurrences of a closed batch (SEC-PARC-39).
@@ -477,35 +616,100 @@ export class ParcoursFarmService {
     const tz = await this.params.countryTimezone(farm.country);
     if (dto.closed_on > addDays(todayIn(tz), FUTURE_TOLERANCE_DAYS)) throw Errors.validation({ closed_on: 'date dans le futur' });
     if ((parcoursDay(dto.closed_on) as number) < (parcoursDay(enr.start_date) as number) - (enr.start_day as number)) throw Errors.validation({ closed_on: 'avant le démarrage du lot' });
+    const withKpi = await this.hasColumns('kpi_finals');
+    let finals: Record<string, number | null> | null = null;
+    if (withKpi) {
+      try {
+        finals = await this.kpiFinals(enr, farm, (await this.enrollmentDoc(enr, farm)).doc, dto.closed_on);
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+      }
+    }
     await this.db.query(
-      `UPDATE parcours_enrollments SET status = 'clos', closed_on = $2, close_reason = $3, updated_by = $4, updated_at = now(),
-         client_rev = GREATEST(client_rev, $5), last_device_id = COALESCE($6, last_device_id) WHERE id = $1`,
-      [id, dto.closed_on, dto.reason, user.id, opts.clientRev ?? 0, opts.deviceId ?? null],
+      `UPDATE parcours_enrollments SET status = $7, closed_on = $2, close_reason = $3, updated_by = $4, updated_at = now(),
+         last_device_id = CASE WHEN $5::int >= client_rev THEN COALESCE($6, last_device_id) ELSE last_device_id END,
+         client_rev = GREATEST(client_rev, $5)${withKpi ? ', kpi_finals = $8' : ''} WHERE id = $1`,
+      [id, dto.closed_on, dto.reason, user.id, opts.clientRev ?? 0, opts.deviceId ?? null, status, ...(withKpi ? [finals === null ? null : JSON.stringify(finals)] : [])],
     );
     await this.audit.recordWrite(user, farm, 'parcours_enrollments', id, true);
     return this.enrollmentView((await this.enrollmentRow(id))!, farm);
   }
 
-  /** Accept the proposed version (ADR-023 point 11): the journal is replayed on it, refusals are returned (the journal is unchanged). */
+  /** Switches an enrollment to [next] (journal replayed, refusals returned, journal unchanged). Needs the switch columns. */
+  private async switchTo(actor: AuthUser | null, farm: Farm, enr: Row, c: EnrollmentCtx, next: VersionRow): Promise<{ id: string; reason: string }[]> {
+    const keepOverlay = c.d.overlay && resolvedDoc(next.content, c.d.overlay.content)?.base_incompatible === false ? c.d.overlay.id : null;
+    const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
+    const replay = applyFarmAdjustments(target.doc, this.adjustCtx(c, c.entries, new Date()), c.journal);
+    const rejected = replay.ok ? replay.rejected : [{ id: '*', reason: replay.error }];
+    await this.db.query(
+      `UPDATE parcours_enrollments SET version_id = $2, org_version_id = $3, stamp = $4, updated_by = $5, updated_at = now(),
+         switched_at = now(), switched_from_version_id = $6, switched_from_org_version_id = $7 WHERE id = $1`,
+      [enr.id, next.id, keepOverlay, target.stamp, actor?.id ?? null, enr.version_id, enr.org_version_id ?? null],
+    );
+    const diff = { from_version_id: enr.version_id, to_version_id: next.id, rejected: rejected.length };
+    if (actor) await this.audit.recordOnFarm(actor, farm, { entity: 'parcours_enrollments', entity_id: enr.id as string, action: 'update', diff });
+    else await this.audit.record({ entity: 'parcours_enrollments', entity_id: enr.id as string, action: 'update', actor: null, diff });
+    return rejected;
+  }
+
+  /** Accept the proposed version (ADR-023 point 11). Idempotent (already on it: 200). 409 while the switch columns are missing. */
   async upgrade(user: AuthUser, id: string, versionId: string) {
     const { enr, farm } = await this.enrollmentFor(user, id, 'write');
-    const st = enr.status === 'en_cours' ? await this.state(enr, farm) : null;
-    const siblings = st ? await this.versionsWhere(`v.parcours_id = $1 AND v.status = 'publie'`, [st.global.parcours_id]) : [];
-    const offer = st ? upgradeOffer(st.global, siblings, compareSemver) : null;
-    if (!st || !offer || offer.version_id !== versionId) throw reject('PARC-PAS-DE-PROPOSITION', 'Aucune nouvelle version proposée pour ce lot', { version_id: versionId });
-    const next = siblings.find((v) => v.id === versionId)!;
-    const keepOverlay = st.overlay && resolvedDoc(next.content, st.overlay.content)?.base_incompatible === false ? st.overlay.id : null;
-    const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
-    const replay = applyFarmAdjustments(target.doc, { currency: farm.currency, start_date: enr.start_date as string, start_day: enr.start_day as number, first_realisation_at: firstRealisationAt(st.entries), utc_offset_minutes: utcOffsetMinutes(st.tz, new Date()), max_personal_tasks: st.policy.max_personal_tasks, max_backdate_days: MAX_BACKDATE_DAYS }, st.journal);
-    const rejected = replay.ok ? replay.rejected : [{ id: '*', reason: replay.error }];
-    const sw = await this.hasSwitchColumns();
-    await this.db.query(
-      `UPDATE parcours_enrollments SET version_id = $2, org_version_id = $3, stamp = $4, updated_by = $5, updated_at = now()
-         ${sw ? ', switched_at = now(), switched_from_version_id = $6, switched_from_org_version_id = $7' : ''} WHERE id = $1`,
-      sw ? [id, next.id, keepOverlay, target.stamp, user.id, enr.version_id, enr.org_version_id ?? null] : [id, next.id, keepOverlay, target.stamp, user.id],
+    // Review point 3: without switched_* the realisations could not be attached again (§9.6 bis): no switch at all.
+    if (!(await this.hasSwitchColumns())) throw Errors.conflict('La bascule de version arrive bientôt', { rule: 'PARC-BASCULE-INDISPONIBLE' });
+    if (enr.version_id === versionId) return { enrollment: await this.enrollmentView(enr, farm), rejected: [] };
+    return this.locked(id, async () => {
+      const c = enr.status === 'en_cours' ? await this.loadCtx(enr, farm) : null;
+      const siblings = c ? await this.versionsWhere(`v.parcours_id = $1 AND v.status = 'publie'`, [c.d.global.parcours_id]) : [];
+      const offer = c ? this.offerFor(c.d.global, siblings, await this.activeOrg(farm)) : null;
+      if (!c || !offer || offer.version_id !== versionId) throw reject('PARC-PAS-DE-PROPOSITION', 'Aucune nouvelle version proposée pour ce lot', { version_id: versionId });
+      const rejected = await this.switchTo(user, farm, enr, c, siblings.find((v) => v.id === versionId)!);
+      return { enrollment: await this.enrollmentView((await this.enrollmentRow(id))!, farm), rejected };
+    });
+  }
+
+  /**
+   * `imposee_sanitaire` (Q-PARC-BE01-07, decided): SERVER processing just after the publication of [versionId]: every open
+   * enrollment of an earlier version of the same path switches (switched_at = now, journal replayed). Called by the publication
+   * (MP-PARC-04, requests.md). Returns the number of enrollments switched; 0 while the switch columns are missing.
+   */
+  async imposeSanitaryUpgrade(versionId: string): Promise<number> {
+    const [next] = await this.versionsWhere(`v.id = $1 AND v.status = 'publie'`, [versionId]);
+    if (!next || next.upgrade !== 'imposee_sanitaire' || next.suspended || hasPendingMark(next.content)) return 0;
+    if (!(await this.hasSwitchColumns())) {
+      this.logger.error(`bascule imposee de ${versionId} impossible : colonnes switched_* absentes (DI-PARC-01)`);
+      return 0;
+    }
+    const enrs: Row[] = await this.db.query(
+      `${ENROLLMENT_SELECT} JOIN parcours_versions v ON v.id = e.version_id
+        WHERE v.parcours_id = $1 AND e.version_id <> $2 AND e.status = 'en_cours' AND e.deleted_at IS NULL`,
+      [next.parcours_id, next.id],
     );
-    await this.audit.recordOnFarm(user, farm, { entity: 'parcours_enrollments', entity_id: id, action: 'update', diff: { from_version_id: enr.version_id, to_version_id: next.id, rejected: rejected.length } });
-    return { enrollment: await this.enrollmentView((await this.enrollmentRow(id))!, farm), rejected };
+    let n = 0;
+    for (const enr of enrs) {
+      const farm = await this.db.getRepository(Farm).findOne({ where: { id: enr.farm_id as string } });
+      if (!farm) continue;
+      await this.locked(enr.id as string, async () => {
+        const fresh = await this.enrollmentRow(enr.id as string);
+        if (!fresh || fresh.status !== 'en_cours' || fresh.version_id === next.id) return;
+        const c = await this.loadCtx(fresh, farm);
+        if (compareSemver(next.version, c.d.global.version) <= 0) return;
+        await this.switchTo(null, farm, fresh, c, next);
+        n++;
+      });
+    }
+    return n;
+  }
+
+  /** POST start-date-preview (D-17 P-14, ENGINES.md §9.4 bis): what a move of the start date would close, or its refusal; no write. */
+  async startDatePreview(user: AuthUser, id: string, body: { date: string; at?: string }) {
+    const { enr, farm } = await this.enrollmentFor(user, id, 'write');
+    const c = await this.loadCtx(enr, farm);
+    const now = new Date();
+    const at = body.at ?? now.toISOString();
+    const p = previewStartDate(c.d.doc, this.adjustCtx(c, c.entries, now, now.toISOString()), c.journal, { date: body.date, at });
+    if (!p.ok) throw reject('PARC-INVALIDE', `Apercu non calculable (${p.error})`);
+    return p.accepted ? { accepted: true, reason: null, closing: p.closing } : { accepted: false, reason: p.reason, closing: [] };
   }
 
   // ---- Adjustments (SEC-PARC-27, 29, 40, 41) -----------------------------------------------------------------------------------
@@ -537,51 +741,50 @@ export class ParcoursFarmService {
     return { data: rows.slice(0, limit).map((r) => this.adjustmentView(r)), next_cursor: rows.length > limit ? encodeCursor(offset + limit) : null };
   }
 
+  private sameAdjustment(e: Row, enrollmentId: string, dto: AdjustmentDto, payload: Row): boolean {
+    return e.enrollment_id === enrollmentId && e.type === dto.type && iso(e.at as Date) === iso(dto.at) && JSON.stringify(sortKeys(e.payload)) === JSON.stringify(sortKeys(payload));
+  }
+
   /**
    * Journal entry judged AT RECEPTION with the followed version and the locks in force (ENGINES.md §9.4, SEC-PARC-27, 41,
-   * Q-PARC-SEC-13). A refused entry is kept (outcome `refuse`, SEC-PARC-29); the caller turns it into 422 PARC-AJUSTEMENT.
+   * Q-PARC-SEC-13), its reception instant stored and replayed (A6). A refused entry is kept (outcome `refuse`, SEC-PARC-29); the
+   * caller turns it into 422 PARC-AJUSTEMENT. An entry that would make an accepted one refused is refused (`conflit_journal`).
    */
   async appendAdjustment(user: AuthUser, enrollmentId: string, dto: AdjustmentDto, opts: { deviceId?: string; clientRev?: number } = {}) {
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
+    // Milestones become dated events (spec correction in progress): not exposed until the corrected engine is merged.
+    if (dto.type === 'milestone') throw reject('PARC-AJUSTEMENT', 'La saisie des jalons arrive bientôt', { reason: 'jalon_indisponible', current_value: null });
     const payload = adjustmentPayload(dto as unknown as Row);
-    const existing: Row[] = await this.db.query(`SELECT * FROM parcours_adjustments WHERE id = $1`, [dto.id]);
-    if (existing[0]) {
-      const e = existing[0];
-      const same = e.enrollment_id === enrollmentId && e.type === dto.type && iso(e.at as Date) === iso(dto.at) && JSON.stringify(sortKeys(e.payload)) === JSON.stringify(sortKeys(payload));
-      if (!same) throw Errors.conflict('Identifiant déjà utilisé pour un autre ajustement', { existing_id: dto.id });
-      return { row: e, replay: true, refusal: e.outcome === 'refuse' ? { reason: e.reason as string, current_value: null } : null };
-    }
-    const d = await this.enrollmentDoc(enr, farm);
-    const before = await this.state(enr, farm, { docOverride: d });
-    // Judged AT RECEPTION: the reception instant is stored and replayed with the entry (effect instant = max(at, received_at),
-    // refused `antidate` beyond max_backdate_days, ENGINES.md §9.4 as updated on main 3df98c6c).
-    const receivedAt = new Date();
-    const entry = { ...payload, id: dto.id, type: dto.type, at: iso(dto.at), received_at: receivedAt.toISOString() } as Row & { at: string | null; id: string };
-    const journal = orderJournal([...(before.journal as Array<Row & { at: string | null; id: string }>), entry]);
-    const after = applyFarmAdjustments(
-      d.doc,
-      {
-        currency: farm.currency,
-        start_date: enr.start_date as string,
-        start_day: enr.start_day as number,
-        first_realisation_at: firstRealisationAt(before.entries),
-        utc_offset_minutes: utcOffsetMinutes(before.tz, new Date(dto.at)),
-        max_personal_tasks: before.policy.max_personal_tasks,
-        received_at: receivedAt.toISOString(),
-        max_backdate_days: MAX_BACKDATE_DAYS,
-      },
-      journal,
-    );
-    if (!after.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${after.error})`);
-    const refused = after.rejected.find((r) => r.id === dto.id);
-    const rows: Row[] = await this.db.query(
-      `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, device_id, outcome, reason, version_hash,
-         created_by, updated_by, client_rev, last_device_id, received_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $7, $12, $8, $13) RETURNING *`,
-      [dto.id, farm.id, enrollmentId, dto.type, JSON.stringify(payload), dto.at, user.id, opts.deviceId ?? dto.device_id ?? null, refused ? 'refuse' : 'accepte', refused?.reason ?? null, d.top.content_hash, opts.clientRev ?? 0, receivedAt],
-    );
-    if (farm.owner_id !== user.id) await this.audit.recordWrite(user, farm, 'parcours_adjustments', dto.id, false);
-    return { row: rows[0], replay: false, refusal: refused ? { reason: refused.reason, current_value: currentValue(before.adj, dto as unknown as Row, d.doc) } : null };
+    return this.locked(enrollmentId, async () => {
+      const existing: Row[] = await this.db.query(`SELECT * FROM parcours_adjustments WHERE id = $1`, [dto.id]);
+      if (existing[0]) {
+        if (!this.sameAdjustment(existing[0], enrollmentId, dto, payload)) throw Errors.conflict('Identifiant déjà utilisé pour un autre ajustement', { existing_id: dto.id });
+        return { row: existing[0], replay: true, refusal: existing[0].outcome === 'refuse' ? { reason: existing[0].reason as string, current_value: null } : null };
+      }
+      const c = await this.loadCtx(enr, farm);
+      const now = new Date();
+      const receivedAt = now.toISOString();
+      const before = this.compute(c, { now });
+      const entry = { ...payload, id: dto.id, type: dto.type, at: iso(dto.at), received_at: receivedAt } as JRow;
+      const after = applyFarmAdjustments(c.d.doc, this.adjustCtx(c, c.entries, now, receivedAt), orderJournal([...c.journal, entry]));
+      if (!after.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${after.error})`);
+      let reason: string | null = after.rejected.find((r) => r.id === dto.id)?.reason ?? null;
+      // Review point 6: an entry inserted earlier in the journal must not turn an accepted entry into a refused one.
+      if (!reason && c.journal.some((j) => !after.accepted.includes(j.id))) reason = 'conflit_journal';
+      const rows: Row[] = await this.db.query(
+        `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, device_id, outcome, reason, version_hash,
+           created_by, updated_by, client_rev, last_device_id, received_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $7, $12, $8, $13) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        [dto.id, farm.id, enrollmentId, dto.type, JSON.stringify(payload), dto.at, user.id, opts.deviceId ?? dto.device_id ?? null, reason ? 'refuse' : 'accepte', reason, c.d.top.content_hash, opts.clientRev ?? 0, now],
+      );
+      if (!rows.length) {
+        const again: Row[] = await this.db.query(`SELECT * FROM parcours_adjustments WHERE id = $1`, [dto.id]);
+        if (!this.sameAdjustment(again[0], enrollmentId, dto, payload)) throw Errors.conflict('Identifiant déjà utilisé pour un autre ajustement', { existing_id: dto.id });
+        return { row: again[0], replay: true, refusal: again[0].outcome === 'refuse' ? { reason: again[0].reason as string, current_value: null } : null };
+      }
+      if (farm.owner_id !== user.id) await this.audit.recordWrite(user, farm, 'parcours_adjustments', dto.id, false);
+      return { row: rows[0], replay: false, refusal: reason ? { reason, current_value: currentValue(before.adj, dto as unknown as Row, c.d.doc) } : null };
+    });
   }
 
   // ---- Tasks and task entries (P-10, SEC-PARC-38, 39) ---------------------------------------------------------------------------
@@ -594,32 +797,34 @@ export class ParcoursFarmService {
     return { day0_date: st.gen.day0_date, occurrences: occ.map(occurrenceView), ignored_entries: st.gen.ignored_entries, orphans: st.gen.orphans };
   }
 
-  /** Where an entry id already sits in the batch (B4: never replaced). */
-  private async findEntry(enrollmentId: string, entryId: string): Promise<{ row_id: string; entry: Row } | null> {
-    const rows: Array<{ id: string; e: Row }> = await this.db.query(`SELECT id, entries -> $2 AS e FROM parcours_task_logs WHERE enrollment_id = $1 AND entries ? $2 LIMIT 1`, [enrollmentId, entryId]);
-    return rows[0] ? { row_id: rows[0].id, entry: rows[0].e } : null;
-  }
-
   /**
-   * Judges an entry as the engine will (point 11, SEC-PARC-38, 39): known key, closed task never requalified, window_snapshot
-   * recomputed with the journal replayed up to `at`, then not ignored by the engine. Returns the stored entry or the refusal reason.
+   * Judges an entry IN MEMORY as the engine will (point 11, SEC-PARC-38, 39): instant not in the future of the reception, known
+   * key, closed task never requalified, window_snapshot recomputed with the journal whose EFFECTIVE instant (max(at, received_at))
+   * is not after the entry, then not ignored by the engine and not making another entry ignored. [unknownAsOrphan]: synchronisation.
    */
-  private async judgeEntry(enr: Row, farm: Farm, dto: Row, pending: Row[] = []): Promise<{ entry: Row; st: EnrollmentState } | { reason: string; st: EnrollmentState }> {
-    const st = await this.state(enr, farm, { extraEntries: pending });
+  judgeEntry(c: EnrollmentCtx, dto: Row, pending: Row[], now: Date, unknownAsOrphan = false): { entry: Row; st: EnrollmentState | null } | { reason: string } {
+    const at = iso(dto.at as string);
+    if (at === null) return { reason: 'horodatage_invalide' };
+    if (Date.parse(at) > now.getTime() + FUTURE_AT_MARGIN_MS) return { reason: 'date_future' };
+    const st = this.compute(c, { extraEntries: pending, now });
     const occ = st.gen.occurrences.find((o) => o.key === dto.key);
-    if (!occ) return { reason: 'cle_inconnue', st };
-    const closed = requalification(occ.status, dto.state);
-    if (closed) return { reason: closed, st };
-    const at = iso(dto.at as string)!;
-    const upTo = st.journal.filter((j) => (j.at as string) <= at);
-    const then = upTo.length === st.journal.length ? st : await this.state(enr, farm, { journal: upTo, extraEntries: pending, now: new Date() });
-    const occAt = then.gen.occurrences.find((o) => o.key === dto.key) ?? occ;
     const { window_snapshot: _w, ...rest } = dto;
+    if (!occ) return unknownAsOrphan ? { entry: { ...rest }, st: null } : { reason: 'cle_inconnue' };
+    const closed = requalification(occ.status, dto.state);
+    if (closed) return { reason: closed };
+    const effect = (j: JRow): string => {
+      const r = typeof j.received_at === 'string' ? j.received_at : '';
+      return r > (j.at ?? '') ? r : (j.at ?? '');
+    };
+    const upTo = c.journal.filter((j) => effect(j) <= at);
+    const then = upTo.length === c.journal.length ? st : this.compute(c, { journal: upTo, extraEntries: pending, now });
+    const occAt = then.gen.occurrences.find((o) => o.key === dto.key) ?? occ;
     const entry: Row = { ...rest, window_snapshot: snapshotOf(occAt) };
-    const check = await this.state(enr, farm, { extraEntries: [...pending, entry] });
+    const check = this.compute(c, { extraEntries: [...pending, entry], now });
     const index = check.entries.length - 1;
     const ignored = check.gen.ignored_entries.find((x) => x.index === index);
-    if (ignored) return { reason: ignored.reason, st };
+    if (ignored) return { reason: ignored.reason };
+    if (check.gen.ignored_entries.length > st.gen.ignored_entries.length) return { reason: 'conflit_entrees' };
     return { entry, st: check };
   }
 
@@ -629,46 +834,56 @@ export class ParcoursFarmService {
       `INSERT INTO parcours_task_logs (id, farm_id, enrollment_id, log_date, entries, created_by, updated_by, client_rev, last_device_id)
        VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
        ON CONFLICT (id) DO UPDATE SET entries = EXCLUDED.entries || parcours_task_logs.entries, updated_by = EXCLUDED.updated_by, updated_at = now(),
-         client_rev = GREATEST(parcours_task_logs.client_rev, EXCLUDED.client_rev), last_device_id = COALESCE(EXCLUDED.last_device_id, parcours_task_logs.last_device_id)`,
+         last_device_id = CASE WHEN EXCLUDED.client_rev >= parcours_task_logs.client_rev THEN COALESCE(EXCLUDED.last_device_id, parcours_task_logs.last_device_id)
+                               ELSE parcours_task_logs.last_device_id END,
+         client_rev = GREATEST(parcours_task_logs.client_rev, EXCLUDED.client_rev)`,
       [id, farm.id, enrollmentId, logDate, JSON.stringify(entries), user.id, opts.clientRev ?? 0, opts.deviceId ?? null],
     );
     return id;
   }
 
-  /** first_realisation_at derived from the entries (review v2 point 7): stored for the pull and the reports. */
-  private async refreshFirstRealisation(enrollmentId: string): Promise<void> {
-    const first = firstRealisationAt(flattenEntries(await this.taskRows(enrollmentId)));
-    await this.db.query(`UPDATE parcours_enrollments SET first_realisation_at = $2 WHERE id = $1 AND first_realisation_at IS DISTINCT FROM $2::timestamptz`, [enrollmentId, first]);
+  /** first_realisation_at derived from the entries (review v2 point 7): stored for the pull, the reports and the list views. */
+  private async refreshFirstRealisation(enrollmentId: string, entries: Row[]): Promise<void> {
+    await this.db.query(`UPDATE parcours_enrollments SET first_realisation_at = $2 WHERE id = $1 AND first_realisation_at IS DISTINCT FROM $2::timestamptz`, [enrollmentId, firstRealisationAt(entries)]);
   }
 
-  /** received_at journalised with at (contract Tasks_record x-rules, SEC-PARC-39): ids and instants only, never a text. */
-  private async traceReception(user: AuthUser, farm: Farm, rowId: string, entry: Row, receivedAt: Date): Promise<void> {
-    const at = Date.parse(entry.at as string);
+  /** One audit line per row written (review point 7): received_at with each entry's at, refusals, never a text (SEC-PARC-39). */
+  private async traceReception(user: AuthUser, farm: Farm, rowId: string, stored: Row[], refused: Array<{ entry_id: string; reason: string }>, receivedAt: Date): Promise<void> {
+    if (!stored.length && !refused.length) return;
     await this.audit.recordOnFarm(user, farm, {
       entity: 'parcours_task_logs',
       entity_id: rowId,
       action: 'create',
-      diff: { entry_id: entry.id, key: entry.key, state: entry.state, at: iso(entry.at as string), received_at: receivedAt.toISOString(), gap_s: Math.round((receivedAt.getTime() - at) / 1000) },
+      diff: {
+        received_at: receivedAt.toISOString(),
+        entries: stored.map((e) => ({ entry_id: e.id, key: e.key, state: e.state, at: iso(e.at as string), gap_s: Math.round((receivedAt.getTime() - Date.parse(e.at as string)) / 1000) })),
+        ...(refused.length ? { refused } : {}),
+      },
     });
   }
 
   /** POST parcours-enrollments/{id}/task-entries: idempotent on the entry id (200), 409 PARC-ENTREE-CONFLIT, 422 PARC-REALISATION. */
   async recordEntry(user: AuthUser, enrollmentId: string, dto: TaskEntryDto) {
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
-    const found = await this.findEntry(enrollmentId, dto.id);
-    if (found) {
-      if (!sameEntry(found.entry, dto as unknown as Row)) throw Errors.conflict('Cette saisie existe déjà avec un autre contenu', { rule: 'PARC-ENTREE-CONFLIT', entry_id: dto.id });
-      const st = await this.state(enr, farm);
-      return occurrenceView(st.gen.occurrences.find((o) => o.key === dto.key)!);
-    }
-    const judged = await this.judgeEntry(enr, farm, { ...(dto as unknown as Row) });
-    if ('reason' in judged) throw reject('PARC-REALISATION', 'Saisie refusée', { reason: judged.reason, key: dto.key });
-    const offset = utcOffsetMinutes(judged.st.tz, new Date(dto.at));
-    const logDate = logDateOf(judged.entry, offset)!;
-    const rowId = await this.storeEntries(user, farm, enrollmentId, logDate, { [dto.id]: judged.entry });
-    await this.refreshFirstRealisation(enrollmentId);
-    await this.traceReception(user, farm, rowId, judged.entry, new Date());
-    return occurrenceView(judged.st.gen.occurrences.find((o) => o.key === dto.key)!);
+    return this.locked(enrollmentId, async () => {
+      const c = await this.loadCtx(enr, farm);
+      const now = new Date();
+      const found = c.stored.get(dto.id);
+      if (found) {
+        if (!sameEntry(found.entry, dto as unknown as Row)) throw Errors.conflict('Cette saisie existe déjà avec un autre contenu', { rule: 'PARC-ENTREE-CONFLIT', entry_id: dto.id });
+        const occ = this.compute(c, { now }).gen.occurrences.find((o) => o.key === dto.key);
+        // Review point 8: a replay whose occurrence no longer exists (version switch) answers, never a 500.
+        if (!occ) throw reject('PARC-REALISATION', 'Saisie enregistrée, sans tâche correspondante', { reason: 'cle_inconnue', key: dto.key });
+        return occurrenceView(occ);
+      }
+      const judged = this.judgeEntry(c, { ...(dto as unknown as Row) }, [], now);
+      if ('reason' in judged) throw reject('PARC-REALISATION', 'Saisie refusée', { reason: judged.reason, key: dto.key });
+      const logDate = logDateOf(judged.entry, utcOffsetMinutes(c.tz, new Date(dto.at)))!;
+      const rowId = await this.storeEntries(user, farm, enrollmentId, logDate, { [dto.id]: judged.entry });
+      await this.refreshFirstRealisation(enrollmentId, judged.st!.entries);
+      await this.traceReception(user, farm, rowId, [judged.entry], [], now);
+      return occurrenceView(judged.st!.gen.occurrences.find((o) => o.key === dto.key)!);
+    });
   }
 
   // ---- Reports (P-10) -------------------------------------------------------------------------------------------------------------
@@ -679,17 +894,20 @@ export class ParcoursFarmService {
     return reportView(st.gen.occurrences, st.policy.grave_delay_days);
   }
 
-  private async farmEnrollments(farmId: string): Promise<Row[]> {
+  /** Enrollments of a farm that may have occurrences due in [from, to] (review point 7): start before to + preparation, not closed before from. */
+  private async farmEnrollments(farmId: string, range?: { from: string; to: string }): Promise<Row[]> {
     return this.db.query(
-      `SELECT e.*, e.start_date::text AS start_date, e.closed_on::text AS closed_on FROM parcours_enrollments e WHERE e.farm_id = $1 AND e.deleted_at IS NULL ORDER BY e.start_date, e.id`,
-      [farmId],
+      `${ENROLLMENT_SELECT} WHERE e.farm_id = $1 AND e.deleted_at IS NULL
+         AND ($2::date IS NULL OR e.start_date <= $2::date + 90) AND ($3::date IS NULL OR e.closed_on IS NULL OR e.closed_on >= $3::date)
+       ORDER BY e.start_date, e.id`,
+      [farmId, range?.to ?? null, range?.from ?? null],
     );
   }
 
-  /** Occurrences of the farm's batches (optionally of one speculation), with the state of each batch. */
-  private async farmStates(farm: Farm, speculation?: string): Promise<EnrollmentState[]> {
+  /** States of the farm's batches (optionally of one speculation and one period). */
+  private async farmStates(farm: Farm, speculation?: string, range?: { from: string; to: string }): Promise<EnrollmentState[]> {
     const out: EnrollmentState[] = [];
-    for (const enr of await this.farmEnrollments(farm.id)) {
+    for (const enr of await this.farmEnrollments(farm.id, range)) {
       let st: EnrollmentState;
       try {
         st = await this.state(enr, farm);
@@ -708,7 +926,7 @@ export class ParcoursFarmService {
   async farmReport(user: AuthUser, farmId: string, q: { from: string; to: string; speculation?: string }) {
     if (q.from > q.to) throw Errors.validation({ to: 'avant from' });
     const farm = await this.farmFor(user, farmId, 'write');
-    const states = await this.farmStates(farm, q.speculation);
+    const states = await this.farmStates(farm, q.speculation, q);
     const occ: Occurrence[] = states.flatMap((s) => s.gen.occurrences.filter((o) => o.due_date >= q.from && o.due_date <= q.to));
     const resolved = await this.params.resolveFarm(farm);
     return reportView(occ, this.policyOf(resolved).grave_delay_days);
@@ -736,7 +954,7 @@ export class ParcoursFarmService {
   }
 
   /** `farm_baseline` form of the filiere pack of [speculation] in the farm's stack, as resolved (x-baseline). */
-  private async baselineForm(farm: Farm, speculation: string): Promise<{ fields: BaselineField[]; resolved: Resolved } | null> {
+  private async baselineForm(farm: Farm, speculation: string): Promise<{ fields: Array<BaselineField & { baseline?: string }>; resolved: Resolved } | null> {
     const stack = await this.params.stackFor(farm);
     const resolved = await this.params.resolveFarm(farm);
     for (const p of stack) {
@@ -757,24 +975,30 @@ export class ParcoursFarmService {
     if (!form) throw Errors.validation({ speculation: 'aucun formulaire de situation de départ pour cette spéculation' });
     const errors = baselineErrors(form.fields, dto.attributes as Row, farm.currency);
     if (Object.keys(errors).length) throw Errors.validation(errors);
-    const existing: Row[] = await this.db.query(`SELECT farm_id FROM farm_baselines WHERE id = $1`, [dto.id]);
+    const existing: Row[] = await this.db.query(`SELECT farm_id, deleted_at FROM farm_baselines WHERE id = $1`, [dto.id]);
     if (existing[0] && existing[0].farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: dto.id });
+    // A baseline deleted by the owner is not brought back by a role without the right to delete (D2).
+    await this.access.assertMayRestore(user, farm, (existing[0] as { deleted_at?: Date | null } | undefined) ?? null);
     const rows: Row[] = await this.db.query(
       `INSERT INTO farm_baselines (id, farm_id, speculation, production_type, attributes, period_months, param_version, created_by, updated_by, client_rev, last_device_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10)
        ON CONFLICT (id) DO UPDATE SET speculation = EXCLUDED.speculation, production_type = EXCLUDED.production_type, attributes = EXCLUDED.attributes,
          period_months = EXCLUDED.period_months, param_version = EXCLUDED.param_version, updated_by = EXCLUDED.updated_by, updated_at = now(),
-         client_rev = GREATEST(farm_baselines.client_rev, EXCLUDED.client_rev), last_device_id = COALESCE(EXCLUDED.last_device_id, farm_baselines.last_device_id), deleted_at = NULL
+         last_device_id = CASE WHEN EXCLUDED.client_rev >= farm_baselines.client_rev THEN COALESCE(EXCLUDED.last_device_id, farm_baselines.last_device_id) ELSE farm_baselines.last_device_id END,
+         client_rev = GREATEST(farm_baselines.client_rev, EXCLUDED.client_rev), deleted_at = NULL
+       WHERE farm_baselines.farm_id = EXCLUDED.farm_id
        RETURNING *`,
       [dto.id, farmId, dto.speculation, dto.production_type ?? null, JSON.stringify(dto.attributes), dto.period_months, form.resolved.param_version, user.id, dto.client_rev, opts.deviceId ?? null],
     );
+    if (!rows.length) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: dto.id });
     await this.audit.recordWrite(user, farm, 'farm_baselines', dto.id, !!existing[0]);
     return this.baselineView(rows[0]);
   }
 
   /**
-   * Farm impact (FarmImpactView, P-8): before = the baseline field linked to each indicator of the path, target = the path, now =
-   * not measured yet (Q-PARC-BE01-02: no `kpi` value source for a farm), execution = the farm's report for the speculation.
+   * Farm impact (FarmImpactView, x-impact): before = the baseline field linked to each indicator (`kpi` or `baseline`), target =
+   * the path, now = mean of the `kpi_finals` of the enrollments of the speculation closed in the last 12 months (null excluded),
+   * execution = the farm's report for the speculation.
    */
   async farmImpact(user: AuthUser, farmId: string, speculation: string, lang = 'fr') {
     const farm = await this.farmFor(user, farmId, 'write');
@@ -784,17 +1008,21 @@ export class ParcoursFarmService {
     );
     const states = await this.farmStates(farm, speculation);
     const resolved = await this.params.resolveFarm(farm);
+    const tz = await this.params.countryTimezone(farm.country);
     const execution = reportView(states.flatMap((s) => s.gen.occurrences), this.policyOf(resolved).grave_delay_days);
     const doc = states[states.length - 1]?.doc ?? (await this.catalogueItems(farm, { speculation }))[0]?.doc ?? null;
     const form = base[0] ? await this.baselineForm(farm, speculation) : null;
     const attrs = (base[0]?.attributes ?? {}) as Row;
+    const since = parcoursDate((parcoursDay(todayIn(tz)) as number) - Math.round(IMPACT_MONTHS * 30.44));
+    const closed = states.filter((s) => s.enr.status !== 'en_cours' && typeof s.enr.closed_on === 'string' && (s.enr.closed_on as string) >= since);
     const indicators = (doc?.kpis ?? []).map((k) => {
-      const field = form?.fields.find((f) => f.kpi === k.kpi);
+      const field = form?.fields.find((f) => f.kpi === k.kpi || f.baseline === k.kpi);
       const raw = field ? attrs[field.code] : undefined;
       const money = field?.type === 'money';
       const before = raw === undefined ? null : money ? raw : typeof raw === 'number' ? raw : null;
       const target = targetOn(k, (doc?.duration_days ?? 1) - 1);
-      const now = null;
+      const values = closed.map((s) => (s.enr.kpi_finals as Record<string, unknown> | null | undefined)?.[k.kpi]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const now = values.length ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 1000) / 1000 : null;
       return {
         kpi: k.kpi,
         // x-labels: i18n[kpi.code] of the path, else the label of the stack, else the code.
@@ -802,11 +1030,11 @@ export class ParcoursFarmService {
         kind: money ? 'montant' : 'nombre',
         direction: k.direction,
         before,
-        now,
+        now: money ? null : now,
         target: money ? null : target,
-        evolution: evolution(k.direction, k.tolerance_pct, typeof before === 'number' ? before : null, now).status,
-        gap: compare(k.direction, k.tolerance_pct, target, now).status,
-        provisional: true,
+        evolution: evolution(k.direction, k.tolerance_pct, typeof before === 'number' ? before : null, money ? null : now).status,
+        gap: compare(k.direction, k.tolerance_pct, target, money ? null : now).status,
+        provisional: closed.length === 0,
       };
     });
     return {
@@ -822,46 +1050,60 @@ export class ParcoursFarmService {
 
   // ---- Synchronisation (x-sync, Q-PARC-11) -----------------------------------------------------------------------------------------
 
-  /** parcours_enrollments by /sync/push: creation as by REST; afterwards only the closing (status, closed_on, close_reason) moves. */
+  /** farm_id is mandatory in a pushed row and must be the farm of the enrollment (review point 1: the read-only gate reads it). */
+  private requireFarm(data: Row, enr?: Row | null): string {
+    const farmId = data.farm_id;
+    if (typeof farmId !== 'string' || !farmId) throw Errors.validation({ farm_id: 'obligatoire' });
+    if (enr && enr.farm_id !== farmId) throw Errors.validation({ farm_id: "différent de la ferme de l'inscription" });
+    return farmId;
+  }
+
+  /**
+   * parcours_enrollments by /sync/push: creation as by REST; afterwards the server is master (review point 11): only the closing
+   * (status clos or abandonne, closed_on, close_reason) moves, a stale version_id is ignored. Never a derived or adjusted state.
+   */
   async enrollmentForSync(user: AuthUser, data: Row, opts: { deviceId: string; clientRev: number }): Promise<string> {
-    const errors = dtoErrors(EnrollmentDto, { ...pick(data, ['id', 'subject_type', 'subject_id', 'version_id', 'org_version_id', 'start_date', 'start_day', 'target_date', 'parent_enrollment_id']), client_rev: opts.clientRev });
+    const fields = ['id', 'subject_type', 'subject_id', 'version_id', 'org_version_id', 'start_date', 'start_day', 'target_date', 'parent_enrollment_id'];
+    const errors = dtoErrors(EnrollmentDto, { ...pick(data, fields), client_rev: opts.clientRev });
     if (Object.keys(errors).length) throw Errors.validation(errors);
-    const farmId = data.farm_id as string | undefined;
-    if (!farmId) throw Errors.validation({ farm_id: 'obligatoire' });
+    const farmId = this.requireFarm(data);
     const existing = await this.enrollmentRow(data.id as string);
     if (existing) {
       if (existing.farm_id !== farmId) throw Errors.conflict('Identifiant déjà utilisé', { existing_id: existing.id });
-      for (const k of ['subject_type', 'subject_id', 'version_id', 'start_date', 'start_day'] as const) {
-        if (data[k] !== undefined && String(data[k]) !== String(existing[k])) throw Errors.validation({ [k]: 'non modifiable (version : POST /upgrade)' });
+      for (const k of ['subject_type', 'subject_id', 'start_date', 'start_day'] as const) {
+        if (data[k] !== undefined && String(data[k]) !== String(existing[k])) throw Errors.validation({ [k]: 'non modifiable' });
       }
     } else {
-      await this.createEnrollment(user, farmId, { ...(pick(data, ['id', 'subject_type', 'subject_id', 'version_id', 'org_version_id', 'start_date', 'start_day', 'target_date', 'parent_enrollment_id']) as unknown as EnrollmentDto), client_rev: opts.clientRev }, { deviceId: opts.deviceId });
+      await this.createEnrollment(user, farmId, { ...(pick(data, fields) as unknown as EnrollmentDto), client_rev: opts.clientRev }, { deviceId: opts.deviceId });
     }
     if (data.status === 'clos' || data.status === 'abandonne') {
       const c = dtoErrors(CloseDto, { closed_on: data.closed_on, reason: data.close_reason });
       if (Object.keys(c).length) throw Errors.validation(c);
-      await this.close(user, data.id as string, { closed_on: data.closed_on as string, reason: data.close_reason as CloseDto['reason'] }, opts);
+      await this.close(user, data.id as string, { closed_on: data.closed_on as string, reason: data.close_reason as CloseDto['reason'] }, { ...opts, status: data.status });
     }
     return data.id as string;
   }
 
   /** parcours_adjustments by /sync/push: append only; a refused entry is stored (outcome `refuse`) and acknowledged with its outcome. */
   async adjustmentForSync(user: AuthUser, data: Row, opts: { deviceId: string; clientRev: number }): Promise<string> {
-    const body = pick(data, ['id', 'type', 'at', 'device_id', ...['code', 'value', 'date', 'task', 'before_days', 'after_days', 'target']]);
+    const keys = ['code', 'value', 'date', 'task', 'before_days', 'after_days', 'target'];
     const payload = (data.payload ?? {}) as Row;
-    const merged = { ...pick(payload, ['code', 'value', 'date', 'task', 'before_days', 'after_days', 'target']), ...body, at: iso(data.at as string) ?? data.at };
+    const merged = { ...pick(payload, keys), ...pick(data, ['id', 'type', 'at', 'device_id', ...keys]), at: iso(data.at as string) ?? data.at };
     const errors = dtoErrors(AdjustmentDto, merged);
     if (Object.keys(errors).length) throw Errors.validation(errors);
     if (!data.enrollment_id) throw Errors.validation({ enrollment_id: 'obligatoire' });
     const enr = await this.enrollmentRow(data.enrollment_id as string);
-    if (!enr || (data.farm_id && data.farm_id !== enr.farm_id)) throw Errors.validation({ enrollment_id: 'inscription introuvable dans cette exploitation' });
-    await this.appendAdjustment(user, enr.id as string, merged as unknown as AdjustmentDto, opts);
-    return data.id as string;
+    if (!enr) throw Errors.validation({ enrollment_id: 'inscription introuvable' });
+    this.requireFarm(data, enr);
+    const r = await this.appendAdjustment(user, enr.id as string, merged as unknown as AdjustmentDto, opts);
+    return r.row.id as string;
   }
 
   /**
-   * parcours_task_logs by /sync/push (B4): id recomputed and checked (422 PARC-ID-LIGNE); entries UNIONED by id, an entry already
-   * stored keeps its content (conflict journalised), an entry the engine refuses is not stored (server state returned).
+   * parcours_task_logs by /sync/push (B4): id recomputed and checked (422 PARC-ID-LIGNE); entries UNIONED by id and judged in
+   * memory (one load per row, review point 7); an entry already stored keeps its content (conflict journalised); an unknown key is
+   * kept as an orphan (Q-PARC-BE01-06); an entry the engine refuses is not stored (traced, server state returned); a `fait` entry
+   * belongs to the row of its done_date; no empty row is created.
    */
   async taskLogForSync(user: AuthUser, data: Row, opts: { deviceId: string; clientRev: number }): Promise<string> {
     const enrollmentId = data.enrollment_id as string | undefined;
@@ -869,42 +1111,55 @@ export class ParcoursFarmService {
     if (!enrollmentId || !logDate || parcoursDay(logDate) === null) throw Errors.validation({ log_date: 'obligatoire (AAAA-MM-JJ)', enrollment_id: 'obligatoire' });
     if (data.id !== taskLogId(enrollmentId, logDate)) throw reject('PARC-ID-LIGNE', "Identifiant de ligne différent de l'UUID v5 de (inscription, jour)", { expected_id: taskLogId(enrollmentId, logDate) });
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
-    if (data.farm_id && data.farm_id !== farm.id) throw Errors.validation({ farm_id: "différent de la ferme de l'inscription" });
+    this.requireFarm(data, enr);
     const incoming = data.entries && typeof data.entries === 'object' && !Array.isArray(data.entries) ? (data.entries as Record<string, unknown>) : {};
     if (Object.keys(incoming).length > 2000) throw Errors.validation({ entries: '2000 entrées au plus' });
-    const keep: Record<string, Row> = {};
-    const pending: Row[] = [];
-    const ordered = Object.entries(incoming).sort(([a, x], [b, y]) => {
-      const ax = String((x as Row)?.at ?? '');
-      const by = String((y as Row)?.at ?? '');
-      return ax < by ? -1 : ax > by ? 1 : a < b ? -1 : a > b ? 1 : 0;
-    });
-    for (const [key, raw] of ordered) {
-      const e = raw as Row;
-      if (Object.keys(dtoErrors(TaskEntryDto, e)).length || e.id !== key) {
-        this.logger.warn(`entree ${key} de ${String(data.id)} ignoree : forme invalide`);
-        continue;
-      }
-      const found = await this.findEntry(enrollmentId, key);
-      if (found) {
-        if (!sameEntry(found.entry, e)) await this.audit.recordOnFarm(user, farm, { entity: 'parcours_task_logs', entity_id: found.row_id, action: 'conflict_merge', diff: { entry_id: key } });
-        continue;
-      }
-      const judged = await this.judgeEntry(enr, farm, e, pending);
-      if ('reason' in judged) {
-        this.logger.warn(`entree ${key} de ${String(data.id)} refusee : ${judged.reason}`);
-        continue;
-      }
-      keep[key] = judged.entry;
-      pending.push(judged.entry);
-    }
-    const rowId = await this.storeEntries(user, farm, enrollmentId, logDate, keep, { ...opts, rowId: data.id as string });
-    if (Object.keys(keep).length) {
-      await this.refreshFirstRealisation(enrollmentId);
+    return this.locked(enrollmentId, async () => {
+      const c = await this.loadCtx(enr, farm);
       const now = new Date();
-      for (const e of Object.values(keep)) await this.traceReception(user, farm, rowId, e, now);
-    }
-    return rowId;
+      const keep: Record<string, Row> = {};
+      const pending: Row[] = [];
+      const refused: Array<{ entry_id: string; reason: string }> = [];
+      const ordered = Object.entries(incoming).sort(([a, x], [b, y]) => {
+        const ax = String((x as Row)?.at ?? '');
+        const by = String((y as Row)?.at ?? '');
+        return ax < by ? -1 : ax > by ? 1 : a < b ? -1 : a > b ? 1 : 0;
+      });
+      let conflicts = 0;
+      for (const [key, raw] of ordered) {
+        const e = raw as Row;
+        if (Object.keys(dtoErrors(TaskEntryDto, e)).length || e.id !== key) {
+          refused.push({ entry_id: key, reason: 'forme_invalide' });
+          continue;
+        }
+        const found = c.stored.get(key);
+        if (found) {
+          if (!sameEntry(found.entry, e)) conflicts++;
+          continue;
+        }
+        if (e.state === 'fait' && e.done_date !== logDate) {
+          refused.push({ entry_id: key, reason: 'log_date' });
+          continue;
+        }
+        const judged = this.judgeEntry(c, e, pending, now, true);
+        if ('reason' in judged) {
+          refused.push({ entry_id: key, reason: judged.reason });
+          continue;
+        }
+        keep[key] = judged.entry;
+        pending.push(judged.entry);
+      }
+      if (conflicts) await this.audit.recordOnFarm(user, farm, { entity: 'parcours_task_logs', entity_id: data.id as string, action: 'conflict_merge', diff: { entries: conflicts } });
+      const exists = c.rows.some((r) => r.id === data.id);
+      if (!Object.keys(keep).length && !exists) {
+        await this.traceReception(user, farm, data.id as string, [], refused, now);
+        return data.id as string;
+      }
+      const rowId = await this.storeEntries(user, farm, enrollmentId, logDate, keep, { ...opts, rowId: data.id as string });
+      if (pending.length) await this.refreshFirstRealisation(enrollmentId, [...c.entries, ...pending]);
+      await this.traceReception(user, farm, rowId, Object.values(keep), refused, now);
+      return rowId;
+    });
   }
 
   /** farm_baselines by /sync/push: same checks as the REST route. */
@@ -913,8 +1168,7 @@ export class ParcoursFarmService {
     if (body.production_type === null) delete body.production_type;
     const errors = dtoErrors(BaselineDto, body);
     if (Object.keys(errors).length) throw Errors.validation(errors);
-    if (!data.farm_id) throw Errors.validation({ farm_id: 'obligatoire' });
-    await this.upsertBaseline(user, data.farm_id as string, body as unknown as BaselineDto, { deviceId: opts.deviceId });
+    await this.upsertBaseline(user, this.requireFarm(data), body as unknown as BaselineDto, { deviceId: opts.deviceId });
     return data.id as string;
   }
 }
@@ -930,3 +1184,4 @@ function sortKeys(v: unknown): unknown {
   if (v === null || typeof v !== 'object') return v;
   return Object.fromEntries(Object.keys(v as Row).sort().map((k) => [k, sortKeys((v as Row)[k])]));
 }
+
