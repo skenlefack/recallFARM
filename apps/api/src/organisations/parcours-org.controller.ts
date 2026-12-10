@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Put, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { ApiBearerAuth, ApiHeader, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser } from '../common/auth';
@@ -73,21 +73,18 @@ export class ParcoursOrgController {
 
   @Get('organisations/:orgId/parcours-impact')
   @ApiOperation({ operationId: 'Impact_org', summary: 'Apport agrege pour la Structure (k >= 5 fermes consentantes), lu dans les instantanes nocturnes' })
-  @ApiHeader({ name: 'Accept-Language', required: false })
   impact(@CurrentUser() u: AuthUser, @Param('orgId', uuid()) orgId: string, @Query() q: OrgImpactQuery, @Headers('accept-language') lang?: string) {
     return this.svc.impact(u, orgId, q.period, q.speculation, preferredLang(lang));
   }
 
   @Get('organisations/:orgId/parcours-execution')
   @ApiOperation({ operationId: 'Execution_org', summary: 'Execution agregee des parcours (taux au pas de 500 et medianes, k >= 5 proprietaires), lue dans les instantanes nocturnes' })
-  @ApiHeader({ name: 'Accept-Language', required: false })
   execution(@CurrentUser() u: AuthUser, @Param('orgId', uuid()) orgId: string, @Query() q: OrgImpactQuery, @Headers('accept-language') lang?: string) {
     return this.svc.execution(u, orgId, q.period, q.speculation, preferredLang(lang));
   }
 
   @Get('organisations/:orgId/parcours-adjustments')
   @ApiOperation({ operationId: 'Adjustments_org', summary: 'Ajustements des membres : agreges (instantane), ou par ferme sous consentement et dans le farmer_scope d un agent' })
-  @ApiHeader({ name: 'Accept-Language', required: false })
   async adjustments(
     @CurrentUser() u: AuthUser,
     @Param('orgId', uuid()) orgId: string,
