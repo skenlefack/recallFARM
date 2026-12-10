@@ -155,6 +155,11 @@ describe('documents served to farms (SEC-PARC-06, 18, 24, 41)', () => {
     const brokenGlobal = row({ id: 'vY', content: { kind: 'parcours', code: 'zeta_y', version: '1.0.0', level: 'global' } });
     const r = selectCatalogue([g, orphan, incompatible, brokenCopy, brokenGlobal], { speculations: ['zeta'], activeOrg: 'orgA' });
     expect(r.map((c) => [c.code, c.org_version_id])).toEqual([['zeta_lot_30j', null]]);
+    // A surcharge published against another global version (base_stamp) is not served with the current one.
+    const stale = { ...row({ id: 'vS2', content: zetaOverlay(), organisation_id: 'orgA', mode: 'surcharge' }), base_stamp: 'global:zeta_lot_30j@0.9.0' };
+    expect(selectCatalogue([g, stale], { speculations: ['zeta'], activeOrg: 'orgA' }).map((c) => c.org_version_id)).toEqual([null]);
+    const fresh = { ...stale, base_stamp: 'global:zeta_lot_30j@1.0.0' };
+    expect(selectCatalogue([g, fresh], { speculations: ['zeta'], activeOrg: 'orgA' }).map((c) => c.org_version_id)).toEqual(['vS2']);
     const noSpec = row({ id: 'vN', content: zetaPath({ code: 'zeta_n', speculation: undefined }) });
     expect(selectCatalogue([noSpec], { speculations: ['zeta'], activeOrg: null })).toEqual([]);
   });

@@ -69,6 +69,7 @@ const { todayIn, addDays } = require('../src/common/dates');
 const { KeysService, canonicalJson, sha256Hex } = require('../src/common/keys.service');
 const { EntitlementsService } = require('../src/billing/entitlements.service');
 const { taskLogId } = require('../src/params/engine/parcours');
+const { envelopeOf } = require('../src/livestock/parcours/parcours-rules');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 let app: NestExpressApplication;
@@ -138,8 +139,15 @@ async function dog(who: Who, farmId: string): Promise<string> {
   return id;
 }
 
-/** A published path version written as the studio would (MP-PARC-04 is the owner of the publication flow). */
-async function publish(content: Record<string, unknown>, opts: { orgId?: string; mode?: string; status?: string; upgrade?: string; parcoursId?: string; title?: string } = {}): Promise<{ parcoursId: string; versionId: string }> {
+/**
+ * A published path version written as the studio does at publication (MP-PARC-04 owns that flow): hash, attestation, and the signed
+ * envelope with its signature STORED (x-signature). [base]: the global content an org surcharge is resolved against; [noEnvelope]: a
+ * published version without its signed envelope (never served).
+ */
+async function publish(
+  content: Record<string, unknown>,
+  opts: { orgId?: string; mode?: string; status?: string; upgrade?: string; parcoursId?: string; title?: string; base?: Record<string, unknown>; noEnvelope?: boolean } = {},
+): Promise<{ parcoursId: string; versionId: string }> {
   const parcoursId = opts.parcoursId ?? randomUUID();
   if (!opts.parcoursId) {
     await sql(`INSERT INTO parcours (id, code, level, organisation_id, speculation, subject_type, mode, title) VALUES ($1,$2,$3,$4,'zeta',$5,$6,$7)`, [
@@ -154,10 +162,18 @@ async function publish(content: Record<string, unknown>, opts: { orgId?: string;
   }
   const versionId = randomUUID();
   const status = opts.status ?? 'publie';
+  const signed = status !== 'brouillon' && !opts.noEnvelope;
+  const row = { code: content.code, level: content.level, organisation_id: opts.orgId ?? null, version: content.version, derived_from: null, attestation: ATT, content };
+  const base = opts.base ? { code: opts.base.code, level: 'global', organisation_id: null, version: opts.base.version, derived_from: null, attestation: ATT, content: opts.base } : null;
+  const envelope = signed ? envelopeOf(row, base) : null;
   await sql(
-    `INSERT INTO parcours_versions (id, parcours_id, version, status, content, content_hash, attestation, upgrade, published_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $4 IN ('publie','archive') THEN now() END)`,
-    [versionId, parcoursId, content.version, status, JSON.stringify(content), status === 'brouillon' ? null : HASH('b'), status === 'brouillon' ? null : JSON.stringify(ATT), opts.upgrade ?? 'nouveaux_lots'],
+    `INSERT INTO parcours_versions (id, parcours_id, version, status, content, content_hash, attestation, upgrade, published_at, envelope, signature, base_stamp)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $4 IN ('publie','archive') THEN now() END, $9, $10, $11)`,
+    [
+      versionId, parcoursId, content.version, status, JSON.stringify(content), status === 'brouillon' ? null : HASH('b'), status === 'brouillon' ? null : JSON.stringify(ATT),
+      opts.upgrade ?? 'nouveaux_lots', envelope ? JSON.stringify(envelope) : null, envelope ? app.get(KeysService).signPack(envelope).signature : null,
+      signed && base ? `global:${String(base.code)}@${String(base.version)}` : null,
+    ],
   );
   return { parcoursId, versionId };
 }
@@ -224,7 +240,7 @@ beforeAll(async () => {
   W.G1 = await publish(zetaPath());
   W.DOG = await publish(zetaDogPath());
   W.CIBLE = await publish(zetaAnchored());
-  W.OV = await publish(zetaOverlay(), { orgId: W.O, mode: 'surcharge' });
+  W.OV = await publish(zetaOverlay(), { orgId: W.O, mode: 'surcharge', base: zetaPath() });
   W.BV = await publish(zetaPath({ code: 'zeta_b', level: 'org' }), { orgId: W.B, mode: 'copie' });
   W.DRAFT = await publish(zetaPath({ code: 'zeta_brouillon' }), { status: 'brouillon' });
 });
@@ -315,11 +331,15 @@ describe('FarmParcours_manifest and FarmParcours_document (SEC-PARC-06, 18, 24, 
     expect(d.body.signature).toBe(ov.signature);
     expect(app.get(KeysService).verify(sha256Hex(canonicalJson(d.body.envelope)), d.body.signature)).toBe(true);
     expect(d.body.signature).toBe(app.get(KeysService).signPack(d.body.envelope).signature);
-    // x-signature: the column posed at publication (MP-PARC-04) is served and equals the recomputation.
-    await sql(`UPDATE parcours_versions SET signature = $2 WHERE id = $1`, [W.OV.versionId, d.body.signature]);
-    const again = await http.get(`/v1/farms/${W.F}/parcours-manifest`).set(W.owner.h).expect(200);
-    expect(again.body.entries.find((e: any) => e.version_id === W.OV.versionId).signature).toBe(d.body.signature);
-    expect(Object.keys(again.body).sort()).toEqual(['entries', 'timezone', 'utc_offset_minutes']);
+    // x-signature: exactly the envelope and signature STORED at publication, never recomputed.
+    const stored = (await sql(`SELECT envelope, signature FROM parcours_versions WHERE id = $1`, [W.OV.versionId]))[0];
+    expect(d.body).toEqual({ envelope: stored.envelope, signature: stored.signature });
+    expect(Object.keys(m.body).sort()).toEqual(['entries', 'timezone', 'utc_offset_minutes']);
+    // A published version without its stored envelope is neither offered nor served.
+    const bare = await publish(zetaPath({ code: 'zeta_sans_enveloppe' }), { noEnvelope: true });
+    expect((await http.get(`/v1/farms/${W.F}/parcours-catalogue`).set(W.owner.h).expect(200)).body.data.map((e: any) => e.ref.code)).not.toContain('zeta_sans_enveloppe');
+    expect((await http.get(`/v1/farms/${W.F}/parcours-manifest`).set(W.owner.h).expect(200)).body.entries.map((e: any) => e.version_id)).not.toContain(bare.versionId);
+    await http.get(`/v1/farms/${W.F}/parcours-documents/${bare.versionId}`).set(W.owner.h).expect(404);
     expect(JSON.stringify(d.body)).not.toContain('ORDRE-SECRET-42');
   });
 
@@ -782,11 +802,17 @@ describe('review: reception instant, antidating, freezing, offline revisions (B1
   it('R1: at replay, each entry carries ITS reception instant: an entry received 20 days ago stays applied', async () => {
     const e = await enroll(W.stranger, W.S, { start_date: addDays(today, -25) });
     const old = randomUUID();
+    // The database sets received_at := now() at insert (migration 034): an entry received 20 days ago is simulated with that trigger
+    // disabled for this one insert, in one session (owner account of the test database).
     await sql(
-      `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, received_at, actor_id, outcome, created_by)
-       VALUES ($1, $2, $3, 'task_window', $4, $5, $5, $6, 'accepte', $6)`,
-      [old, W.S, e.id, JSON.stringify({ task: 'pesee', before_days: 3, after_days: 3 }), ago(20), W.stranger.id],
+      `BEGIN;
+       ALTER TABLE parcours_adjustments DISABLE TRIGGER parcours_adjustments_server_time;
+       INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, received_at, actor_id, outcome, created_by)
+         VALUES ('${old}', '${W.S}', '${e.id}', 'task_window', '{"task":"pesee","before_days":3,"after_days":3}', '${ago(20)}', '${ago(20)}', '${W.stranger.id}', 'accepte', '${W.stranger.id}');
+       ALTER TABLE parcours_adjustments ENABLE TRIGGER parcours_adjustments_server_time;
+       COMMIT;`,
     );
+    expect((await sql(`SELECT received_at FROM parcours_adjustments WHERE id = $1`, [old]))[0].received_at.toISOString().slice(0, 10)).toBe(ago(20).slice(0, 10));
     // A new entry triggers the replay of the whole journal at reception: the old one is not refused as antidated.
     await adjPost(W.stranger, e.id, { type: 'reminder_off', task: 'pesee' }).expect(201);
     const t = await http.get(`/v1/parcours-enrollments/${e.id}/tasks`).set(W.stranger.h).expect(200);
@@ -1000,11 +1026,11 @@ describe('counter-review: conflit_journal, conflit_entrees, replay without occur
     // The Structure publishes an overlay WITHOUT the lock, the farm adjusts, then an overlay WITH the lock.
     const ovParcours = (await sql(`SELECT parcours_id FROM parcours_versions WHERE id = $1`, [W.OV.versionId]))[0].parcours_id;
     await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [W.OV.versionId]);
-    const free = await publish(zetaOverlay({ version: '1.0.1', param_locks: [] }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge' });
+    const free = await publish(zetaOverlay({ version: '1.0.1', param_locks: [] }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge', base: zetaPath() });
     try {
       await adjPost(W.owner, e.id, { type: 'param', code: 'poids_cible', value: 2.5 }).expect(201);
       await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [free.versionId]);
-      const locked = await publish(zetaOverlay({ version: '1.0.2' }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge' });
+      const locked = await publish(zetaOverlay({ version: '1.0.2' }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge', base: zetaPath() });
       await adjPost(W.owner, e.id, { type: 'reminder_off', task: 'pesee' }).expect(201);
       await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [locked.versionId]);
     } finally {
@@ -1078,10 +1104,9 @@ describe('performance of the farm side (measure, review point 7)', () => {
 
 // ---- Upgrade (last: publishes a new version of the global path) ---------------------------------------------------------------------
 
-/** DI-PARC-01 adds these columns by migration (requests.md); the test database receives them here to prove the code paths. */
+/** kpi_finals: kept here until migration 036 of DI-PARC-02 (coordinator); a no-op when the column already exists. The switch columns come from migration 034. */
 async function addDiColumns(): Promise<void> {
-  await sql(`ALTER TABLE parcours_enrollments ADD COLUMN IF NOT EXISTS switched_at timestamptz, ADD COLUMN IF NOT EXISTS switched_from_version_id uuid,
-    ADD COLUMN IF NOT EXISTS switched_from_org_version_id uuid, ADD COLUMN IF NOT EXISTS kpi_finals jsonb`);
+  await sql(`ALTER TABLE parcours_enrollments ADD COLUMN IF NOT EXISTS kpi_finals jsonb`);
 }
 
 describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-27)', () => {
@@ -1107,8 +1132,6 @@ describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-
     expect(m.body.entries.find((x: any) => x.version_id === G2.versionId)).toMatchObject({ status: 'publie', reason: 'catalogue' });
     await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.owner.h).send({ version_id: G2.versionId }).expect(404);
     await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: 'x' }).expect(422);
-    expect(err(await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: G2.versionId }).expect(409)).details).toMatchObject({ rule: 'PARC-BASCULE-INDISPONIBLE' });
-    await addDiColumns();
     expect(err(await http.post(`/v1/parcours-enrollments/${e.id}/upgrade`).set(W.stranger.h).send({ version_id: randomUUID() }).expect(422)).details).toMatchObject({ rule: 'PARC-PAS-DE-PROPOSITION' });
     // A realisation entered before the switch: attached again by code and day (§9.6 bis).
     const done = { id: randomUUID(), key: 'controle#0', state: 'fait', at: nowIso(), done_date: today };
@@ -1122,7 +1145,8 @@ describe('Enrollments_upgrade and versions followed (ADR-023 point 11, SEC-PARC-
     expect(after.body.occurrences.find((o: any) => o.key === 'controle#0')).toMatchObject({ status: 'realisee_dans_les_delais' });
     expect(after.body.orphans).toEqual([]);
     await http.post(`/v1/parcours-enrollments/${e.id}/adjustments`).set(W.stranger.h).send({ id: randomUUID(), type: 'param', code: 'poids_cible', value: 3.5, at: nowIso() }).expect(201);
-    const fe = await enroll(W.owner, W.F, { subject_id: W.batchF, version_id: G2.versionId, org_version_id: W.OV.versionId });
+    // The surcharge was published against 1.0.0 (base_stamp): with 1.1.0 the farm is offered the global alone.
+    const fe = await enroll(W.owner, W.F, { subject_id: W.batchF, version_id: G2.versionId });
     expect(err(await http.post(`/v1/parcours-enrollments/${fe.id}/upgrade`).set(W.vet.h).send({ version_id: G2.versionId }).expect(403)).details).toMatchObject({ rule: 'PARC-ROLE' });
   });
 });

@@ -78,7 +78,6 @@ export class ParcoursFarmController {
   @Post('parcours-enrollments/:enrollmentId/upgrade')
   @HttpCode(200)
   @ApiOperation({ operationId: 'Enrollments_upgrade', summary: 'Accepter la nouvelle version proposee (journal rejoue sur la nouvelle version)' })
-  @ApiResponse({ status: 409, description: 'PARC-BASCULE-INDISPONIBLE : bascule pas encore disponible (colonnes switched_*)' })
   upgrade(@CurrentUser() u: AuthUser, @Param('enrollmentId', ParseUUIDPipe) id: string, @Body() dto: UpgradeDto) {
     return this.svc.upgrade(u, id, dto.version_id);
   }

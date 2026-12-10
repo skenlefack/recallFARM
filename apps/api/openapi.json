@@ -18163,8 +18163,8 @@
           "required": true
         },
         "responses": {
-          "409": {
-            "description": "PARC-BASCULE-INDISPONIBLE : bascule pas encore disponible (colonnes switched_*)"
+          "200": {
+            "description": ""
           }
         },
         "security": [

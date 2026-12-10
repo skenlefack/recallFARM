@@ -42,6 +42,10 @@ export interface VersionRow {
   signature: string | null;
   attestation: Record<string, unknown> | null;
   upgrade: string;
+  /** Signed envelope written once at publication (migration 034, MP-PARC-04): the ONLY form served to farms, never recomputed. */
+  envelope?: Record<string, unknown> | null;
+  /** Stamp of the global version an org surcharge was resolved against at publication. */
+  base_stamp?: string | null;
 }
 
 /** What a farm may follow: a global version, optionally with the overlay of its Structure, or a Structure's own path. */
@@ -164,7 +168,8 @@ export function selectCatalogue(
   for (const o of own) {
     if (o.mode === 'surcharge') {
       const g = globals.find((x) => x.code === o.code);
-      if (!g) continue;
+      // The signed envelope of a surcharge carries the base resolved at its publication (base_stamp): served only with that base.
+      if (!g || (o.base_stamp && o.base_stamp !== `${g.level}:${g.code}@${g.version}`)) continue;
       const r = resolvedDoc(g.content, o.content);
       if (!r || r.base_incompatible) continue;
       overlaid.add(g.code);

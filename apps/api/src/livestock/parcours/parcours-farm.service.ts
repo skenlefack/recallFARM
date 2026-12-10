@@ -5,7 +5,6 @@ import { AccessService } from '../../common/access.service';
 import { AuthUser } from '../../common/auth';
 import { addDays, todayIn } from '../../common/dates';
 import { AppError, Errors } from '../../common/errors';
-import { KeysService } from '../../common/keys.service';
 import { decodeCursor, encodeCursor } from '../../common/pagination';
 import { dbOf } from '../../common/tx-context';
 import { Farm } from '../../database/entities';
@@ -45,7 +44,6 @@ import {
   currentValue,
   DEFAULT_TRACKING_POLICY,
   docLabel,
-  envelopeOf,
   FarmTrackingPolicy,
   flattenEntries,
   hasPendingMark,
@@ -79,7 +77,7 @@ type DocInfo = { doc: ParcoursDoc; top: VersionRow; global: VersionRow; overlay:
 const SUBJECT_TABLE: Record<string, string> = { batch: 'batches', dog: 'dogs', animal: 'animals' };
 
 const VERSION_SELECT = `SELECT v.id, v.parcours_id, p.code, p.level, p.organisation_id, p.speculation, p.subject_type, p.mode, p.title, p.derived_from,
-  v.version, v.status, v.suspended, v.content, v.content_hash, v.signature, v.attestation, v.upgrade
+  v.version, v.status, v.suspended, v.content, v.content_hash, v.signature, v.attestation, v.upgrade, v.envelope, v.base_stamp
   FROM parcours_versions v JOIN parcours p ON p.id = v.parcours_id`;
 
 const ENROLLMENT_SELECT = `SELECT e.*, e.start_date::text AS start_date, e.closed_on::text AS closed_on FROM parcours_enrollments e`;
@@ -134,14 +132,11 @@ const reject = (rule: string, message: string, details: Record<string, unknown> 
 @Injectable()
 export class ParcoursFarmService {
   private readonly logger = new Logger('ParcoursFarm');
-  /** Columns found present (cached once true: a migration adds columns, never removes them while the process runs). */
-  private readonly columns = new Set<string>();
 
   constructor(
     private readonly ds: DataSource,
     private readonly access: AccessService,
     private readonly params: ParamsService,
-    private readonly keys: KeysService,
     private readonly audit: AuditService,
   ) {}
 
@@ -180,22 +175,6 @@ export class ParcoursFarmService {
     return { enr, farm: await this.farmFor(user, enr.farm_id as string, need) };
   }
 
-  /** Are these columns of parcours_enrollments present (DI-PARC-01 adds them; review point 3: schema of the connection only)? */
-  async hasColumns(...names: string[]): Promise<boolean> {
-    const key = names.join(',');
-    if (this.columns.has(key)) return true;
-    const r: Array<{ n: number }> = await this.db.query(
-      `SELECT count(*)::int AS n FROM information_schema.columns
-        WHERE table_schema = current_schema() AND table_name = 'parcours_enrollments' AND column_name = ANY($1)`,
-      [names],
-    );
-    const ok = r[0].n === names.length;
-    if (ok) this.columns.add(key);
-    return ok;
-  }
-  private hasSwitchColumns(): Promise<boolean> {
-    return this.hasColumns('switched_at', 'switched_from_version_id', 'switched_from_org_version_id');
-  }
 
   // ---- Versions, catalogue, manifest ------------------------------------------------------------------------------------------
 
@@ -205,7 +184,7 @@ export class ParcoursFarmService {
   }
 
   private async versionsById(ids: string[]): Promise<Map<string, VersionRow>> {
-    const list = ids.length ? await this.versionsWhere(`v.id = ANY($1::uuid[]) AND v.status IN ('publie', 'archive')`, [ids]) : [];
+    const list = ids.length ? await this.versionsWhere(`v.id = ANY($1::uuid[]) AND v.status IN ('publie', 'archive') AND v.deleted_at IS NULL`, [ids]) : [];
     return new Map(list.map((v) => [v.id, v]));
   }
 
@@ -220,7 +199,8 @@ export class ParcoursFarmService {
   }
 
   private async publishedFor(activeOrg: string | null): Promise<VersionRow[]> {
-    return this.versionsWhere(`v.status = 'publie' AND (p.level = 'global' OR p.organisation_id = $1)`, [activeOrg]);
+    // Only versions with their signed envelope stored at publication can be offered: a farm cannot follow what it cannot download.
+    return this.versionsWhere(`v.status = 'publie' AND v.envelope IS NOT NULL AND v.signature IS NOT NULL AND (p.level = 'global' OR p.organisation_id = $1)`, [activeOrg]);
   }
 
   async catalogueItems(farm: Farm, filter: { speculation?: string; subject_type?: 'batch' | 'dog' | 'animal' } = {}): Promise<CatalogueItem[]> {
@@ -251,6 +231,7 @@ export class ParcoursFarmService {
         out.set(it.global!.id, { v: it.global!, base: null, reason: 'catalogue' });
       } else out.set(it.top.id, { v: it.top, base: null, reason: 'catalogue' });
     }
+    for (const [k, x] of out) if (!x.v.envelope || !x.v.signature) out.delete(k);
     const pins: Array<{ version_id: string; org_version_id: string | null }> = await this.db.query(
       `SELECT DISTINCT version_id, org_version_id FROM parcours_enrollments WHERE farm_id = $1 AND status = 'en_cours' AND deleted_at IS NULL`,
       [farm.id],
@@ -262,28 +243,28 @@ export class ParcoursFarmService {
       const o = p.org_version_id ? byId.get(p.org_version_id) : undefined;
       if (o && !out.has(o.id) && !hasPendingMark(o.content)) out.set(o.id, { v: o, base: g ?? null, reason: 'lot_en_cours' });
     }
+    // Served ONLY in the form signed at publication (stored envelope and signature, x-signature); a version without them is never served.
+    for (const [k, x] of out) {
+      if (!x.v.envelope || !x.v.signature) {
+        this.logger.error(`version ${k} sans enveloppe signee stockee : non servie`);
+        out.delete(k);
+      }
+    }
     return out;
   }
 
-  /**
-   * x-signature: Ed25519 (KeysService.signPack) of the canonical JSON of the COMPLETE envelope. The column set at publication
-   * (MP-PARC-04) is served when present; otherwise it is recomputed, identical (Ed25519 is deterministic).
-   */
-  envelopeSignature(v: VersionRow, envelope: Record<string, unknown>): string {
-    return v.signature ?? this.keys.signPack(envelope).signature;
-  }
 
   async manifest(user: AuthUser, farmId: string) {
     const farm = await this.farmFor(user, farmId, 'write');
     const tz = await this.params.countryTimezone(farm.country);
     const entries = [...(await this.manifestVersions(farm)).values()]
-      .map(({ v, base, reason }) => {
-        const env = envelopeOf(v, base);
+      .map(({ v, reason }) => {
+        const env = v.envelope!;
         return {
           version_id: v.id,
           stamp: env.stamp as string,
           content_hash: v.content_hash,
-          signature: this.envelopeSignature(v, env),
+          signature: v.signature!,
           status: v.status as 'publie' | 'archive',
           suspended: v.suspended,
           reason,
@@ -299,8 +280,8 @@ export class ParcoursFarmService {
     const found = (await this.manifestVersions(farm)).get(versionId);
     // A version outside the farm's manifest (another Structure, a draft, unknown): 404, never a hint (SEC-PARC-06).
     if (!found) throw Errors.notFound('Parcours');
-    const envelope = envelopeOf(found.v, found.base);
-    return { envelope, signature: this.envelopeSignature(found.v, envelope) };
+    // The envelope and signature written at publication, as stored (never recomputed, x-signature).
+    return { envelope: found.v.envelope!, signature: found.v.signature! };
   }
 
   // ---- Farm context ---------------------------------------------------------------------------------------------------------
@@ -619,26 +600,23 @@ export class ParcoursFarmService {
     const tz = await this.params.countryTimezone(farm.country);
     if (dto.closed_on > addDays(todayIn(tz), FUTURE_TOLERANCE_DAYS)) throw Errors.validation({ closed_on: 'date dans le futur' });
     if ((parcoursDay(dto.closed_on) as number) < (parcoursDay(enr.start_date) as number) - (enr.start_day as number)) throw Errors.validation({ closed_on: 'avant le démarrage du lot' });
-    const withKpi = await this.hasColumns('kpi_finals');
     let finals: Record<string, number | null> | null = null;
-    if (withKpi) {
-      try {
-        finals = await this.kpiFinals(enr, farm, (await this.enrollmentDoc(enr, farm)).doc, dto.closed_on);
-      } catch (e) {
-        if (!(e instanceof AppError)) throw e;
-      }
+    try {
+      finals = await this.kpiFinals(enr, farm, (await this.enrollmentDoc(enr, farm)).doc, dto.closed_on);
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e;
     }
     await this.db.query(
       `UPDATE parcours_enrollments SET status = $7, closed_on = $2, close_reason = $3, updated_by = $4, updated_at = now(),
          last_device_id = CASE WHEN $5::int >= client_rev THEN COALESCE($6, last_device_id) ELSE last_device_id END,
-         client_rev = GREATEST(client_rev, $5)${withKpi ? ', kpi_finals = $8' : ''} WHERE id = $1`,
-      [id, dto.closed_on, dto.reason, user.id, opts.clientRev ?? 0, opts.deviceId ?? null, status, ...(withKpi ? [finals === null ? null : JSON.stringify(finals)] : [])],
+         client_rev = GREATEST(client_rev, $5), kpi_finals = $8 WHERE id = $1`,
+      [id, dto.closed_on, dto.reason, user.id, opts.clientRev ?? 0, opts.deviceId ?? null, status, finals === null ? null : JSON.stringify(finals)],
     );
     await this.audit.recordWrite(user, farm, 'parcours_enrollments', id, true);
     return this.enrollmentView((await this.enrollmentRow(id))!, farm);
   }
 
-  /** Switches an enrollment to [next] (journal replayed, refusals returned, journal unchanged). Needs the switch columns. */
+  /** Switches an enrollment to [next] (journal replayed, refusals returned, journal unchanged). */
   private async switchTo(actor: AuthUser | null, farm: Farm, enr: Row, c: EnrollmentCtx, next: VersionRow): Promise<{ id: string; reason: string }[]> {
     const keepOverlay = c.d.overlay && resolvedDoc(next.content, c.d.overlay.content)?.base_incompatible === false ? c.d.overlay.id : null;
     const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
@@ -655,11 +633,9 @@ export class ParcoursFarmService {
     return rejected;
   }
 
-  /** Accept the proposed version (ADR-023 point 11). Idempotent (already on it: 200). 409 while the switch columns are missing. */
+  /** Accept the proposed version (ADR-023 point 11). Idempotent (already on it: 200). */
   async upgrade(user: AuthUser, id: string, versionId: string) {
     const { enr, farm } = await this.enrollmentFor(user, id, 'write');
-    // Review point 3: without switched_* the realisations could not be attached again (§9.6 bis): no switch at all.
-    if (!(await this.hasSwitchColumns())) throw Errors.conflict('La bascule de version arrive bientôt', { rule: 'PARC-BASCULE-INDISPONIBLE' });
     if (enr.version_id === versionId) return { enrollment: await this.enrollmentView(enr, farm), rejected: [] };
     return this.locked(id, async () => {
       // Review A5: the enrollment is read again under the lock (a concurrent switch or closing).
@@ -677,15 +653,11 @@ export class ParcoursFarmService {
   /**
    * `imposee_sanitaire` (Q-PARC-BE01-07, decided): SERVER processing just after the publication of [versionId]: every open
    * enrollment of an earlier version of the same path switches (switched_at = now, journal replayed). Called by the publication
-   * (MP-PARC-04, requests.md). Returns the number of enrollments switched; 0 while the switch columns are missing.
+   * (MP-PARC-04, requests.md). Returns the number of enrollments switched.
    */
   async imposeSanitaryUpgrade(versionId: string): Promise<number> {
     const [next] = await this.versionsWhere(`v.id = $1 AND v.status = 'publie'`, [versionId]);
-    if (!next || next.upgrade !== 'imposee_sanitaire' || next.suspended || hasPendingMark(next.content)) return 0;
-    if (!(await this.hasSwitchColumns())) {
-      this.logger.error(`bascule imposee de ${versionId} impossible : colonnes switched_* absentes (DI-PARC-01)`);
-      return 0;
-    }
+    if (!next || next.upgrade !== 'imposee_sanitaire' || next.suspended || hasPendingMark(next.content) || !next.envelope) return 0;
     const enrs: Row[] = await this.db.query(
       `${ENROLLMENT_SELECT} JOIN parcours_versions v ON v.id = e.version_id
         WHERE v.parcours_id = $1 AND e.version_id <> $2 AND e.status = 'en_cours' AND e.deleted_at IS NULL`,
@@ -767,7 +739,9 @@ export class ParcoursFarmService {
       }
       const fresh = (await this.enrollmentRow(enrollmentId)) ?? enr;
       const c = await this.loadCtx(fresh, farm);
-      const now = new Date();
+      // The database writes received_at := now() at insert (trigger of migration 034): now() is the TRANSACTION time, read here so
+      // that the entry is judged with exactly the instant stored and replayed later.
+      const now = new Date(((await this.db.query('SELECT now() AS t')) as Array<{ t: Date }>)[0].t);
       const receivedAt = now.toISOString();
       const before = this.compute(c, { now });
       const entry = { ...payload, id: dto.id, type: dto.type, at: iso(dto.at), received_at: receivedAt } as JRow;

@@ -28,8 +28,10 @@ Regles a retenir
   d entrees immuables) ; `last_device_id` suit la plus haute revision ; cle inconnue gardee en orpheline ; entree datee > reception
   + 10 min non stockee ; aucune ligne vide ; un audit par ligne ; 200 entrees au plus par ligne envoyee ; ligne entierement refusee = refus explicite
   `PARC-REALISATION` (`details.refused`) ; `conflit_journal` compare au rejeu AVANT la nouvelle entree (jamais aux issues stockees). Le veterinaire ne recoit ni la situation de depart ni le journal.
-- Bascule de version (`/upgrade`, `imposeSanitaryUpgrade`) et `kpi_finals` : actifs quand DI-PARC-01 a ajoute les colonnes
-  (`switched_*`, `kpi_finals`), 409 `PARC-BASCULE-INDISPONIBLE` sinon. Jalons : evenements dates a leur date d effet (moteur J1), `at` obligatoire, refus `date_future` / `antidate` du moteur ; une occurrence close n est jamais deplacee. Journal trie par `canonicalJournal` avant chaque appel au moteur.
+- Bascule de version (`/upgrade`, `imposeSanitaryUpgrade`) et `kpi_finals` : colonnes de la migration 034. Documents : seule
+  l enveloppe signee STOCKEE a la publication (et sa signature) est servie, jamais recalculee ; une version sans enveloppe n est ni
+  proposee ni servie ; une surcharge n est servie qu avec le global de son `base_stamp`. `received_at` = `now()` de la transaction
+  (ecrit par la base). Jalons : evenements dates a leur date d effet (moteur J1), `at` obligatoire, refus `date_future` / `antidate` du moteur ; une occurrence close n est jamais deplacee. Journal trie par `canonicalJournal` avant chaque appel au moteur.
 - Questions ouvertes : `docs/plan/questions.md` Q-PARC-BE01-01 a 10.
 
 Tests : `parcours-rules.spec.ts` (unitaires), `test/parcours-farm.e2e-spec.ts` (chaque route : nominal, autorisation refusee,
