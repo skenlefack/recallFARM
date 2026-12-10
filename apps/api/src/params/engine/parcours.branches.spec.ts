@@ -486,9 +486,106 @@ describe('parcours engine: resolveParcours', () => {
     expect(d.tasks[1]).toEqual({ code: 's', day: 2, sanitary: true, window: { before_days: 1, after_days: 1 } });
     expect(d.tasks[2].window).toEqual({ before_days: 5, after_days: 5 });
     expect(d.health_steps[0].window).toBeUndefined();
-    // A tighter window and a resolved list without the element are left alone.
+    // A tighter window is kept; protected elements missing from the overlay (or a list that is not a list) come back,
+    // unprotected ones may go (B1).
     const t = P.resolveParcours(g, overlay({ tasks: [{ code: 's', day: 2, sanitary: true, window: { before_days: 0, after_days: 1 } }], health_steps: 5 }));
-    expect(t.rejected).toEqual([]);
+    expect(t.rejected).toEqual([
+      { property: 'tasks.c', reason: 'desserrement' },
+      { property: 'health_steps.h', reason: 'desserrement' },
+    ]);
+    expect(t.doc.tasks!.map((x) => x.code)).toEqual(['s', 'c']);
+    expect(t.doc.health_steps).toEqual([{ code: 'h', disease: 'd', offset_days: 2 }]);
+  });
+
+  it('tightening on effective values: steps critical by default, late limits, biosecurity (B1)', () => {
+    const g = bare({
+      tasks: [{ code: 'c', day: 1, critical: true, late_limit_days: 2 }],
+      health_steps: [
+        { code: 'h', disease: 'd', offset_days: 2, window: { before_days: 0, after_days: 1 }, late_limit_days: 1 },
+        { code: 'k', disease: 'd', offset_days: 3, critical: false },
+      ],
+      biosecurity: [{ code: 'b1', critical: true, window: { before_days: 0, after_days: 0 } }, { code: 'b2', sanitary: true }, { code: 'b3' }],
+    });
+    const r = P.resolveParcours(
+      g,
+      overlay({
+        tasks: [{ code: 'c', day: 1, critical: true, late_limit_days: 5 }],
+        health_steps: [
+          { code: 'h', disease: 'd', offset_days: 2, critical: false, window: { before_days: 0, after_days: 1 } },
+          { code: 'k', disease: 'd', offset_days: 3, critical: false, late_limit_days: 9 },
+        ],
+        biosecurity: [{ code: 'b1', critical: false, window: { before_days: 3, after_days: 3 } }],
+      }),
+    );
+    expect(r.rejected).toEqual([
+      { property: 'tasks.c.late_limit_days', reason: 'desserrement' },
+      { property: 'health_steps.h.critical', reason: 'desserrement' },
+      { property: 'health_steps.h.late_limit_days', reason: 'desserrement' },
+      { property: 'biosecurity.b1.critical', reason: 'desserrement' },
+      { property: 'biosecurity.b2', reason: 'desserrement' },
+    ]);
+    const d: Json = r.doc;
+    expect(d.health_steps[0].critical).toBeUndefined();
+    expect(d.health_steps[0].late_limit_days).toBe(1);
+    expect(d.health_steps[1].late_limit_days).toBe(9);
+    expect(d.biosecurity.map((x: Json) => x.code)).toEqual(['b1', 'b2']);
+    expect(d.biosecurity[0].window).toEqual({ before_days: 3, after_days: 3 });
+    // A list replaced by a non-list gets back its protected elements.
+    expect(P.resolveParcours(g, overlay({ biosecurity: 'x' })).doc.biosecurity).toEqual([{ code: 'b1', critical: true, window: { before_days: 0, after_days: 0 } }, { code: 'b2', sanitary: true }]);
+  });
+
+  it('parameters never loosen (B1): sanitary, fixed, type, bounds, choices, defaults; removed protected ones come back', () => {
+    const g = bare({
+      params: [
+        integer('ps', { adjustable: false, sanitary: true, min: 2, max: 8, default: 5 }),
+        integer('pf', { adjustable: false }),
+        { code: 'pc', type: 'choice', default: 'a', values: ['a', 'b'], adjustable: true },
+        integer('pt'),
+        integer('pn'),
+        integer('pg', { min: 2, max: 8, default: 5 }),
+        { code: 'pm', type: 'money', by_currency: { XAF: { default: 10 } }, adjustable: true },
+      ],
+    });
+    const r = P.resolveParcours(
+      g,
+      overlay({
+        params: [
+          integer('ps', { adjustable: true, sanitary: false, min: 0, max: 10, default: 9 }),
+          { code: 'pc', type: 'choice', default: 'z', values: ['a', 'z'], adjustable: true },
+          { code: 'pt', type: 'decimal', default: 1, min: 0, max: 2, adjustable: true },
+          integer('pn', { min: 0, max: 1, default: 1 }),
+          { code: 'pg', type: 'integer', default: 1, adjustable: true },
+          { code: 'pm', type: 'money', by_currency: { XAF: { default: 99 } }, adjustable: true },
+          { code: 'px', type: 'integer', default: 1, min: 0, max: 2, adjustable: true },
+        ],
+      }),
+    );
+    expect(r.rejected).toEqual([
+      { property: 'params.ps.sanitary', reason: 'desserrement' },
+      { property: 'params.ps.adjustable', reason: 'desserrement' },
+      { property: 'params.ps.min', reason: 'desserrement' },
+      { property: 'params.ps.max', reason: 'desserrement' },
+      { property: 'params.pf', reason: 'desserrement' },
+      { property: 'params.pc.values', reason: 'desserrement' },
+      { property: 'params.pt.type', reason: 'desserrement' },
+      { property: 'params.pg.min', reason: 'desserrement' },
+      { property: 'params.pg.max', reason: 'desserrement' },
+    ]);
+    const p = (c: string): Json => r.doc.params!.find((x) => x.code === c);
+    expect(p('ps')).toMatchObject({ sanitary: true, adjustable: false, min: 2, max: 8, default: 8 });
+    expect(p('pf')).toMatchObject({ adjustable: false });
+    expect(p('pc')).toMatchObject({ values: ['a', 'b'], default: 'a' });
+    expect(p('pt')).toEqual(integer('pt'));
+    expect(p('pn')).toMatchObject({ min: 0, max: 1 });
+    expect(p('pg')).toMatchObject({ min: 2, max: 8, default: 2 });
+    expect(p('pm').by_currency.XAF.default).toBe(99);
+    expect(p('px')).toBeDefined();
+    // Defaults brought back into the (tightened) bounds, choice default kept when still allowed.
+    const low = P.resolveParcours(bare({ params: [integer('pi', { min: 2, max: 8, default: 5 }), { code: 'pc', type: 'choice', default: 'a', values: ['a', 'b'], adjustable: true }] }), overlay({ params: [integer('pi', { min: 3, max: 4, default: 9 }), { code: 'pc', type: 'choice', default: 'b', values: ['b'], adjustable: true }] }));
+    expect(low.rejected).toEqual([]);
+    expect(low.doc.params).toEqual([integer('pi', { min: 3, max: 4, default: 4 }), { code: 'pc', type: 'choice', default: 'b', values: ['b'], adjustable: true }]);
+    // A parameters list replaced by a non-list gets back sanitary and fixed parameters only.
+    expect(P.resolveParcours(g, overlay({ params: 'x' })).doc.params!.map((x) => x.code)).toEqual(['ps', 'pf']);
   });
 
   it('organisation locks tighten only (SEC-PARC-41)', () => {
@@ -559,20 +656,53 @@ describe('parcours engine: applyFarmAdjustments', () => {
     expect(adj([], mini(), { currency: 'EUR', start_date: '2026-03-01' }).values.p_money).toBeNull();
   });
 
-  it('entries without object, id or known type; reverts', () => {
-    expect(rej([3, { type: 'param' }, { id: 'a', type: 'zz' }])).toEqual([
+  it('entries without object, id or known type; reverts and their inverses (B2, point 9)', () => {
+    expect(rej([3, { type: 'param' }, { id: '', type: 'param' }, { id: 'a', type: 'zz' }, { id: 'b', type: '_milestone_clear', code: 'm1' }, { type: 'revert', target: 'a' }])).toEqual([
       { id: '#0', reason: 'type_inconnu' },
       { id: '#1', reason: 'id_invalide' },
+      { id: '', reason: 'id_invalide' },
       { id: 'a', reason: 'type_inconnu' },
+      { id: 'b', reason: 'type_inconnu' },
+      { id: '#5', reason: 'id_invalide' },
     ]);
-    const r = adj([{ id: 'a', type: 'param', code: 'p_day', value: 8 }, { id: 'r1', type: 'revert', target: 3 }, { id: 'r2', type: 'revert', target: 'a' }, { id: 'r3', type: 'revert', target: 'r2' }, { type: 'revert', target: 'zz' }]);
-    expect(r.accepted).toEqual(['r2']);
+    const at = '2026-03-01T06:00:00Z';
+    const r = adj([
+      { id: 'a', type: 'param', code: 'p_day', value: 8 },
+      { id: 'r1', type: 'revert', target: 3 },
+      { id: 'r2', type: 'revert', target: 'a' },
+      { id: 'r3', type: 'revert', target: 'r2' },
+      { id: 'r4', type: 'revert', target: 'a' },
+      { id: 'r5', type: 'revert', target: 'zz' },
+      { id: 'b', type: 'reminder_off', task: 't_j5' },
+      { id: 'c', type: 'reminder_on', task: 't_j5' },
+      { id: 'r6', type: 'revert', target: 'c' },
+      { id: 'd', type: 'milestone', code: 'm1', date: '2026-03-07' },
+      { id: 'e', type: 'milestone', code: 'm1', date: '2026-03-08' },
+      { id: 'r7', type: 'revert', target: 'e' },
+      { id: 'f', type: 'task_window', task: 't_j5', before_days: 2, after_days: 3, at },
+      { id: 'g', type: 'task_window', task: 't_j5', before_days: 0, after_days: 0, at },
+      { id: 'r8', type: 'revert', target: 'g', at },
+      { id: 'h', type: 'start_date', date: '2026-03-02', at },
+      { id: 'r9', type: 'revert', target: 'h', at },
+      { id: 'r10', type: 'revert', target: 'd' },
+    ]);
     expect(r.rejected).toEqual([
       { id: 'r1', reason: 'revert_invalide' },
       { id: 'r3', reason: 'revert_invalide' },
-      { id: '#4', reason: 'revert_invalide' },
+      { id: 'r4', reason: 'revert_invalide' },
+      { id: 'r5', reason: 'revert_invalide' },
     ]);
     expect(r.values.p_day).toBe(7);
+    expect(r.reminders_off).toEqual(['t_j5']);
+    expect(r.milestones).toEqual({});
+    expect(r.windows).toEqual({ t_j5: { before_days: 2, after_days: 3 } });
+    expect(r.window_events.t_j5.length).toBe(3);
+    expect(r.adjusted).toEqual({ params: [], tasks: ['t_j5'], start_date: false });
+    // A window put back to the one of the parcours is not an adjustment.
+    expect(adj([{ id: 'f', type: 'task_window', task: 't_j5', before_days: 1, after_days: 2, at }]).adjusted.tasks).toEqual([]);
+    // The inverse is refused like its type: a frozen start date is not reopened (B2).
+    const frozen = adj([{ id: 'h', type: 'start_date', date: '2026-03-02', at }, { id: 'r', type: 'revert', target: 'h', at: '2026-03-03T06:00:00Z' }]);
+    expect([frozen.start_date, frozen.rejected]).toEqual(['2026-03-02', [{ id: 'r', reason: 'fige' }]]);
   });
 
   it('param values by type', () => {
@@ -619,8 +749,21 @@ describe('parcours engine: applyFarmAdjustments', () => {
     expect(rej([{ id: 'a', type: 'start_date', date: '2026-02-30', at }])).toEqual([{ id: 'a', reason: 'type' }]);
     expect(rej([{ id: 'a', type: 'start_date', date: '2026-02-26', at }])).toEqual([{ id: 'a', reason: 'hors_bornes' }]);
     expect(rej([{ id: 'a', type: 'start_date', date: '2026-02-28', at: '2026-03-02T00:00:00.5Z' }], mini(), { ...XAF, first_realisation_at: '2026-03-02T00:00:00.500Z' })).toEqual([{ id: 'a', reason: 'fige' }]);
-    const ok = adj([{ id: 'a', type: 'start_date', date: '2026-02-28', at: '2026-03-02T00:00:00.4Z' }], mini(), { ...XAF, first_realisation_at: '2026-03-02T00:00:00.500Z' });
+    const ok = adj([{ id: 'a', type: 'start_date', date: '2026-02-28', at: '2026-03-01T00:00:00.4Z' }], mini(), { ...XAF, first_realisation_at: '2026-03-01T00:00:00.500Z' });
     expect([ok.start_date, ok.adjusted.start_date]).toEqual(['2026-02-28', true]);
+    // B3: once the nearest window is closed (business date of at, country offset), the start date is frozen.
+    expect(rej([{ id: 'a', type: 'start_date', date: '2026-02-28', at: '2026-03-01T23:30:00Z' }])).toEqual([]);
+    expect(rej([{ id: 'a', type: 'start_date', date: '2026-02-28', at: '2026-03-01T23:30:00Z' }], mini(), { ...XAF, utc_offset_minutes: 60 })).toEqual([{ id: 'a', reason: 'fige' }]);
+    // Point 8: type before fige.
+    expect(rej([{ id: 'a', type: 'start_date', date: 'x', at: '2026-03-05T00:00:00Z' }])).toEqual([{ id: 'a', reason: 'type' }]);
+    // Point 12: an entered milestone that the new start date would put out of its bounds.
+    expect(
+      rej([
+        { id: 'm', type: 'milestone', code: 'm1', date: '2026-03-09' },
+        { id: 'a', type: 'start_date', date: '2026-02-27', at: '2026-02-28T00:00:00Z' },
+      ]),
+    ).toEqual([{ id: 'a', reason: 'jalon' }]);
+    expect(rej([{ id: 'm', type: 'milestone', code: 'm1', date: '2026-03-07' }, { id: 'a', type: 'start_date', date: '2026-03-02', at: '2026-02-28T00:00:00Z' }])).toEqual([]);
     const back = adj([{ id: 'a', type: 'start_date', date: '2026-03-01', at }]);
     expect(back.adjusted.start_date).toBe(false);
     expect(rej([{ id: 'a', type: 'start_date', date: '2026-03-02', at }], mini({ start_date_adjust: null }))).toEqual([{ id: 'a', reason: 'non_ajustable' }]);
@@ -630,21 +773,22 @@ describe('parcours engine: applyFarmAdjustments', () => {
   });
 
   it('task windows: parcours task, personal task, step, unknown', () => {
+    const at = '2026-03-01T06:00:00Z';
     const add = { id: 'p', type: 'task_add', task: { code: 'f_x', label: 'Eau', day: 2 } };
     const r = adj([
       add,
-      { id: '1', type: 'task_window', task: 'f_x', before_days: 30, after_days: 30 },
-      { id: '2', type: 'task_window', task: 'f_x', before_days: 31, after_days: 0 },
-      { id: '3', type: 'task_window', task: 's1', before_days: 0, after_days: 0 },
-      { id: '4', type: 'task_window', task: 'zz', before_days: 0, after_days: 0 },
-      { id: '5', type: 'task_window', task: 't_daily', before_days: 0, after_days: 0 },
-      { id: '6', type: 'task_window', task: 't_j5', before_days: 'x', after_days: 0 },
-      { id: '7', type: 'task_window', task: 't_j5', before_days: 0, after_days: 'x' },
-      { id: '8', type: 'task_window', task: 't_j5', before_days: -1, after_days: 0 },
-      { id: '9', type: 'task_window', task: 't_j5', before_days: 0, after_days: -1 },
-      { id: '10', type: 'task_window', task: 't_j5', before_days: 0, after_days: 4 },
-      { id: '11', type: 'task_window', task: 't_crit', before_days: 0, after_days: 0 },
-      { id: '12', type: 'task_window', task: 'f_x', before_days: 0, after_days: 31 },
+      { id: '1', type: 'task_window', task: 'f_x', before_days: 30, after_days: 30, at },
+      { id: '2', type: 'task_window', task: 'f_x', before_days: 31, after_days: 0, at },
+      { id: '3', type: 'task_window', task: 's1', before_days: 0, after_days: 0, at },
+      { id: '4', type: 'task_window', task: 'zz', before_days: 0, after_days: 0, at },
+      { id: '5', type: 'task_window', task: 't_daily', before_days: 0, after_days: 0, at },
+      { id: '6', type: 'task_window', task: 't_j5', before_days: 'x', after_days: 0, at },
+      { id: '7', type: 'task_window', task: 't_j5', before_days: 0, after_days: 'x', at },
+      { id: '8', type: 'task_window', task: 't_j5', before_days: -1, after_days: 0, at },
+      { id: '9', type: 'task_window', task: 't_j5', before_days: 0, after_days: -1, at },
+      { id: '10', type: 'task_window', task: 't_j5', before_days: 0, after_days: 4, at },
+      { id: '11', type: 'task_window', task: 't_crit', before_days: 0, after_days: 0, at },
+      { id: '12', type: 'task_window', task: 'f_x', before_days: 0, after_days: 31, at },
     ]);
     expect(r.rejected).toEqual([
       { id: '2', reason: 'hors_bornes' },
@@ -660,6 +804,7 @@ describe('parcours engine: applyFarmAdjustments', () => {
       { id: '12', reason: 'hors_bornes' },
     ]);
     expect(r.windows).toEqual({ f_x: { before_days: 30, after_days: 30 } });
+    expect(rej([{ id: '1', type: 'task_window', task: 't_j5', before_days: 0, after_days: 0 }])).toEqual([{ id: '1', reason: 'type' }]);
   });
 
   it('personal tasks: add, refusals, remove', () => {
@@ -744,7 +889,33 @@ describe('parcours engine: applyFarmAdjustments', () => {
       { id: '8', reason: 'inconnu' },
     ]);
     expect(r.reminders_off).toEqual([]);
-    expect(r.adjusted.tasks).toEqual(['f_x', 't_j5']);
+    expect(r.adjusted.tasks).toEqual([]);
+    // A removed personal task comes back with its window and its silenced reminder when the removal is reverted.
+    const restored = adj([
+      { id: 'p', type: 'task_add', task: { code: 'f_x', label: 'X', day: 2 } },
+      { id: 'q', type: 'task_add', task: { code: 'f_y', label: 'Y', day: 3 } },
+      { id: 'w', type: 'task_window', task: 'f_x', before_days: 1, after_days: 1, at: '2026-03-01T06:00:00Z' },
+      { id: 'o', type: 'reminder_off', task: 'f_x' },
+      { id: 'd', type: 'task_remove', code: 'f_x' },
+      { id: 'r', type: 'revert', target: 'd' },
+    ]);
+    expect([restored.personal_tasks.map((t: Json) => t.code), restored.windows, restored.reminders_off, restored.adjusted.tasks]).toEqual([
+      ['f_x', 'f_y'],
+      { f_x: { before_days: 1, after_days: 1 } },
+      ['f_x'],
+      ['f_x'],
+    ]);
+    // Without window nor silenced reminder; and refused when the code was taken again in between (doublon).
+    const plain = adj([
+      { id: 'p', type: 'task_add', task: { code: 'f_x', label: 'X', day: 2 } },
+      { id: 'd', type: 'task_remove', code: 'f_x' },
+      { id: 'r', type: 'revert', target: 'd' },
+      { id: 'd2', type: 'task_remove', code: 'f_x' },
+      { id: 'p2', type: 'task_add', task: { code: 'f_x', label: 'X2', day: 4 } },
+      { id: 'r2', type: 'revert', target: 'd2' },
+      { id: 'r3', type: 'revert', target: 'p2' },
+    ]);
+    expect([plain.rejected, plain.personal_tasks]).toEqual([[{ id: 'r2', reason: 'doublon' }], []]);
   });
 
   it('milestones: unknown, date, shift', () => {
@@ -777,7 +948,7 @@ describe('parcours engine: phaseOn and generateTasks', () => {
     const r: Json = P.generateTasks(mini(), enr, null, 'x', ctx);
     expect(r.ok).toBe(true);
     expect(r.occurrences.find((o: Json) => o.code === 't_param')).toMatchObject({ day: 7, ajuste: false });
-    const noVal: Json = P.generateTasks(mini(), enr, { values: {}, windows: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } }, [], ctx);
+    const noVal: Json = P.generateTasks(mini(), enr, { values: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } }, [], ctx);
     expect(noVal.occurrences.find((o: Json) => o.code === 't_param').day).toBe(7);
     expect((P.generateTasks(bare(), enr, null, [], ctx) as Json).occurrences).toEqual([]);
   });
