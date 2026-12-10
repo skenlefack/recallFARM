@@ -76,7 +76,7 @@ void main() {
     const groups = [
       'structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', //
       'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation',
-      'remap',
+      'remap', 'start_preview',
     ];
     expect(v.keys.toSet(), {'version', 'note', 'fixtures', ...groups});
     for (final g in groups) {
@@ -267,7 +267,7 @@ void main() {
     }
     for (final c in cases('health')) {
       test('health: ${c['name']}', () {
-        final r = ParcoursEngine.healthProtocol(docOf(c['doc'] as String, c['patch']), c['diseases']);
+        final r = ParcoursEngine.healthProtocol(docOf(c['doc'] as String, c['patch']), c['diseases'], c['closed_steps']);
         final e = c['expected'] as Map;
         subset(r, {'ok': e['ok'], 'ignored': e['ignored']}, c['name'] as String);
         subset(r['protocol'], e['protocol'], '${c['name']} protocol');
@@ -317,6 +317,15 @@ void main() {
         for (var i = 0; i < want.length; i++) {
           subset(got[i], want[i], '${c['name']} [$i]');
         }
+      });
+    }
+  });
+
+  group('D-17 P-14: preview of a start date move (occurrences that would close)', () {
+    for (final c in cases('start_preview')) {
+      test(c['name'] as String, () {
+        expect(ParcoursEngine.previewStartDate(docOf(c['doc'] as String, c['patch']), c['ctx'], c['journal'], c['candidate']),
+            c['expected']);
       });
     }
   });
@@ -878,7 +887,9 @@ Object? _runCase(String fn, List args) {
     case 'alertsOn':
       return ParcoursEngine.alertsOn(at(0), at(1), at(2), at(3));
     case 'healthProtocol':
-      return ParcoursEngine.healthProtocol(at(0), at(1));
+      return ParcoursEngine.healthProtocol(at(0), at(1), at(2));
+    case 'previewStartDate':
+      return ParcoursEngine.previewStartDate(at(0), at(1), at(2), at(3));
     case 'startFromTarget':
       return ParcoursEngine.startFromTarget(at(0), at(1));
     case 'degreeDaysEnd':
@@ -1388,6 +1399,43 @@ class _Corpus {
           {'id': 'a4', 'type': 'start_date', 'date': '2026-03-06', 'at': at},
         ],
       ]);
+    }
+    // D-17 P-14 start date events, written out: same-day move after closing, tie of dates ordered by journal rank,
+    // entry in the middle of the parcours (start_day > 0)
+    for (final (enr, journal, today) in <(Map<String, Object?>, List<Object?>, String)>[
+      (
+        {'start_date': '2026-03-01', 'start_day': 0},
+        [
+          {'id': 's1', 'type': 'start_date', 'date': '2026-03-01', 'at': '2026-03-05T08:00:00Z'},
+        ],
+        '2026-03-06',
+      ),
+      (
+        {'start_date': '2026-03-01', 'start_day': 0},
+        [
+          {'id': 's1', 'type': 'start_date', 'date': '2026-02-27', 'at': '2026-03-08T08:00:00Z'},
+          {'id': 'w1', 'type': 'task_window', 'task': 't_j5', 'before_days': 2, 'after_days': 3, 'at': '2026-03-08T09:00:00Z'},
+        ],
+        '2026-03-09',
+      ),
+      (
+        {'start_date': '2026-03-01', 'start_day': 0},
+        [
+          {'id': 'w1', 'type': 'task_window', 'task': 't_j5', 'before_days': 2, 'after_days': 3, 'at': '2026-03-08T08:00:00Z'},
+          {'id': 's1', 'type': 'start_date', 'date': '2026-02-27', 'at': '2026-03-08T09:00:00Z'},
+        ],
+        '2026-03-09',
+      ),
+      (
+        {'start_date': '2026-03-05', 'start_day': 2},
+        [
+          {'id': 's1', 'type': 'start_date', 'date': '2026-03-07', 'at': '2026-03-06T08:00:00Z'},
+          {'id': 's2', 'type': 'start_date', 'date': '2026-03-04', 'at': '2026-03-08T08:00:00Z'},
+        ],
+        '2026-03-10',
+      ),
+    ]) {
+      add('pipeline', [mini(), enr, journal, <Object?>[], {'today': today}, policy(), today, null]);
     }
     // phase of the day
     for (var i = 0; i < 200; i++) {
