@@ -863,7 +863,7 @@ fonctions **pures** (sans espece, sans pays, sans E/S, sans horloge : « aujourd
 `vectors/parcours.json` (version 1 ; groupes `structure`, `phase`, `adjustments`, `generation`, `reminders`, `report`,
 `budget`, `targets`, `alerts`, `resolution`, `degree_days`, `withdrawal`, `anchor`, `health` ; regles de lecture dans son
 champ `note`). **Corpus croise** (revue des moteurs (c)) : `vectors/parcours-corpus.json`, 600 cas pseudo-aleatoires
-deterministes sur les 16 fonctions (generateur `tests/contract/parcours/tools/make-corpus.mjs`, mulberry32, graine fixe,
+deterministes et un cas fixe a rangs egaux sur les 17 fonctions (dont `previewStartDate` ; couverture P-14 verifiee) (generateur `tests/contract/parcours/tools/make-corpus.mjs`, mulberry32, graine fixe,
 sorties de l'oracle) ; le TS et le Dart le rejouent tel quel (`{ "$doc": i }` = copie de `docs[i]`), sans lancer node. Oracle de reference de l'architecte : `tests/contract/parcours/lib/parcours-oracle.mjs` (il fait foi en
 cas de doute sur ce texte ; tout ecart entre les deux est un defaut a signaler). Schema de saisie :
 `schemas/parcours.schema.json` ; politique de suivi : `docs/contracts/schemas/pack-objet-suivi-taches.schema.json`.
