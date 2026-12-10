@@ -1149,8 +1149,9 @@ export class ParcoursFarmService {
         pending.push(judged.entry);
       }
       if (conflicts) await this.audit.recordOnFarm(user, farm, { entity: 'parcours_task_logs', entity_id: data.id as string, action: 'conflict_merge', diff: { entries: conflicts } });
-      const exists = c.rows.some((r) => r.id === data.id);
-      if (!Object.keys(keep).length && !exists) {
+      // Nothing new (a replay, entries already stored, or all refused): no write at all. The union of entries already present is an
+      // idempotent success, never a conflict; the result of an UPDATE (a no-op one is skipped by the trigger, rowCount 0) is never read.
+      if (!Object.keys(keep).length) {
         await this.traceReception(user, farm, data.id as string, [], refused, now);
         return data.id as string;
       }

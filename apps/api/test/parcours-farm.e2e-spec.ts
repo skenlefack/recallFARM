@@ -719,6 +719,13 @@ describe('Synchronisation of the 4 entities (offline then replay, B4)', () => {
     // A phone resending an entry with another content: the stored one is kept (conflict journalised), never replaced.
     await push(W.stranger, 'tel-b', [{ entity: 'parcours_task_logs', op: 'upsert', id: rowId, client_rev: 2, data: row({ [a]: { id: a, key: 'controle#0', state: 'fait', at, done_date: addDays(today, -1) } }) }]).expect(200);
     expect((await sql(`SELECT entries FROM parcours_task_logs WHERE id = $1`, [rowId]))[0].entries[a].done_date).toBe(today);
+    // Replay of the same row (entries already present, the union adds nothing): applied, idempotent, nothing rewritten.
+    const v0 = (await sql(`SELECT sync_version, entries FROM parcours_task_logs WHERE id = $1`, [rowId]))[0];
+    const replay = await push(W.stranger, 'tel-a', [{ entity: 'parcours_task_logs', op: 'upsert', id: rowId, client_rev: 1, data: row({ [a]: { id: a, key: 'controle#0', state: 'fait', at, done_date: today } }) }]).expect(200);
+    expect(replay.body.rejected).toEqual([]);
+    expect(replay.body.applied.map((x: any) => x.id)).toEqual([rowId]);
+    const v1 = (await sql(`SELECT sync_version, entries FROM parcours_task_logs WHERE id = $1`, [rowId]))[0];
+    expect(v1).toEqual(v0);
     const bad = await push(W.stranger, 'tel-a', [{ entity: 'parcours_task_logs', op: 'upsert', id: randomUUID(), client_rev: 1, data: row({}) }]).expect(200);
     expect(bad.body.rejected[0].error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'PARC-ID-LIGNE', expected_id: rowId } });
   });
