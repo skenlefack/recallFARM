@@ -61,6 +61,17 @@ jsonb, status, suspended, author_id, editors uuid[], published_*, archived_at ; 
 `parcours_task`. Volumetrie : <= 5 M lignes/an de `parcours_task_logs`, ~100 000 inscriptions/an, ~0,3 M ajustements/an ;
 lectures de rapport et d'agregats par instantanes (p95 < 300 ms).
 
+## Revue independante des contrats (v2, 2026-12-10) : ce que les implementeurs doivent reprendre
+Contrat `parcours.openapi.json` 0.2.0, vecteurs `parcours.json` version 2 (CHANGELOG des vecteurs, 7 lignes du 2026-12-10),
+ENGINES.md §9.3, §9.4, §9.6, §9.6 bis, §9.8. Commits de `feat/P2-parcours-contrats-v2`, dans l'ordre : B4, B1, B2/B3/7/8/9/12,
+B5/1/2, 3/4/5/10/11, 6/16, 13/14/15.
+| Agent | A reprendre |
+|-------|-------------|
+| moteurs-parametrage (MP-PARC-01, 02) | entrees avec `id`, choix de l'entree **valide** au plus grand `at` puis plus grand `id` (B4) ; `taskLogId` UUID v5 (Dart : paquet `uuid` deja present) ; resserrement sur criticite effective et parametres (B1) ; `revert` = inverse a sa position, refus identiques (B2) ; `window_events` et regle « fenetre close jamais rouverte », date figee a la premiere fenetre close (B3) ; tri avec departage explicite, jamais `List.sort` suppose stable (B5) ; `businessDate`, `firstRealisationAt`, `remapEntries` ; `late_limit_days` des etapes ; `mandatory_diseases` ; report borne, antidatage ; `taskReminders(..., closed_on)` sans `trop_tard` ni escalade de tache personnelle |
+| donnees-interop (DI-PARC-01) | `parcours_task_logs.id` = UUID v5 verifie (422 `PARC-ID-LIGNE`), `entries` par id d'entree, fusion par union jamais par remplacement ; `parcours_enrollments.switched_at` ; table `expert_attestations` (11 tables nouvelles) |
+| backend-elevage (BE-PARC-01) | `POST task-entries` idempotent sur l'id (409 `PARC-ENTREE-CONFLIT`) ; `window_snapshot` recalcule a la reception, `received_at` journalise ; `utc_offset_minutes` du pays passe aux moteurs ; `first_realisation_at` derive des entrees |
+| backend-economie-reseau, web | cellules masquees sans aucune valeur, publiees >= 5 fermes ; montants en `Money` ; `difficulty` au catalogue |
+
 ## Taches par agent
 « Dep. » = a finir avant de commencer (ou de fusionner, quand precise). Perimetres disjoints indiques entre parentheses.
 

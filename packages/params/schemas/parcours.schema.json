@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://recallfarm.org/schemas/params/parcours.schema.json",
   "title": "Parcours d'elevage RecallFarm (D-17, ADR-023, ENGINES.md §9)",
-  "description": "Document d'un parcours (itineraire technique d'une production). Regle de SAISIE (studio, sources du depot), jamais appliquee en lecture d'une version publiee (ADR-007). Deux formes : document COMPLET (global, ou org en copie) et SURCHARGE org (presence de `base` : document partiel du meme code, resolu par ENGINES.md §1 sous les politiques `override` du parcours global). Les regles qui croisent les champs (phases contigues, jour d'une tache dans sa phase, cles de parametres uniques, references aux kpis et aux parametres, bornes et defauts) sont dans parcoursErrors (ENGINES.md §9.2, vecteurs packages/params/vectors/parcours.json, groupe structure) ; les references a la pile de la ferme (maladies, intrants, objets kpi, especes, sources citees) sont des controles du studio (§9.9). Aucun montant en flottant : unite mineure ISO 4217 par devise. Limites (SEC-PARC-20, Q-PARC-SEC-10) : contenu canonique <= 256 Kio, profondeur JSON <= 8, textes <= 2 000 caracteres (controles du studio et du chargement Dart, hors schema).",
+  "description": "Document d'un parcours (itineraire technique d'une production). Regle de SAISIE (studio, sources du depot), jamais appliquee en lecture d'une version publiee (ADR-007). Deux formes : document COMPLET (global, ou org en copie) et SURCHARGE org (presence de `base` : document partiel du meme code, resolu par ENGINES.md §1 sous les politiques `override` du parcours global). Les regles qui croisent les champs (phases contigues, jour d'une tache dans sa phase, cles de parametres uniques, references aux kpis et aux parametres, bornes et defauts) sont dans parcoursErrors (ENGINES.md §9.2, vecteurs packages/params/vectors/parcours.json, groupe structure) ; les references a la pile de la ferme (maladies, intrants, objets kpi, especes, sources citees) sont des controles du studio (§9.14). Aucun montant en flottant : unite mineure ISO 4217 par devise. Limites (SEC-PARC-20, Q-PARC-SEC-10) : contenu canonique <= 256 Kio, profondeur JSON <= 8, textes <= 2 000 caracteres (controles du studio et du chargement Dart, hors schema).",
   "type": "object",
   "required": [
     "kind",
@@ -1451,7 +1451,7 @@
         "after_days"
       ],
       "additionalProperties": false,
-      "description": "Fenetre de realisation [echeance - before_days, echeance + after_days] (ENGINES.md §9.5). Absente : [echeance, echeance].",
+      "description": "Fenetre de realisation [echeance - before_days, echeance + after_days] (ENGINES.md §9.6). Absente : [echeance, echeance].",
       "properties": {
         "before_days": {
           "type": "integer",

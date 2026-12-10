@@ -31,13 +31,13 @@
           "reportee"
         ]
       },
-      "description": "Statuts optionnels actives (liste fermee du moteur, ENGINES.md §9.5). Sans `reportee`, une realisation `reporte` est ignoree (motif statut_inactif)."
+      "description": "Statuts optionnels actives (liste fermee du moteur, ENGINES.md §9.6). Sans `reportee`, une realisation `reporte` est ignoree (motif statut_inactif)."
     },
     "grave_delay_days": {
       "type": "integer",
       "minimum": 1,
       "maximum": 60,
-      "description": "Retard grave : realisee au moins ce nombre de jours apres la fin de fenetre, ou non realisee (rapport, §9.8)."
+      "description": "Retard grave : realisee au moins ce nombre de jours apres la fin de fenetre, ou non realisee (rapport, ENGINES.md §9.9)."
     },
     "reminders": {
       "type": "object",
@@ -173,7 +173,7 @@
       "enum": [
         "preserver_realisees"
       ],
-      "description": "Politique de recalcul (liste fermee) : les cles stables conservent les realisations, une realisation garde sa fenetre capturee (§9.5)."
+      "description": "Politique de recalcul (liste fermee) : les cles stables conservent les realisations, une realisation garde sa fenetre capturee (ENGINES.md §9.6)."
     },
     "reasons": {
       "type": "array",
