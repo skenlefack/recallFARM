@@ -446,6 +446,29 @@ void main() {
     });
   });
 
+  test('an occurrence behaves as a plain JSON object (read, write, remove, extra keys, encode, compare)', () {
+    final g = ParcoursEngine.generateTasks(docOf('mini'), {'start_date': '2026-03-01'}, null, const [], {'today': '2026-03-04'});
+    final o = (g['occurrences'] as List).first as Map<String, dynamic>;
+    final plain = jsonDecode(jsonEncode(o)) as Map<String, dynamic>;
+    expect(o, plain);
+    expect(o.length, plain.length);
+    expect(o.keys.toList(), ['key', 'code', 'n', 'kind', 'day', 'due_date', 'window_start', 'window_end', 'phase', //
+      'critical', 'category', 'reminder', 'ajuste', 'status']);
+    expect([o.containsKey('reason'), o['reason'], o.remove('reason'), o.remove('local_note')], [false, null, null, null]);
+    o['reason'] = 'meteo';
+    o['local_note'] = 'vu';
+    expect([o.containsKey('reason'), o['local_note'], o.length], [true, 'vu', plain.length + 2]);
+    expect(o.keys.skip(plain.length), ['reason', 'local_note']);
+    expect([o.remove('reason'), o.remove('local_note'), o.remove('status')], ['meteo', 'vu', 'a_venir' == plain['status'] ? 'a_venir' : plain['status']]);
+    expect(o.containsKey('status'), isFalse);
+    o.clear();
+    expect([o.isEmpty, o['key'], o.containsKey('local_note')], [true, null, false]);
+    final soin = ((g['occurrences'] as List).cast<Map>()).firstWhere((x) => x['kind'] == 'soin');
+    final perso = ParcoursEngine.generateTasks(docOf('mini', {'tasks': [{'code': 'x', 'day': 1}]}), {'start_date': '2026-03-01'}, null,
+        const [], {'today': '2026-03-04'})['occurrences'] as List;
+    expect([soin['category'], (perso.first as Map).containsKey('category')], ['sante', false]);
+  });
+
   group('invalid inputs', () {
     test('every function given an invalid document answers invalid_parcours', () {
       final bad = docOf('mini', {'duration_days': 0});

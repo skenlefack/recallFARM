@@ -9,6 +9,8 @@
 // Business dates `YYYY-MM-DD` in the country time zone, whole UTC days, never DateTime.parse (expr/dates.dart).
 library;
 
+import 'dart:collection';
+
 import 'expr/dates.dart' show civilFromDays, daysFromCivil;
 
 /// Limits of ENGINES.md §9.15.
@@ -47,7 +49,6 @@ const Object _u = _Undefined();
 
 final RegExp _snake = RegExp(r'^[a-z0-9_]{1,50}$');
 final RegExp _perso = RegExp(r'^f_[a-z0-9_]{1,48}$');
-final RegExp _dateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 final RegExp _instantRe = RegExp(r'^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$');
 final RegExp _currencyRe = RegExp(r'^[A-Z]{3}$');
 final RegExp _rangeRe = RegExp(r'^([\^~=]?)(\d+)\.(\d+)\.(\d+)$');
@@ -195,14 +196,26 @@ int? _mul(int a, int b) => a != 0 && b > (_maxSafe / a).floor() ? null : a * b;
 
 // ---- Business dates ---------------------------------------------------------------------------------------------------
 
-/// Day number (days from 1970-01-01) of a strict `YYYY-MM-DD`, or null.
+/// Day number (days from 1970-01-01) of a strict `YYYY-MM-DD`, or null. Read by hand (no regular expression: this is
+/// the hot path of generation, reminders and reports), same grammar as `^(\d{4})-(\d{2})-(\d{2})$`.
 int? parcoursDayNumber(Object? s) {
-  if (s is! String) return null;
-  final m = _dateRe.firstMatch(s);
-  if (m == null) return null;
-  final y = int.parse(m[1]!);
-  final mo = int.parse(m[2]!);
-  final d = int.parse(m[3]!);
+  if (s is! String || s.length != 10) return null;
+  int digit(int i) {
+    final c = s.codeUnitAt(i) - 0x30;
+    return c >= 0 && c <= 9 ? c : -1;
+  }
+
+  if (s.codeUnitAt(4) != 0x2d || s.codeUnitAt(7) != 0x2d) return null;
+  var y = 0;
+  for (var i = 0; i < 4; i++) {
+    final c = digit(i);
+    if (c < 0) return null;
+    y = y * 10 + c;
+  }
+  final m1 = digit(5), m2 = digit(6), d1 = digit(8), d2 = digit(9);
+  if (m1 < 0 || m2 < 0 || d1 < 0 || d2 < 0) return null;
+  final mo = m1 * 10 + m2;
+  final d = d1 * 10 + d2;
   if (mo < 1 || mo > 12 || d < 1) return null;
   final leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
   const dim = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -868,7 +881,105 @@ Map? _phaseAt(Map doc, int d) {
   return null;
 }
 
-const List<String> _moments = ['ouverture', 'fermeture', 'retard', 'escalade'];
+/// Keys of an occurrence (§9.6 point 7), in output order; the first 13 are always present (`category` when the source
+/// declares one).
+const List<String> _occKeys = [
+  'key', 'code', 'n', 'kind', 'day', 'due_date', 'window_start', 'window_end', 'phase', 'critical', 'category', //
+  'reminder', 'ajuste', 'status', 'reason', 'done_date', 'ecart_jours', 'trop_tard', 'reportee',
+];
+const Map<String, int> _occIndex = {
+  'key': 0, 'code': 1, 'n': 2, 'kind': 3, 'day': 4, 'due_date': 5, 'window_start': 6, 'window_end': 7, 'phase': 8, //
+  'critical': 9, 'category': 10, 'reminder': 11, 'ajuste': 12, 'status': 13, 'reason': 14, 'done_date': 15,
+  'ecart_jours': 16, 'trop_tard': 17, 'reportee': 18,
+};
+
+/// One generated occurrence (§9.6): a JSON object like any other (read, written, encoded, compared as a `Map`), stored
+/// in fixed slots so that a lot of 7 000 occurrences costs one allocation each (ENGINES.md §9.15 budget). Keys outside
+/// the contract, if a caller adds some, go to a side map.
+final class ParcoursOccurrence extends MapBase<String, dynamic> {
+  ParcoursOccurrence._(Object? key, Object? code, int n, String kind, int day, String due, String ws, String we, String? phase,
+      bool critical, bool hasCategory, Object? category, String reminder, bool ajuste)
+      : _mask = hasCategory ? 0x1fff : 0x1fff & ~(1 << 10) {
+    _slots
+      ..[0] = key
+      ..[1] = code
+      ..[2] = n
+      ..[3] = kind
+      ..[4] = day
+      ..[5] = due
+      ..[6] = ws
+      ..[7] = we
+      ..[8] = phase
+      ..[9] = critical
+      ..[10] = category
+      ..[11] = reminder
+      ..[12] = ajuste;
+  }
+
+  final List<Object?> _slots = List<Object?>.filled(19, null);
+  int _mask;
+  Map<String, dynamic>? _more;
+
+  @override
+  dynamic operator [](Object? key) {
+    final i = _occIndex[key];
+    if (i == null) return _more?[key];
+    return _mask & (1 << i) != 0 ? _slots[i] : null;
+  }
+
+  @override
+  void operator []=(String key, dynamic value) {
+    final i = _occIndex[key];
+    if (i == null) {
+      (_more ??= <String, dynamic>{})[key] = value;
+      return;
+    }
+    _slots[i] = value;
+    _mask |= 1 << i;
+  }
+
+  @override
+  bool containsKey(Object? key) {
+    final i = _occIndex[key];
+    return i == null ? (_more?.containsKey(key) ?? false) : _mask & (1 << i) != 0;
+  }
+
+  @override
+  dynamic remove(Object? key) {
+    final i = _occIndex[key];
+    if (i == null) return _more?.remove(key);
+    if (_mask & (1 << i) == 0) return null;
+    final v = _slots[i];
+    _slots[i] = null;
+    _mask &= ~(1 << i);
+    return v;
+  }
+
+  @override
+  void clear() {
+    _mask = 0;
+    _slots.fillRange(0, _slots.length, null);
+    _more = null;
+  }
+
+  @override
+  Iterable<String> get keys sync* {
+    for (var i = 0; i < _occKeys.length; i++) {
+      if (_mask & (1 << i) != 0) yield _occKeys[i];
+    }
+    final more = _more;
+    if (more != null) yield* more.keys;
+  }
+
+  @override
+  int get length {
+    var n = _more?.length ?? 0;
+    for (var m = _mask; m != 0; m &= m - 1) {
+      n++;
+    }
+    return n;
+  }
+}
 
 // ---- Public API ------------------------------------------------------------------------------------------------------------
 
@@ -1356,14 +1467,14 @@ abstract final class ParcoursEngine {
       }
     }
 
-    Iterable<int> range(int from, int to, int every) sync* {
+    List<int> range(int from, int to, int every) {
       if (every < 1) {
         if (from <= to) throw const _TooMany();
-        return;
+        return const [];
       }
-      for (var x = from; x <= to; x += every) {
-        yield x;
-      }
+      // Days after `last` are never generated and come last: bounding the range there keeps every rank unchanged.
+      final end = to < last ? to : last;
+      return [for (var x = from; x <= end; x += every) x];
     }
 
     String reminderOf(Map t, bool critical) {
@@ -1499,24 +1610,13 @@ abstract final class ParcoursEngine {
       if (prev == null || at.compareTo(prev.$1) >= 0) latest[key] = (at, en);
     }
 
-    final out = <Map<String, dynamic>>[];
+    final dates = <int, String>{};
+    String dateOf(int n) => dates[n] ??= parcoursDateOf(n);
+    final out = <ParcoursOccurrence>[];
     for (final o in occ) {
       final x = o.extra;
-      final r = <String, dynamic>{
-        'key': o.key,
-        'code': o.code,
-        'n': o.n,
-        'kind': o.kind,
-        'day': o.day,
-        'due_date': parcoursDateOf(o.due),
-        'window_start': parcoursDateOf(o.ws),
-        'window_end': parcoursDateOf(o.we),
-        'phase': o.phase,
-        'critical': x.critical,
-        if (x.hasCategory) 'category': x.category,
-        'reminder': x.reminder,
-        'ajuste': x.ajuste,
-      };
+      final r = ParcoursOccurrence._(o.key, o.code, o.n, o.kind, o.day, dateOf(o.due), dateOf(o.ws), dateOf(o.we), o.phase,
+          x.critical, x.hasCategory, x.category, x.reminder, x.ajuste);
       out.add(r);
       final en = latest[o.key]?.$2;
       final state = en?['state'];
@@ -1551,8 +1651,8 @@ abstract final class ParcoursEngine {
         reportee = true;
         r['reportee'] = true;
         r['due_date'] = en['new_date'];
-        r['window_start'] = parcoursDateOf(ws);
-        r['window_end'] = parcoursDateOf(we);
+        r['window_start'] = dateOf(ws);
+        r['window_end'] = dateOf(we);
         r['reason'] = en['reason'];
       }
       if (closed != null && we >= closed) {
@@ -1567,7 +1667,7 @@ abstract final class ParcoursEngine {
       }
       r['status'] = today < ws ? (reportee ? 'reportee' : 'a_venir') : (today <= we ? 'en_cours' : 'non_realisee');
     }
-    return {'ok': true, 'day0_date': parcoursDateOf(b.day0), 'occurrences': out, 'ignored_entries': ignored, 'orphans': orphans};
+    return {'ok': true, 'day0_date': dateOf(b.day0), 'occurrences': out, 'ignored_entries': ignored, 'orphans': orphans};
   }
 
   /// §9.7 Health steps as a `vaccination_protocol` for the reminder engine (§2), reference = start date (day 0).
@@ -1612,49 +1712,51 @@ abstract final class ParcoursEngine {
     if (t == null) return _fail('invalid_date');
     final r = _v(policy, 'reminders');
     final maxRel = _g(_v(policy, 'limits'), 'max_relances_per_task');
-    final out = <(Map<String, dynamic>, int, int, String)>[];
+    // Policy read once (hot loop over every occurrence of the lot).
+    final beforeOpen = _int(_v(r, 'before_open_days') ?? 0);
+    final atClose = _truthy(_v(r, 'at_close'));
+    final acd = _v(r, 'after_close_days');
+    final late = _gt(acd, 0) && _lt(0, maxRel);
+    final esc = _v(r, 'escalation');
+    final escOn = _truthy(esc);
+    final escCriticalOnly = escOn && _truthy(_v(esc, 'critical_only'));
+    final escDays = escOn ? _int(_v(esc, 'after_close_days') ?? 0) : 0;
+    final escAfterLate = _lt(1, maxRel);
+    final out = <(Map<String, dynamic>, int, int, int)>[];
     final occ = occurrences is List ? occurrences : const [];
+    final dates = <int, String>{};
+    final taken = <int>[];
     for (var idx = 0; idx < occ.length; idx++) {
       final o = occ[idx];
       if (o is! Map) continue;
-      if (!const ['app', 'externe'].contains(o['reminder']) ||
-          !const ['a_venir', 'en_cours', 'reportee', 'non_realisee'].contains(o['status'])) {
-        continue;
-      }
+      final cls = o['reminder'];
+      if (cls != 'app' && cls != 'externe') continue;
+      final st = o['status'];
+      if (st != 'a_venir' && st != 'en_cours' && st != 'reportee' && st != 'non_realisee') continue;
       final ws = parcoursDayNumber(o['window_start']);
       final we = parcoursDayNumber(o['window_end']);
       if (ws == null || we == null) continue;
-      final cls = o['reminder'] as String;
-      final cand = <(String, int, String)>[('ouverture', ws - _int(_v(r, 'before_open_days') ?? 0), cls)];
-      if (_truthy(_v(r, 'at_close')) && we > ws) cand.add(('fermeture', we, cls));
-      var rel = 0;
-      final acd = _v(r, 'after_close_days');
-      if (_gt(acd, 0) && _lt(rel, maxRel)) {
-        cand.add(('retard', we + _int(acd), cls));
-        rel++;
-      }
-      final esc = _v(r, 'escalation');
-      if (_truthy(esc) && (o['critical'] == true || !_truthy(_v(esc, 'critical_only'))) && _lt(rel, maxRel)) {
-        cand.add(('escalade', we + _int(_v(esc, 'after_close_days') ?? 0), 'externe'));
-        rel++;
-      }
-      final seen = <int>{};
-      for (final (moment, day, klass) in cand) {
-        if (day < t || day > t + 7 || seen.contains(day)) continue;
-        seen.add(day);
+      taken.clear();
+      void offer(String moment, int m, int day, Object? klass) {
+        // One reminder per date and per key, inside [today, today + 7].
+        if (day < t || day > t + 7 || taken.contains(day)) return;
+        taken.add(day);
         out.add((
-          {'key': o['key'], 'moment': moment, 'send_date': parcoursDateOf(day), 'channel_class': klass, 'critical': o['critical']},
+          {'key': o['key'], 'moment': moment, 'send_date': dates[day] ??= parcoursDateOf(day), 'channel_class': klass, 'critical': o['critical']},
           idx,
-          _moments.indexOf(moment),
-          parcoursDateOf(day),
+          m,
+          day,
         ));
       }
+
+      offer('ouverture', 0, ws - beforeOpen, cls);
+      if (atClose && we > ws) offer('fermeture', 1, we, cls);
+      if (late) offer('retard', 2, we + _int(acd), cls);
+      if (escOn && (o['critical'] == true || !escCriticalOnly) && (late ? escAfterLate : _lt(0, maxRel))) {
+        offer('escalade', 3, we + escDays, 'externe');
+      }
     }
-    out.sort((x, y) {
-      final c = x.$4.compareTo(y.$4);
-      if (c != 0) return c;
-      return x.$2 != y.$2 ? x.$2.compareTo(y.$2) : x.$3.compareTo(y.$3);
-    });
+    out.sort((x, y) => x.$4 != y.$4 ? x.$4.compareTo(y.$4) : (x.$2 != y.$2 ? x.$2.compareTo(y.$2) : x.$3.compareTo(y.$3)));
     return {'ok': true, 'reminders': [for (final x in out) x.$1]};
   }
 
