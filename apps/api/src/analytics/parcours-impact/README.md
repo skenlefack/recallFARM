@@ -19,14 +19,18 @@ Lot P2-parcours, D-17 P-8 et P-10, ADR-023 section 13, SEC-PARC-31 et 32. Tables
      unite mineure dans la devise de la ferme (une ligne d'une autre devise est ignoree, jamais convertie), moyenne des cycles clos ;
      « avant » = champ `baseline: "marge_par_sujet"` du formulaire (Money de la meme devise).
 3. **Agregats par Structure** (`aggregate.ts`) : arbre speculation > parcours > classe d'observance (`faible` < 50 %, `moyenne`,
-   `forte` >= 80 % de taux dans les delais, mediane des taux des fermes).
-4. **Masquage** (`masking.ts`) :
-   - cellule < 5 fermes distinctes consentantes : `masked = true`, aucune valeur ;
-   - chaque valeur a ses propres `contributors` (fermes qui fournissent `now`) : sous 5, la valeur et la cible sont nulles meme si la
-     cellule est publiee (F6). `before` demande 5 fermes qui ont declare leur situation de depart ;
-   - `on_time_bp` demande `on_time_contributors >= 5` (CHECK en base) ;
-   - suppression complementaire : un total publie avec exactement un enfant masque masque aussi le plus petit enfant publie ; un enfant
-     d'un parent masque est masque ; point fixe. Une cellule masquee n'est jamais « total moins les freres publies ».
+   `forte` >= 80 % du taux dans les delais). Les 3 classes existent TOUJOURS pour un parcours (une classe vide est une ligne masquee) : le
+   jeu de lignes ne depend jamais des donnees.
+4. **Masquage** (`masking.ts`), revue de securite et contrat `x-impact.org_*` :
+   - **k compte des PROPRIETAIRES distincts** (`owner_id`), jamais des fermes ; la colonne s'appelle `contributors` ;
+   - une ferme dont le proprietaire a refuse la mesure (`users.analytics_opt_out`, SEC-PARC-33) est exclue au calcul ;
+   - cellule < 5 proprietaires : masquee ; enfant d'un parent masque : masque ;
+   - suppression complementaire iterative : sous un total publie, les proprietaires caches par les enfants masques doivent atteindre 5 ;
+     sinon le plus petit frere publie est masque a son tour, et a defaut le total ;
+   - valeurs : mediane robuste = moyenne des 3 valeurs centrales (une valeur par proprietaire, n >= 5), jamais la valeur d'une ferme ;
+     chaque valeur (`now`, `before`, `target`) a son propre seuil de 5 ; `contributors` d'un indicateur nul sous 5 ;
+   - **aucune somme absolue** dans `parcours_execution_stats` : seulement des taux en points de base au pas de 500 et des medianes, chacun
+     avec son nombre de proprietaires (`on_time_contributors`, `share_contributors`, `late_contributors`), nuls sous 5.
 5. **Ecriture** : identifiants deterministes (UUID v5 de la cle), `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE ... IS DISTINCT FROM` :
    une relance ne touche pas une ligne inchangee. Ce que le passage ne produit plus est supprime (un retrait de consentement sort la
    ferme de TOUTES les periodes ; une Structure sans ferme consentante n'a plus aucune ligne).

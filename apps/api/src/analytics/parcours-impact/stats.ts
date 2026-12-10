@@ -30,3 +30,19 @@ export function mean(values: readonly number[], integer: boolean): number | null
   const sum = values.reduce((a, b) => a + b, 0);
   return integer ? roundDivSigned(sum, values.length) : round3(sum / values.length);
 }
+
+/** Rounded to a multiple of `step` (half away from zero). */
+export const toStep = (v: number, step: number): number => roundDivSigned(v, step) * step;
+
+/**
+ * Published "median" (contract x-impact.org_median): one value per owner, n >= 5, sorted ascending, mean of the values at the 0-based indices
+ * i0 = floor((n - 3) / 2), i0 + 1, i0 + 2; rounded to the nearest integer for a minor amount (half away from zero), to 1 decimal for a number.
+ * Never the exact value of one farm. Fewer than 5 values: null. [1,2,3,4,100] -> 3 ; [1,2,3,4,5,6] -> 3.
+ */
+export function centralMean(values: readonly number[], integer: boolean): number | null {
+  if (values.length < 5) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const i0 = Math.floor((s.length - 3) / 2);
+  const sum = s[i0] + s[i0 + 1] + s[i0 + 2];
+  return integer ? roundDivSigned(sum, 3) : Math.round((sum / 3) * 10) / 10;
+}

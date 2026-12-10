@@ -119,7 +119,7 @@ export function computeFarmCells(f: FarmInput, periods: readonly string[]): Farm
       }
       const hasNow = indicators.some((i) => i.now !== null);
       if (!exec && !hasNow) continue;
-      out.push({ farm_id: f.farm_id, organisation_id: f.organisation_id, period, speculation, parcours, indicators: hasNow ? indicators : [], exec });
+      out.push({ farm_id: f.farm_id, owner_id: f.owner_id, organisation_id: f.organisation_id, period, speculation, parcours, indicators: hasNow ? indicators : [], exec });
     }
   }
   return out;

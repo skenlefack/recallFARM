@@ -1,6 +1,8 @@
 import { compare, evolution, type ExecutionMetrics, type Money } from '../../params/engine/parcours';
 import { K_MIN, maskedNodes, type MaskNode } from './masking';
-import { mean, median, roundDivSigned } from './stats';
+import { centralMean, mean, roundDivSigned, toStep } from './stats';
+
+const RATE_STEP_BP = 500;
 import type { FarmCell, FarmIndicator } from './types';
 
 export const OBSERVANCE_CLASSES = ['faible', 'moyenne', 'forte'] as const;
@@ -30,22 +32,34 @@ export interface ImpactRow {
   parcours: string | null;
   observance_class: ObservanceClass | null;
   masked: boolean;
-  farms: number | null;
+  /** Distinct owners (not farms) behind the cell; null when masked. */
+  contributors: number | null;
   indicators: OutIndicator[] | null;
   on_time_bp: number | null;
   on_time_contributors: number | null;
 }
 
+/**
+ * What a Structure sees of the execution: rates and medians only, each backed by at least 5 distinct owners and rounded by steps. NO absolute
+ * sum (total, counts by status, critical, grave, adjusted): two nights, or a total and the known farms, would give a farm's own counts.
+ */
 export interface ExecutionStats {
-  total: number;
-  by_status: Record<string, number>;
+  /** Median on-time rate of the owners, basis points, in steps of 500. */
   on_time_bp: number | null;
-  on_time_contributors: number;
+  on_time_contributors: number | null;
+  /** Robust median of the owners' mean delay of the late realisations, tenths of a day. */
   late_mean_tenths: number | null;
-  critical_missed: number;
-  /** Null when no farm had a valid `grave_delay_days` in its policy (serious delays not counted). */
-  grave: number | null;
+  late_contributors: number | null;
+  /** Distinct owners behind the shares below (at least 5). */
+  share_contributors: number | null;
+  /** Share of owners with at least one critical task not done, bp in steps of 500. */
+  critical_missed_bp: number | null;
+  /** Share of owners with at least one serious delay (null when fewer than 5 owners have a valid policy). */
+  grave_bp: number | null;
+  /** Share of the occurrences adjusted by the farms, bp in steps of 500. */
   adjusted_bp: number | null;
+  /** Share of each status among the occurrences, bp in steps of 500. */
+  by_status_bp: Record<string, number>;
 }
 
 export interface ExecutionRow {
@@ -54,7 +68,7 @@ export interface ExecutionRow {
   speculation: string;
   parcours: string | null;
   masked: boolean;
-  farms: number | null;
+  contributors: number | null;
   stats: ExecutionStats | null;
 }
 
@@ -131,9 +145,10 @@ export function aggregateIndicators(farms: readonly FarmCell[]): OutIndicator[] 
     }
     const int = head.kind === 'montant';
     const beforeVals = list.map((i) => i.before).filter((v): v is number => v !== null);
-    const before = beforeVals.length >= K_MIN ? median(beforeVals, int) : null;
-    const now = median(nowVals, int);
-    const target = median(
+    const before = centralMean(beforeVals, int);
+    const now = centralMean(nowVals, int);
+    // the target has its own threshold: the targets of the farms that give a value, at least 5 of them (else null)
+    const target = centralMean(
       list
         .filter((i) => i.now !== null)
         .map((i) => i.target)
@@ -154,28 +169,39 @@ export function aggregateIndicators(farms: readonly FarmCell[]): OutIndicator[] 
   return out;
 }
 
-function onTimeOf(farms: readonly FarmCell[]): { bp: number | null; contributors: number } {
-  const rates = farms.map((f) => f.exec?.on_time_bp ?? null).filter((v): v is number => v !== null);
-  return { bp: rates.length >= K_MIN ? median(rates, true) : null, contributors: rates.length };
+const share = (part: number, whole: number): number => toStep(roundDivSigned(10000 * part, whole), RATE_STEP_BP);
+
+const denOf = (e: ExecutionMetrics): number => e.by_status.realisee_dans_les_delais + e.by_status.realisee_hors_delais + e.by_status.non_realisee;
+
+/** Pooled on-time rate (x-impact.org_rate): 10000 * sum(on time) / sum(counted), at the step of 500, from at least 5 distinct owners. */
+function onTimeOf(farms: readonly FarmCell[]): { bp: number | null; contributors: number | null } {
+  const ex = farms.map((f) => f.exec).filter((e): e is ExecutionMetrics => e !== null && denOf(e) > 0);
+  if (ex.length < K_MIN) return { bp: null, contributors: null };
+  const bp = share(ex.reduce((a, e) => a + e.by_status.realisee_dans_les_delais, 0), ex.reduce((a, e) => a + denOf(e), 0));
+  return { bp, contributors: ex.length };
 }
 
+/** `farms` are distinct owners (one cell each). Rates and medians only, each with its own number of contributing owners. */
 export function aggregateExecution(farms: readonly FarmCell[]): ExecutionStats {
   const ex = farms.map((f) => f.exec).filter((e): e is ExecutionMetrics => e !== null);
+  const rate = onTimeOf(farms);
+  const late = ex.map((e) => e.late_mean_tenths).filter((v): v is number => v !== null);
+  const lateM = centralMean(late, true);
+  const total = ex.reduce((a, e) => a + e.total, 0);
+  const graves = ex.map((e) => e.grave).filter((v): v is number => v !== null);
   const by: Record<string, number> = {};
   for (const e of ex) for (const [k, v] of Object.entries(e.by_status)) by[k] = (by[k] ?? 0) + v;
-  const total = ex.reduce((a, e) => a + e.total, 0);
-  const adjusted = ex.reduce((a, e) => a + e.adjusted, 0);
-  const late = ex.map((e) => e.late_mean_tenths).filter((v): v is number => v !== null);
-  const rate = onTimeOf(farms);
+  const shares = ex.length >= K_MIN && total > 0;
   return {
-    total,
-    by_status: by,
     on_time_bp: rate.bp,
     on_time_contributors: rate.contributors,
-    late_mean_tenths: late.length >= K_MIN ? median(late, true) : null,
-    critical_missed: ex.reduce((a, e) => a + e.critical_missed, 0),
-    grave: sumNullable(ex.map((e) => e.grave)),
-    adjusted_bp: total ? roundDivSigned(10000 * adjusted, total) : null,
+    late_mean_tenths: lateM,
+    late_contributors: lateM === null ? null : late.length,
+    share_contributors: shares ? ex.length : null,
+    critical_missed_bp: shares ? share(ex.filter((e) => e.critical_missed > 0).length, ex.length) : null,
+    grave_bp: graves.length >= K_MIN ? share(graves.filter((g) => g > 0).length, graves.length) : null,
+    adjusted_bp: shares ? share(ex.reduce((a, e) => a + e.adjusted, 0), total) : null,
+    by_status_bp: shares ? Object.fromEntries(Object.entries(by).map(([k, v]) => [k, share(v, total)])) : {},
   };
 }
 
@@ -198,7 +224,20 @@ const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   else m.set(k, [v]);
 };
 
-/** The tree of cells: speculation > parcours > observance class (one tree per organisation and period). */
+/** One contribution per owner and cell: an owner of several farms counts once (k is a number of owners). */
+function perOwner(cells: readonly FarmCell[], keepParcours: boolean): FarmCell[] {
+  const m = new Map<string, FarmCell[]>();
+  for (const c of cells) push(m, c.owner_id, c);
+  return [...m.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([, l]) => (l.length === 1 && keepParcours ? l[0] : { ...mergeFarmCells(l), parcours: keepParcours ? l[0].parcours : null }));
+}
+
+/**
+ * The tree of cells: speculation > parcours > observance class (one tree per organisation and period). The three classes ALWAYS exist for a
+ * parcours (an empty one is a masked row like any other): the set of rows never depends on the data, so a row appearing from one night to the
+ * next reveals nothing.
+ */
 function groups(cells: readonly FarmCell[], withClasses: boolean): Group[] {
   const out: Group[] = [];
   const bySpec = new Map<string, FarmCell[]>();
@@ -206,18 +245,17 @@ function groups(cells: readonly FarmCell[], withClasses: boolean): Group[] {
   for (const list of [...bySpec.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, l]) => l)) {
     const { organisation_id, period, speculation } = list[0];
     const specId = idOf({ organisation_id, period, speculation, parcours: null, cls: null });
-    const perFarm = new Map<string, FarmCell[]>();
-    for (const c of list) push(perFarm, c.farm_id, c);
-    out.push({ organisation_id, period, speculation, parcours: null, cls: null, farms: [...perFarm.values()].map(mergeFarmCells), parent: null });
+    out.push({ organisation_id, period, speculation, parcours: null, cls: null, farms: perOwner(list, false), parent: null });
     const byParcours = new Map<string, FarmCell[]>();
     for (const c of list) push(byParcours, c.parcours as string, c);
     for (const [parcours, pl] of [...byParcours.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      out.push({ organisation_id, period, speculation, parcours, cls: null, farms: pl, parent: specId });
+      const owners = perOwner(pl, true);
+      out.push({ organisation_id, period, speculation, parcours, cls: null, farms: owners, parent: specId });
       if (!withClasses) continue;
       const pId = idOf({ organisation_id, period, speculation, parcours, cls: null });
       for (const cls of OBSERVANCE_CLASSES) {
-        const members = pl.filter((c) => c.exec?.on_time_bp != null && observanceClass(c.exec.on_time_bp) === cls);
-        if (members.length) out.push({ organisation_id, period, speculation, parcours, cls, farms: members, parent: pId });
+        const members = owners.filter((c) => c.exec?.on_time_bp != null && observanceClass(c.exec.on_time_bp) === cls);
+        out.push({ organisation_id, period, speculation, parcours, cls, farms: members, parent: pId });
       }
     }
   }
@@ -238,9 +276,9 @@ export function impactRows(cells: readonly FarmCell[]): ImpactRow[] {
   const masked = maskOf(gs);
   return gs.map((g) => {
     const base = { organisation_id: g.organisation_id, period: g.period, speculation: g.speculation, parcours: g.parcours, observance_class: g.cls };
-    if (masked.has(idOf(g))) return { ...base, masked: true, farms: null, indicators: null, on_time_bp: null, on_time_contributors: null };
+    if (masked.has(idOf(g))) return { ...base, masked: true, contributors: null, indicators: null, on_time_bp: null, on_time_contributors: null };
     const t = onTimeOf(g.farms);
-    return { ...base, masked: false, farms: g.farms.length, indicators: aggregateIndicators(g.farms), on_time_bp: t.bp, on_time_contributors: t.bp === null ? null : t.contributors };
+    return { ...base, masked: false, contributors: g.farms.length, indicators: aggregateIndicators(g.farms), on_time_bp: t.bp, on_time_contributors: t.bp === null ? null : t.contributors };
   });
 }
 
@@ -253,6 +291,6 @@ export function executionRows(cells: readonly FarmCell[]): ExecutionRow[] {
   const masked = maskOf(gs);
   return gs.map((g) => {
     const base = { organisation_id: g.organisation_id, period: g.period, speculation: g.speculation, parcours: g.parcours };
-    return masked.has(idOf(g)) ? { ...base, masked: true, farms: null, stats: null } : { ...base, masked: false, farms: g.farms.length, stats: aggregateExecution(g.farms) };
+    return masked.has(idOf(g)) ? { ...base, masked: true, contributors: null, stats: null } : { ...base, masked: false, contributors: g.farms.length, stats: aggregateExecution(g.farms) };
   });
 }

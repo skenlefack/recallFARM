@@ -46,7 +46,7 @@ const { quarterOf } = require('../src/analytics/parcours-impact/periods');
 const { ParcoursImpactContributors1761500000035: M35 } = require('../src/database/migrations/1761500000035-ParcoursImpactContributors');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
-type Row = Record<string, unknown> & { masked: boolean; farms: number | null; indicators: Array<Record<string, unknown>> | null; period: string; parcours: string | null; observance_class: string | null };
+type Row = Record<string, unknown> & { masked: boolean; contributors: number | null; indicators: Array<Record<string, unknown>> | null; period: string; parcours: string | null; observance_class: string | null };
 
 let db: Client;
 let ds: DataSource;
@@ -70,6 +70,8 @@ function mini(): Record<string, unknown> {
 }
 
 async function newOrg(): Promise<string> {
+  // The farms of the earlier tests leave their Structure: a run only works on the current one (the whole file stays fast).
+  await db.query(`UPDATE farms SET organisation_id = NULL WHERE organisation_id IS NOT NULL`);
   return (await one(`INSERT INTO organisations (name) VALUES ($1) RETURNING id`, [`Coop ${randomUUID().slice(0, 6)}`])).id;
 }
 
@@ -179,8 +181,8 @@ describe('SEC-PARC-31 : k >= 5 distinct consenting farms', () => {
     const rs = await rows(org);
     expect(rs.length).toBeGreaterThan(0);
     expect(rs.every((r) => r.masked)).toBe(true);
-    for (const r of rs) expect([r.farms, r.indicators, r.on_time_bp, r.on_time_contributors]).toEqual([null, null, null, null]);
-    for (const r of await rows(org, 'parcours_execution_stats')) expect([r.masked, r.farms, r.stats]).toEqual([true, null, null]);
+    for (const r of rs) expect([r.contributors, r.indicators, r.on_time_bp, r.on_time_contributors]).toEqual([null, null, null, null]);
+    for (const r of await rows(org, 'parcours_execution_stats')) expect([r.masked, r.contributors, r.stats]).toEqual([true, null, null]);
   });
 
   it('5 farms of which 1 without consent: masked (4 consenting farms)', async () => {
@@ -190,7 +192,7 @@ describe('SEC-PARC-31 : k >= 5 distinct consenting farms', () => {
     await svc.run();
     const c = cell(await rows(org), 'mini')!;
     expect(c.masked).toBe(true);
-    expect(c.farms).toBeNull();
+    expect(c.contributors).toBeNull();
   });
 
   it('5 consenting farms: published, with contributors, a median per value and the margin as a Money', async () => {
@@ -199,7 +201,7 @@ describe('SEC-PARC-31 : k >= 5 distinct consenting farms', () => {
     await svc.run();
     const c = cell(await rows(org), 'mini')!;
     expect(c.masked).toBe(false);
-    expect(c.farms).toBe(5);
+    expect(c.contributors).toBe(5);
     const mort = c.indicators!.find((i) => i.kpi === 'mortalite_cumulee')!;
     expect(mort).toMatchObject({ contributors: 5, now: 4, target: 5, kind: 'nombre', direction: 'max', gap: 'atteint' });
     const marge = c.indicators!.find((i) => i.kpi === 'marge_par_sujet')!;
@@ -207,17 +209,17 @@ describe('SEC-PARC-31 : k >= 5 distinct consenting farms', () => {
     expect(marge).toMatchObject({ kind: 'montant', contributors: 5, now: { amount_minor: 7000, currency: 'XAF' }, before: null, target: null });
     expect(Number.isInteger((marge.now as { amount_minor: number }).amount_minor)).toBe(true);
     const ex = (await rows(org, 'parcours_execution_stats')).find((r) => r.parcours === 'mini' && r.period === PERIOD);
-    expect(ex).toMatchObject({ masked: false, farms: 5 });
+    expect(ex).toMatchObject({ masked: false, contributors: 5 });
   });
 
   it('the CHECK of the table refuses a published row under 5 farms and a rate without 5 contributors', async () => {
     const org = await newOrg();
-    await expect(db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms) VALUES ($1, $2, '2026-Q1', 'volaille', false, 4)`, [randomUUID(), org])).rejects.toThrow(/k_chk/);
+    await expect(db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors) VALUES ($1, $2, '2026-Q1', 'volaille', false, 4)`, [randomUUID(), org])).rejects.toThrow(/k_chk/);
     await expect(
-      db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms, indicators, on_time_bp, on_time_contributors) VALUES ($1, $2, '2026-Q1', 'volaille', false, 9, '[]', 9000, 4)`, [randomUUID(), org]),
+      db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors, indicators, on_time_bp, on_time_contributors) VALUES ($1, $2, '2026-Q1', 'volaille', false, 9, '[]', 9000, 4)`, [randomUUID(), org]),
     ).rejects.toThrow(/on_time_k_chk/);
     await expect(
-      db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms, indicators, on_time_bp) VALUES ($1, $2, '2026-Q1', 'volaille', false, 9, '[]', 9000)`, [randomUUID(), org]),
+      db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors, indicators, on_time_bp) VALUES ($1, $2, '2026-Q1', 'volaille', false, 9, '[]', 9000)`, [randomUUID(), org]),
     ).rejects.toThrow(/on_time_k_chk/);
   });
 });
@@ -272,7 +274,7 @@ describe('F6 : a value known by fewer than 5 farms is masked inside a published 
     await svc.run();
     const c = cell(await rows(org), 'mini')!;
     expect(c.masked).toBe(false);
-    expect(c.farms).toBe(6);
+    expect(c.contributors).toBe(6);
     expect(c.indicators!.find((i) => i.kpi === 'mortalite_cumulee')).toMatchObject({ contributors: 6 });
     expect(c.indicators!.find((i) => i.kpi === 'marge_par_sujet')).toEqual({ kpi: 'marge_par_sujet', kind: 'montant', direction: 'min', contributors: null, before: null, now: null, target: null, evolution: 'inconnu' });
   });
@@ -293,7 +295,7 @@ describe('complementary suppression : a masked cell is not total minus the publi
     await farmers(org, 3, { diligent: false });
     await svc.run();
     const rs = await rows(org);
-    expect(cell(rs, 'mini')).toMatchObject({ masked: false, farms: 10 });
+    expect(cell(rs, 'mini')).toMatchObject({ masked: false, contributors: 10 });
     expect(cell(rs, 'mini', 'faible')!.masked).toBe(true);
     // forte has 7 farms, but faible = total - forte = 3 would be public if forte stayed published
     expect(cell(rs, 'mini', 'forte')!.masked).toBe(true);
@@ -305,9 +307,9 @@ describe('complementary suppression : a masked cell is not total minus the publi
     await farmers(org, 7, { diligent: false });
     await svc.run();
     const rs = await rows(org);
-    expect(cell(rs, 'mini')).toMatchObject({ masked: false, farms: 14 });
-    expect(cell(rs, 'mini', 'forte')).toMatchObject({ masked: false, farms: 7 });
-    expect(cell(rs, 'mini', 'faible')).toMatchObject({ masked: false, farms: 7 });
+    expect(cell(rs, 'mini')).toMatchObject({ masked: false, contributors: 14 });
+    expect(cell(rs, 'mini', 'forte')).toMatchObject({ masked: false, contributors: 7 });
+    expect(cell(rs, 'mini', 'faible')).toMatchObject({ masked: false, contributors: 7 });
   });
 
   it('two runs that differ by one farm never expose that farm: the stored state of each run is a valid k-anonymous state on its own', async () => {
@@ -318,25 +320,142 @@ describe('complementary suppression : a masked cell is not total minus the publi
     await withdraw(fs[0].user, org);
     await svc.run();
     const b = cell(await rows(org), 'mini')!;
-    expect([a.masked, a.farms]).toEqual([false, 6]);
-    expect([b.masked, b.farms]).toEqual([false, 5]);
+    expect([a.masked, a.contributors]).toEqual([false, 6]);
+    expect([b.masked, b.contributors]).toEqual([false, 5]);
     await withdraw(fs[1].user, org);
     await svc.run();
     const c = cell(await rows(org), 'mini')!;
-    expect([c.masked, c.farms, c.indicators]).toEqual([true, null, null]);
+    expect([c.masked, c.contributors, c.indicators]).toEqual([true, null, null]);
     // across all stored rows, no published row exists below 5 farms (the CHECK also holds it)
-    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_snapshots WHERE NOT masked AND farms < 5`)).n).toBe(0);
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_snapshots WHERE NOT masked AND contributors < 5`)).n).toBe(0);
   });
 
-  it('on the whole table: a masked class always has a masked sibling or a masked total', async () => {
+  it('on the whole table: every parcours with a published total has its 3 classes (masked or not), whatever the data', async () => {
     const rs: Row[] = (await db.query(`SELECT * FROM parcours_impact_snapshots`)).rows;
     const key = (r: Row) => `${r.organisation_id}|${r.period}|${r.speculation}|${r.parcours}`;
-    const groups = new Map<string, Row[]>();
-    for (const r of rs) if (r.observance_class !== null) groups.set(key(r), [...(groups.get(key(r)) ?? []), r]);
-    for (const [k, classes] of groups) {
-      const total = rs.find((r) => key(r) === k && r.observance_class === null)!;
-      const masked = classes.filter((c) => c.masked).length;
-      if (!total.masked && classes.length > 1) expect({ k, masked }).not.toEqual({ k, masked: 1 });
+    const byKey = new Map<string, Row[]>();
+    for (const r of rs) if (r.parcours !== null) byKey.set(key(r), [...(byKey.get(key(r)) ?? []), r]);
+    for (const [k, list] of byKey) {
+      expect({ k, classes: list.filter((r) => r.observance_class !== null).map((r) => r.observance_class).sort() }).toEqual({ k, classes: ['faible', 'forte', 'moyenne'] });
+    }
+  });
+
+  it('T1 (e2e) : a farm that joins the next night does not add or remove any row', async () => {
+    const org = await newOrg();
+    await farmers(org, 5, { diligent: true });
+    await farmers(org, 5, { diligent: false });
+    await svc.run();
+    const shape = async () => (await rows(org)).map((r) => `${r.period}|${r.parcours}|${r.observance_class}`).sort();
+    const night0 = await shape();
+    await farmer(org, { diligent: true });
+    await svc.run();
+    expect(await shape()).toEqual(night0);
+  });
+
+  it('T3 (e2e) : the execution rows hold no absolute sum, only rates at the step of 500 and counts of owners', async () => {
+    const org = await newOrg();
+    await farmers(org, 6, { diligent: false });
+    await svc.run();
+    const ex = (await rows(org, 'parcours_execution_stats')).find((r) => r.parcours === 'mini' && r.masked === false);
+    expect(ex).toBeDefined();
+    const stats = ex!.stats as Record<string, unknown>;
+    for (const k of ['total', 'by_status', 'critical_missed', 'grave', 'adjusted']) expect(Object.keys(stats)).not.toContain(k);
+    for (const k of ['on_time_bp', 'critical_missed_bp', 'grave_bp', 'adjusted_bp']) if (stats[k] !== null) expect((stats[k] as number) % 500).toBe(0);
+    for (const v of Object.values(stats.by_status_bp as Record<string, number>)) expect(v % 500).toBe(0);
+    expect(stats.share_contributors).toBe(6);
+  });
+});
+
+describe('k counts distinct OWNERS and honours the refusal of the measure (SEC-PARC-31 bis, SEC-PARC-33)', () => {
+  it('5 farms of 4 owners: masked; the fifth owner makes it published and counts once', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 4);
+    // a second farm (with its own closed cycle) owned by the first owner: 5 farms, 4 owners
+    const owner = fs[0].user;
+    const farm2 = (await one(`INSERT INTO farms (id, owner_id, name, organisation_id, speculations, country, currency) VALUES ($1, $2, 'Ferme 2', $3, ARRAY['volaille'], 'CM', 'XAF') RETURNING id`, [randomUUID(), owner, org])).id;
+    const batch = (await one(`INSERT INTO batches (id, farm_id, code, name, species, initial_count, current_count, mortality_total, start_date, status) VALUES ($1, $2, 'B2', 'Bande', 'poulet', 100, 96, 4, $3, 'clos') RETURNING id`, [randomUUID(), farm2, START])).id;
+    await db.query(
+      `INSERT INTO parcours_enrollments (id, farm_id, subject_type, subject_id, version_id, stamp, start_date, status, closed_on, close_reason) VALUES ($1, $2, 'batch', $3, $4, 'global:mini@1.0.0', $5, 'clos', $6, 'lot_vendu')`,
+      [randomUUID(), farm2, batch, versionId, START, CLOSED],
+    );
+    await svc.run();
+    expect(cell(await rows(org), 'mini')).toMatchObject({ masked: true, contributors: null });
+    await farmer(org);
+    await svc.run();
+    expect(cell(await rows(org), 'mini')).toMatchObject({ masked: false, contributors: 5 });
+  });
+
+  it('an owner who refused the measure (analytics_opt_out) is excluded from every aggregate', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 5);
+    await svc.run();
+    expect(cell(await rows(org), 'mini')).toMatchObject({ masked: false, contributors: 5 });
+    await db.query(`UPDATE users SET analytics_opt_out = true WHERE id = $1`, [fs[0].user]);
+    await svc.run();
+    expect(cell(await rows(org), 'mini')).toMatchObject({ masked: true, contributors: null });
+    await db.query(`UPDATE users SET analytics_opt_out = false WHERE id = $1`, [fs[0].user]);
+  });
+
+  it('T4 (e2e) : the published margin is not the margin of any single farm', async () => {
+    const org = await newOrg();
+    await farmers(org, 5, (i) => ({ sale: [400000, 500000, 600000, 90000000, 99000000][i], expense: 300000 }));
+    await svc.run();
+    const m = cell(await rows(org), 'mini')!.indicators!.find((i) => i.kpi === 'marge_par_sujet')!;
+    // per-subject margins: 1000, 2000, 3000, 897000, 987000 ; 3 central values 2000, 3000, 897000 -> 300667
+    expect((m.now as { amount_minor: number }).amount_minor).toBe(300667);
+  });
+});
+
+describe('failure of one Structure, stale passes, scheduler without Redis', () => {
+  it('a Structure whose calculation fails loses its rows, the others are written, the failure is counted', async () => {
+    const good = await newOrg();
+    const bad = await newOrg();
+    await farmers(good, 5);
+    await farmers(bad, 5);
+    await svc.run();
+    expect((await rows(bad)).length).toBeGreaterThan(0);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const spy = jest.spyOn(svc as any, 'cellsOf');
+    const real = spy.getMockImplementation();
+    spy.mockImplementation(async (...args: unknown[]) => {
+      if ((args[0] as Array<{ organisation_id: string }>)[0].organisation_id === bad) throw new Error('boom');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return Object.getPrototypeOf(svc).cellsOf.apply(svc, args);
+    });
+    try {
+      const r = await svc.run();
+      expect(r.failed_organisations).toBe(1);
+    } finally {
+      spy.mockRestore();
+      void real;
+    }
+    expect(await rows(bad)).toEqual([]);
+    expect(await rows(bad, 'parcours_execution_stats')).toEqual([]);
+    expect(cell(await rows(good), 'mini')).toMatchObject({ masked: false, contributors: 5 });
+  });
+
+  it('a pass that started before the last change of the rows does not overwrite them', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 6);
+    await svc.run();
+    const before = cell(await rows(org), 'mini')!;
+    expect(before.contributors).toBe(6);
+    await db.query(`UPDATE parcours_impact_snapshots SET computed_at = now() + interval '1 hour' WHERE organisation_id = $1`, [org]);
+    await withdraw(fs[0].user, org);
+    await svc.run();
+    expect(cell(await rows(org), 'mini')!.contributors).toBe(6); // the "newer" state is kept, the older pass writes nothing
+  });
+
+  it('the scheduler computes nothing without the Redis lock', async () => {
+    const sched = app.get(ParcoursImpactScheduler, { strict: false });
+    expect(await sched.tick()).toBeNull();
+    process.env.SCHEDULER_ENABLED = 'true';
+    reloadConfig();
+    try {
+      expect(await sched.tick()).toBeNull(); // memory backend: refused
+    } finally {
+      process.env.SCHEDULER_ENABLED = 'false';
+      reloadConfig();
     }
   });
 });
@@ -379,20 +498,6 @@ describe('idempotence', () => {
     expect((await db.query(`SELECT * FROM parcours_impact_snapshots WHERE organisation_id = $1 ORDER BY id`, [org])).rows).toEqual(first.rows);
     expect((await db.query(`SELECT * FROM parcours_execution_stats WHERE organisation_id = $1 ORDER BY id`, [org])).rows).toEqual(firstExec.rows);
     expect(first.rows.length).toBeGreaterThan(0);
-  });
-
-  it('the scheduler is a no-op when SCHEDULER_ENABLED is false, and runs the job otherwise', async () => {
-    const sched = app.get(ParcoursImpactScheduler, { strict: false });
-    expect(await sched.tick()).toBeNull();
-    process.env.SCHEDULER_ENABLED = 'true';
-    reloadConfig();
-    try {
-      const r = await sched.tick();
-      expect(r).toMatchObject({ organisations: expect.any(Number) });
-    } finally {
-      process.env.SCHEDULER_ENABLED = 'false';
-      reloadConfig();
-    }
   });
 });
 

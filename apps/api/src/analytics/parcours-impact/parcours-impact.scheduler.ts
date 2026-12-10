@@ -17,6 +17,11 @@ export class ParcoursImpactScheduler {
   @Cron('40 3 * * *', { name: 'parcours-impact-snapshots' })
   async tick(): Promise<RunSummary | null> {
     if (!config().schedulerEnabled) return null;
+    // Without Redis the lock is per process: two instances would compute at once, so nothing is computed (ADR-013).
+    if (this.kv.backend !== 'redis') {
+      this.logger.warn(JSON.stringify({ event: 'parcours_impact_skipped', reason: 'no_redis_lock' }));
+      return null;
+    }
     try {
       return (await this.kv.withLock('scheduler:parcours-impact', 30 * 60_000, () => this.impact.run())) ?? null;
     } catch (e) {

@@ -264,15 +264,15 @@ describe('synchronisation, k-anonymity and constraints', () => {
     await db.query(`INSERT INTO reminders (id, farm_id, source_type, source_id, due_date) VALUES ($1, $2, 'parcours_task', $3, '2026-12-20')`, [randomUUID(), farmId, enr]);
   });
   it.each([
-    ['impact', `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
-    ['execution', `INSERT INTO parcours_execution_stats (id, organisation_id, period, speculation, masked, farms) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
+    ['impact', `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
+    ['execution', `INSERT INTO parcours_execution_stats (id, organisation_id, period, speculation, masked, contributors) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
   ])('k >= 5 on the %s aggregate: 4 farms refused, 5 accepted, a masked row carries no value', async (_n, sql) => {
     await refused(sql, [randomUUID(), orgId, 4], /_k_chk/);
     await refused(sql, [randomUUID(), orgId, null], /_k_chk/);
     await db.query(sql.replace('volaille', `v_${randomUUID().slice(0, 6)}`), [randomUUID(), orgId, 5]);
   });
   it('a masked impact row with a value is refused; a masked empty row is accepted', async () => {
-    await refused(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms, on_time_bp) VALUES ($1, $2, '2026-S2', 'chien', true, 7, 5000)`, [randomUUID(), orgId], /_k_chk/);
+    await refused(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors, on_time_bp) VALUES ($1, $2, '2026-S2', 'chien', true, 7, 5000)`, [randomUUID(), orgId], /_k_chk/);
     await db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked) VALUES ($1, $2, '2026-S2', 'chien', true)`, [randomUUID(), orgId]);
   });
   it('an expert attestation cannot be verified by its beneficiary, and a platform one has no Structure', async () => {

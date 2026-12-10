@@ -20,6 +20,8 @@ export interface FarmIndicator {
 /** What one consenting farm contributes to a (period, speculation, parcours) cell. Lives in memory during the night, never stored. */
 export interface FarmCell {
   farm_id: string;
+  /** The person who owns the farm and gave the consent: the unit of k-anonymity. */
+  owner_id: string;
   organisation_id: string;
   period: string;
   speculation: string;
@@ -67,6 +69,7 @@ export interface SpeculationCatalog {
 
 export interface FarmInput {
   farm_id: string;
+  owner_id: string;
   organisation_id: string;
   currency: string;
   utc_offset_minutes: number;
