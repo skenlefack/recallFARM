@@ -691,8 +691,8 @@
     },
     {
       "code": "controle_delai_attente",
-      "phase": "finition",
-      "day": 42,
+      "day_param": "age_vente_j",
+      "day_param_offset": -3,
       "window": {
         "before_days": 2,
         "after_days": 0
@@ -715,17 +715,14 @@
       "field_sources": {
         "window": [
           "estimation_redacteur"
-        ],
-        "day": [
-          "conversion_mp07"
         ]
       },
       "a_valider": true
     },
     {
       "code": "jeune_avant_vente",
-      "phase": "finition",
-      "day": 44,
+      "day_param": "age_vente_j",
+      "day_param_offset": -1,
       "category": "alimentation",
       "reminder": {
         "enabled": false
@@ -737,11 +734,6 @@
       "sources": [
         "estimation_redacteur"
       ],
-      "field_sources": {
-        "day": [
-          "conversion_mp07"
-        ]
-      },
       "a_valider": true
     },
     {
@@ -1240,7 +1232,7 @@
       "default": 5,
       "min": 2,
       "max": 10,
-      "step": 0.5,
+      "step": 500,
       "adjustable": true,
       "unit": "%",
       "label_key": "param.mortalite_cible_pct",

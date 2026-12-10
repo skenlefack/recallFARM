@@ -144,13 +144,20 @@ describe('fidelite des parcours aux contenus (revue C3)', () => {
     expect(JSON.stringify({ ...d, sources: [] })).toContain('"conversion_mp07"');
   });
 
-  it('poulet de chair : controle du delai d attente a vente - 3 (-2/+0), jeune a vente - 1 (sans tolerance), lavage -7/+3', () => {
+  it('poulet de chair : controle du delai d attente a age_vente_j - 3 (-2/+0), jeune a age_vente_j - 1 (sans tolerance), lavage -7/+3', () => {
     const d = doc('volaille_chair_45j');
-    const sale = param(d, 'age_vente_j').default as number;
     const ctrl = el(d, 'tasks', 'controle_delai_attente');
-    expect([ctrl.day, ctrl.window, ctrl.field_sources.day]).toEqual([sale - 3, { before_days: 2, after_days: 0 }, ['conversion_mp07']]);
+    expect([ctrl.day_param, ctrl.day_param_offset, ctrl.window, ctrl.field_sources?.day_param]).toEqual(['age_vente_j', -3, { before_days: 2, after_days: 0 }, undefined]);
     const fast = el(d, 'tasks', 'jeune_avant_vente');
-    expect([fast.day, fast.window, fast.field_sources.day]).toEqual([sale - 1, undefined, ['conversion_mp07']]);
+    expect([fast.day_param, fast.day_param_offset, fast.window]).toEqual(['age_vente_j', -1, undefined]);
+    // Q-PARC-MP07-03 levee : le controle suit la vente ajustee (vente a 35 -> controle a 32, avant la vente).
+    for (const age of [35, 45]) {
+      const adj = applyFarmAdjustments(d, { currency: 'XAF', start_date: '2027-01-04' }, [{ id: 'a1', type: 'param', code: 'age_vente_j', value: age, at: '2027-01-04T08:00:00Z' }]) as { values: Record<string, unknown>; accepted: string[] };
+      expect(adj.accepted).toEqual(['a1']);
+      const g = generateTasks(d, { start_date: '2027-01-04', start_day: -21 }, adj as never, [], { today: '2027-01-04', optional_statuses: [] }) as { occurrences: Array<{ code: string; day: number }> };
+      const dayOf = (c: string) => g.occurrences.find((o) => o.code === c)!.day;
+      expect([dayOf('controle_delai_attente'), dayOf('jeune_avant_vente'), dayOf('vente')]).toEqual([age - 3, age - 1, age]);
+    }
     expect(el(d, 'tasks', 'lavage_desinfection').window).toEqual({ before_days: 7, after_days: 3 });
     // Pertes prevues : hypothese du contenu (estimation), bornes de conversion.
     expect([param(d, 'mortalite_cible_pct').sources, param(d, 'mortalite_cible_pct').field_sources]).toEqual([['estimation_redacteur'], { min: ['conversion_mp07'], max: ['conversion_mp07'] }]);

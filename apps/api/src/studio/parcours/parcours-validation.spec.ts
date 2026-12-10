@@ -534,3 +534,27 @@ describe('parcours enfants (jalons, ADR-023 point 12)', () => {
     expect(codes(withChild('naissance'), { knownParcours: new Set(['autre']) })).toEqual(['parcours_enfant_inconnu']);
   });
 });
+
+describe('day_param_offset (jour relatif a un parametre, ENGINES §9.2) : bornes n et n + 1', () => {
+  // Parametre jour_p 10..18 ; tache en phase ph1 (0..19) : [10 + o, 18 + o] doit tenir dans la phase.
+  const at = (offset: number, phase = true) =>
+    withDoc((d) => {
+      d.params.push({ code: 'jour_p', type: 'integer', default: 12, min: 10, max: 18, adjustable: true, label_key: 'p.prix', sources: ['src_a'] });
+      d.tasks[0] = { code: 't1', ...(phase ? { phase: 'ph1' } : {}), day_param: 'jour_p', day_param_offset: offset, category: 'suivi', label_key: 'p.t1', sources: ['src_a'] };
+    });
+  const pairs = (d: Obj) => run(d).errors.map((e) => [e.path, e.code]);
+  it('phase ph1 (0..19) : -10 et +1 acceptes ; -11 sort du parcours, +2 sort de la phase', () => {
+    expect(pairs(at(-10))).toEqual([]);
+    expect(pairs(at(1))).toEqual([]);
+    expect(pairs(at(-11))).toEqual([['tasks[0].day_param', 'task_day_param_invalid']]);
+    expect(pairs(at(2))).toEqual([['tasks[0].day_param', 'task_day_outside_phase']]);
+  });
+  it('sans phase, dans le parcours (0..39) : +21 accepte, +22 refuse', () => {
+    expect(pairs(at(21, false))).toEqual([]);
+    expect(pairs(at(22, false))).toEqual([['tasks[0].day_param', 'task_day_param_invalid']]);
+  });
+  it('sans day_param : refuse (schema et moteur)', () => {
+    const d = withDoc((x) => (x.tasks[0].day_param_offset = -1));
+    expect(run(d).errors.map((e) => e.code)).toEqual(expect.arrayContaining(['schema', 'task_schedule']));
+  });
+});
