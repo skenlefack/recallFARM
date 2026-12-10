@@ -139,14 +139,17 @@ function analyse(doc) {
     }
     const has = (k) => t[k] !== undefined && t[k] !== null;
     const kinds = ['day', 'day_param', 'every_days'].filter(has);
-    if (kinds.length !== 1 || (!has('every_days') && (has('from_day') || has('to_day')))) e(at, 'task_schedule');
+    if (kinds.length !== 1 || (!has('every_days') && (has('from_day') || has('to_day'))) || (has('day_param_offset') && !has('day_param'))) e(at, 'task_schedule');
     else if (has('day')) {
       if (!isInt(t.day) || t.day < first || t.day > last) e(`${at}.day`, 'task_day_invalid');
       else if (phase && (t.day < phase.from || t.day > phase.to)) e(`${at}.day`, 'task_day_outside_phase');
     } else if (has('day_param')) {
+      // MP03 : jour = valeur du parametre + day_param_offset (entier, defaut 0) ; toute valeur admise du parametre doit
+      // donner un jour du parcours (et de la phase).
       const p = info.params.get(t.day_param);
-      if (!p || p.type !== 'integer' || p.min < first || p.max > last) e(`${at}.day_param`, 'task_day_param_invalid');
-      else if (phase && (p.min < phase.from || p.max > phase.to)) e(`${at}.day_param`, 'task_day_outside_phase');
+      const off = has('day_param_offset') ? t.day_param_offset : 0;
+      if (!p || p.type !== 'integer' || !isInt(off) || p.min + off < first || p.max + off > last) e(`${at}.day_param`, 'task_day_param_invalid');
+      else if (phase && (p.min + off < phase.from || p.max + off > phase.to)) e(`${at}.day_param`, 'task_day_outside_phase');
     } else {
       if (!isInt(t.every_days) || t.every_days < 1 || t.every_days > 365) e(`${at}.every_days`, 'task_every_invalid');
       const from = has('from_day') ? t.from_day : phase ? phase.from : first;
@@ -172,7 +175,11 @@ function analyse(doc) {
     if (info.codes.has(s.code)) return e(`${at}.code`, 'step_duplicate');
     info.codes.add(s.code);
     if (!isStr(s.disease) || !SNAKE.test(s.disease)) e(`${at}.disease`, 'step_disease_invalid');
-    if (!isInt(s.offset_days) || s.offset_days < first || s.offset_days > last) e(`${at}.offset_days`, 'step_offset_invalid');
+    const sHas = (k) => s[k] !== undefined && s[k] !== null;
+    if (sHas('day_param')) {
+      const sp = info.params.get(s.day_param); const soff = sHas('day_param_offset') ? s.day_param_offset : 0;
+      if (sHas('offset_days') || !sp || sp.type !== 'integer' || !isInt(soff) || sp.min + soff < first || sp.max + soff > last) e(`${at}.day_param`, 'step_day_param_invalid');
+    } else if (sHas('day_param_offset') || !isInt(s.offset_days) || s.offset_days < first || s.offset_days > last) e(`${at}.offset_days`, 'step_offset_invalid');
     if (s.window !== undefined && s.window !== null && !(isObj(s.window) && isInt(s.window.before_days) && isInt(s.window.after_days) && s.window.before_days >= 0 && s.window.after_days >= 0 && s.window.before_days <= 365 && s.window.after_days <= 365)) e(`${at}.window`, 'step_window_invalid');
   });
 
@@ -362,7 +369,7 @@ export function resolveParcours(globalDoc, overlay) {
         // (deja appliquee par §1), jamais sous `libre` ou sans politique.
         if (own(g, 'disease') && r.disease !== g.disease) { restore(r, g, 'disease'); rejected.push({ property: `${list}.${g.code}.disease`, reason: 'desserrement' }); }
         if (isInt(g.every_days) && !(isInt(r.every_days) && r.every_days <= g.every_days)) { restore(r, g, 'every_days'); rejected.push({ property: `${list}.${g.code}.every_days`, reason: 'desserrement' }); }
-        for (const f of ['day', 'day_param', 'offset_days', 'from_day', 'to_day']) {
+        for (const f of ['day', 'day_param', 'day_param_offset', 'offset_days', 'from_day', 'to_day']) {
           if (canon(r[f]) === canon(g[f])) continue;
           const pf = own(ov, `${list}.${f}`) ? ov[`${list}.${f}`] : pol(f);
           if (isObj(pf) && pf.policy === 'bornee') continue;
@@ -689,6 +696,7 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   // hors 1..365 ou des bornes non entieres ne generent rien (jamais de boucle infinie).
   const range = (from, to, every) => { const r = []; if (!isInt(from) || !isInt(to) || !isInt(every) || every < 1 || every > 365) return r; for (let d = from; d <= to; d += every) r.push(d); return r; };
   // Valeur d'un parametre de jour : entier dans [min, max] du parametre, sinon le defaut du parcours.
+  const stepDay = (s) => (s.day_param ? dayParam(s.day_param) + (isInt(s.day_param_offset) ? s.day_param_offset : 0) : s.offset_days);
   const dayParam = (code) => { const p = doc.params.find((x) => x.code === code); const v = a.values?.[code]; return isInt(v) && v >= p.min && v <= p.max ? v : p.default; };
   const reminderOf = (t, critical) => {
     if (a.reminders_off.includes(t.code) && !critical) return 'aucun';
@@ -698,13 +706,13 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   try {
     for (const t of doc.tasks ?? []) {
       const ph = t.phase ? doc.phases.find((p) => p.code === t.phase) : null;
-      const days = isInt(t.day) ? [t.day] : t.day_param ? [dayParam(t.day_param)]
+      const days = isInt(t.day) ? [t.day] : t.day_param ? [dayParam(t.day_param) + (isInt(t.day_param_offset) ? t.day_param_offset : 0)]
         : range(t.from_day ?? (ph ? ph.from_day : -(doc.lead_days ?? 0)), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
       const critical = t.critical === true;
       push(t, 'tache', days, t.window, { late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null, critical, category: t.category, reminder: reminderOf(t, critical),
         ajuste: a.adjusted.tasks.includes(t.code) || a.reminders_off.includes(t.code) || (t.day_param !== undefined && a.adjusted.params.includes(t.day_param)) });
     }
-    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false || mandatory.has(s.disease), category: 'sante', reminder: 'protocole', ajuste: false });
+    for (const s of doc.health_steps ?? []) push(s, 'soin', [stepDay(s)], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false || mandatory.has(s.disease), category: 'sante', reminder: 'protocole', ajuste: false });
     for (const t of Array.isArray(a.personal_tasks) ? a.personal_tasks : []) {
       if (!isObj(t) || !isStr(t.code) || !PERSO.test(t.code)) continue; // tache personnelle forgee : ignoree
       const days = isInt(t.day) ? [t.day] : range(t.from_day, t.to_day, t.every_days);
@@ -824,7 +832,7 @@ export function remapEntries(oldDoc, newDoc, enr, adjOld, adjNew, entries, switc
 }
 
 // ---- §9.7 Protocole sanitaire pour le moteur de rappels (§2) ----------------------------------------------------------
-export function healthProtocol(doc, diseases, closedSteps) {
+export function healthProtocol(doc, diseases, closedSteps, values) {
   if (!valid(doc)) return { ok: false, error: 'invalid_parcours' };
   const known = Array.isArray(diseases) ? new Set(diseases) : null;
   const steps = []; const ignored = [];
@@ -833,7 +841,10 @@ export function healthProtocol(doc, diseases, closedSteps) {
     // D-17 P-14 : etape dont l'occurrence etait close avant un deplacement de la date (start_frozen) : le moteur de rappels
     // ne la recalcule pas avec la nouvelle date de reference.
     if (Array.isArray(closedSteps) && closedSteps.includes(s.code)) { ignored.push({ step: s.code, reason: 'close' }); continue; }
-    const st = { code: s.code, disease: s.disease, offset_days: s.offset_days };
+    // MP03 : etape suivant un parametre : jour = valeur ajustee (entier dans [min, max], sinon defaut) + day_param_offset.
+    let od = s.offset_days;
+    if (s.day_param) { const pp = doc.params.find((x) => x.code === s.day_param); const v = isObj(values) ? values[s.day_param] : undefined; od = (isInt(v) && v >= pp.min && v <= pp.max ? v : pp.default) + (isInt(s.day_param_offset) ? s.day_param_offset : 0); }
+    const st = { code: s.code, disease: s.disease, offset_days: od };
     for (const k of ['route', 'withdrawal_meat_days', 'withdrawal_eggs_days', 'withdrawal_milk_days']) if (s[k] !== undefined) st[k] = s[k];
     steps.push(st);
   }

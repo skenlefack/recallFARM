@@ -473,6 +473,11 @@
                 "required": [
                   "to_day"
                 ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
               }
             ]
           }
@@ -521,6 +526,11 @@
                 "required": [
                   "day_param"
                 ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
               }
             ]
           }
@@ -541,6 +551,13 @@
         "day_param": {
           "$ref": "#/$defs/snake",
           "description": "Tache ponctuelle dont le jour est un parametre integer du parcours (ex. age de vente ajustable) ; recalculee quand la ferme l'ajuste."
+        },
+        "day_param_offset": {
+          "type": "integer",
+          "minimum": -3649,
+          "maximum": 3649,
+          "default": 0,
+          "description": "Ecart ajoute a la valeur du parametre `day_param` (ex. controle du delai d'attente = jour de vente - 3) : jour = valeur ajustee + ecart ; toute valeur admise du parametre doit donner un jour du parcours (ENGINES.md §9.2, §9.6). Seulement avec `day_param`."
         },
         "every_days": {
           "type": "integer",
@@ -606,7 +623,6 @@
       "required": [
         "code",
         "disease",
-        "offset_days",
         "label_key",
         "sources"
       ],
@@ -622,6 +638,17 @@
         "offset_days": {
           "$ref": "#/$defs/day",
           "description": "Jour du parcours de l'acte (rappel du moteur §2, reference = jour 0)."
+        },
+        "day_param": {
+          "$ref": "#/$defs/snake",
+          "description": "Etape dont le jour suit un parametre integer du parcours (ex. traitement avant la vente) ; exclusif de offset_days."
+        },
+        "day_param_offset": {
+          "type": "integer",
+          "minimum": -3649,
+          "maximum": 3649,
+          "default": 0,
+          "description": "Ecart ajoute a la valeur du parametre `day_param` (ex. controle du delai d'attente = jour de vente - 3) : jour = valeur ajustee + ecart ; toute valeur admise du parametre doit donner un jour du parcours (ENGINES.md §9.2, §9.6). Seulement avec `day_param`."
         },
         "window": {
           "$ref": "#/$defs/window"
@@ -678,7 +705,38 @@
           "maximum": 365
         }
       },
-      "description": "Etape sanitaire propre au parcours : toujours sanitaire, rappels par le moteur §2 (jamais par la politique de suivi), fenetre non ajustable par la ferme."
+      "description": "Etape sanitaire propre au parcours : toujours sanitaire, rappels par le moteur §2 (jamais par la politique de suivi), fenetre non ajustable par la ferme.",
+      "oneOf": [
+        {
+          "required": [
+            "offset_days"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "day_param"
+                ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "day_param"
+          ],
+          "not": {
+            "required": [
+              "offset_days"
+            ]
+          }
+        }
+      ]
     },
     "feeding": {
       "type": "object",
