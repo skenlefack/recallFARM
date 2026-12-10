@@ -313,7 +313,7 @@ const doc = {
   'x-sync': {
     entities: {
       parcours_enrollments: { schema: 'EnrollmentView', push: true, pull: true, derived: ['effective_start_date', 'upgrade_offer', 'first_realisation_at', 'stamp'], indexes: ['(farm_id, sync_version)', '(subject_type, subject_id) WHERE deleted_at IS NULL', '(farm_id, status) WHERE deleted_at IS NULL', '(version_id)'] },
-      parcours_adjustments: { schema: 'AdjustmentView', push: true, pull: true, append_only: true, derived: ['outcome', 'reason', 'received_at'], indexes: ['(enrollment_id, at)', '(farm_id, sync_version)'] },
+      parcours_adjustments: { schema: 'AdjustmentView', push: true, pull: true, append_only: true, derived: ['outcome', 'reason', 'received_at'], indexes: ['(enrollment_id, at, id)', '(farm_id, sync_version)'], order: 'canonicalJournal : at normalise puis id (ENGINES.md §9.4, Q-PARC-MS01-02)' },
       parcours_task_logs: { schema: 'TaskLogRow', push: true, pull: true, key: 'id = UUID v5 de (enrollment_id, log_date) (x-task-log) ; UNIQUE (enrollment_id, log_date)', merge: 'union des entrees par id d entree ; une entree n est jamais remplacee ni supprimee ; le moteur lit toutes les entrees de toutes les lignes du lot (B4)', indexes: ['(farm_id, sync_version)', 'UNIQUE (enrollment_id, log_date)'] },
       farm_baselines: { schema: 'BaselineView', push: true, pull: true, indexes: ['(farm_id, speculation) WHERE deleted_at IS NULL', '(farm_id, sync_version)'] },
     },

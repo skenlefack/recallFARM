@@ -32,7 +32,7 @@ const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ??
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
   assert.equal(V.version, 2);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap', 'start_preview'];
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap', 'start_preview', 'journal_order'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -204,4 +204,13 @@ test('date metier d un instant (decalage du pays) et premiere realisation', () =
 
 test('D-17 P-14 : apercu d un deplacement de la date (occurrences qui se fermeraient)', () => {
   for (const c of V.start_preview) assert.deepEqual(O.previewStartDate(docOf(c.doc, c.patch), c.ctx, c.journal, c.candidate), c.expected, c.name);
+});
+
+test('Q-PARC-MS01-02 : ordre canonique du journal (at puis id), identique serveur, mobile, moteur', () => {
+  for (const c of V.journal_order) {
+    const sorted = O.canonicalJournal(c.entries);
+    assert.deepEqual(sorted.map((e) => e.id), c.expected_ids, c.name);
+    assert.deepEqual(O.canonicalJournal([...c.entries].reverse()).map((e) => e.id).filter((x) => !x.startsWith('x')), c.expected_ids.filter((x) => !x.startsWith('x')), `${c.name} : independant de l ordre d arrivee`);
+    if (c.values) subset(O.applyFarmAdjustments(docOf(c.doc), c.ctx, sorted).values, c.values, `${c.name} : valeurs`);
+  }
 });
