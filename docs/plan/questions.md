@@ -513,3 +513,10 @@ Contexte : docs/legal/README.md (points V-01 a V-37, ecarts E-01 a E-11). Les te
 | ID | Question | Hypothese retenue en attendant |
 |----|----------|--------------------------------|
 | Q-MOB-START-01 | (non bloquante) Base locale presente mais cle illisible dans le trousseau (repli silencieux de flutter_secure_storage 9.2 sur des preferences non chiffrees, ou trousseau efface). Le demarrage n'ecrit plus de cle neuve (elle ecraserait la vraie au lancement suivant) et affiche « RecallFarm n'a pas pu demarrer / Reessayer ». Si l'echec persiste, l'eleveur reste bloque, comme avant (l'app plantait au demarrage). Faut-il une sortie : « Repartir de zero » qui met la base illisible de cote (sans la supprimer) et resynchronise depuis le serveur, en disant clairement que les saisies non envoyees sont perdues ? | Aucune sortie automatique : jamais de suppression ni de cle neuve sur une base existante ; « Reessayer » seulement. A trancher par le PO avant le pilote. |
+
+## Questions de securite-conformite (Parcours, D-17, 2026-12-10, branche feat/P2-parcours-securite)
+
+Q-PARC-SEC-01 a Q-PARC-SEC-16 : detail et reponses par defaut dans `docs/security/modele-menace-parcours.md` §8. Bloquantes pour
+l'architecte avant l'ADR : Q-PARC-SEC-01 (statuts D-17 / studio), 02 (role expert), 06 (lot en cours), 13 (verrou et hors ligne).
+Pour le PO : 03 (preuve d'expertise), 04 (experts de Structure), 08 (nom du validateur distribue), 09 (portee du consentement),
+11 (IA hors plateforme), 14 (qui paie les SMS des Structures), 15 (taches critiques), 16 (bornes de la date de demarrage).
