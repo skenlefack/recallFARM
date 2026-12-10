@@ -1678,13 +1678,12 @@ abstract final class ParcoursEngine {
     }
 
     final occ = <_Occ>[];
-    void push(Object? code, String kind, Iterable<int> days, Object? win, _Extra extra) {
+    // [days]: (day of the parcours, rank in the WHOLE series) pairs; the rank makes the stable key.
+    void push(Object? code, String kind, List<(int, int)> days, Object? win, _Extra extra) {
       final baseBefore = win == null ? 0 : _int(_v(win, 'before_days') ?? 0);
       final baseAfter = win == null ? 0 : _int(_v(win, 'after_days') ?? 0);
       final evs = code is String && aEvents[code] is List ? aEvents[code] as List : const [];
-      var n = 0;
-      for (final day in days) {
-        final rank = n++;
+      for (final (day, rank) in days) {
         if (day < b.sd || day > last) continue;
         final due = b.day0 + day + shift(day);
         // B3: a window change (business date of its `at`) applies only to occurrences whose window was not closed at that
@@ -1703,14 +1702,15 @@ abstract final class ParcoursEngine {
       }
     }
 
-    List<int> range(int from, int to, int every) {
-      if (every < 1) {
-        if (from <= to) throw const _TooMany();
-        return const [];
-      }
-      // Days after `last` are never generated and come last: bounding the range there keeps every rank unchanged.
-      final end = to < last ? to : last;
-      return [for (var x = from; x <= end; x += every) x];
+    // ENGINES §9.6 (parity decision): `every_days` outside 1..365 or non-integer bounds -> NO occurrence; the series is
+    // bounded to [start_day, last day] without changing the keys (rank in the whole series).
+    List<(int, int)> range(Object? from, Object? to, Object? every) {
+      if (!_isInt(from) || !_isInt(to) || !_isInt(every)) return const [];
+      final f = _int(from), t = _int(to), e = _int(every);
+      if (e < 1 || e > 365) return const [];
+      final end = t < last ? t : last;
+      final k0 = f >= b.sd ? 0 : ((b.sd - f) / e).ceil();
+      return [for (var k = k0; f + k * e <= end; k++) (f + k * e, k)];
     }
 
     String reminderOf(Map t, bool critical) {
@@ -1731,17 +1731,19 @@ abstract final class ParcoursEngine {
             }
           }
         }
-        final Iterable<int> days;
+        final List<(int, int)> days;
         if (_isInt(t['day'])) {
-          days = [_int(t['day'])];
+          days = [(_int(t['day']), 0)];
         } else if (_truthy(t['day_param'])) {
           final adjusted = aValues[t['day_param']];
           final p = (d['params'] as List).firstWhere((p) => p['code'] == t['day_param']) as Map;
-          // A forged non-integer value in the local base is ignored (SEC-PARC-28): the parcours default applies.
-          days = [_int(_isInt(adjusted) ? adjusted : p['default'])];
+          // ENGINES §9.6 (parity decision, SEC-PARC-28): a non-integer value or one outside [min, max] (forged local base)
+          // is ignored, the parameter default applies.
+          final ok = _isInt(adjusted) && (adjusted as num) >= (p['min'] as num) && adjusted <= (p['max'] as num);
+          days = [(_int(ok ? adjusted : p['default']), 0)];
         } else {
-          days = range(_int(t['from_day'] ?? (ph != null ? ph['from_day'] : -lead)), _int(t['to_day'] ?? (ph != null ? ph['to_day'] : last)),
-              _int(t['every_days']));
+          days = range(t['from_day'] ?? (ph != null ? ph['from_day'] : -lead), t['to_day'] ?? (ph != null ? ph['to_day'] : last),
+              t['every_days']);
         }
         final critical = t['critical'] == true;
         final ll = t['late_limit_days'];
@@ -1766,7 +1768,7 @@ abstract final class ParcoursEngine {
         push(
             s['code'],
             'soin',
-            [_int(s['offset_days'])],
+            [(_int(s['offset_days']), 0)],
             s['window'],
             _Extra(
                 critical: s['critical'] != false || mandatory.contains(s['disease']),
@@ -1777,7 +1779,7 @@ abstract final class ParcoursEngine {
                 ajuste: false));
       }
       for (final t in aPersonal.whereType<Map>()) {
-        final days = _isInt(t['day']) ? [_int(t['day'])] : range(_int(t['from_day']), _int(t['to_day']), _int(t['every_days']));
+        final days = _isInt(t['day']) ? [(_int(t['day']), 0)] : range(t['from_day'], t['to_day'], t['every_days']);
         push(t['code'], 'perso', days, t['window'],
             _Extra(critical: false, hasCategory: true, category: t['category'], reminder: _listHas(aOff, t['code']) ? 'aucun' : 'app', ajuste: true));
       }

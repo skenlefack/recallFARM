@@ -590,14 +590,47 @@ void main() {
           {'ok': false, 'error': 'invalid_quantity', 'line': 'l2'});
     });
 
-    test('a forged personal task repeating every 0 day does not loop: too_many_occurrences', () {
-      final forged = {
-        'personal_tasks': [
-          {'code': 'f_x', 'every_days': 0, 'from_day': 0, 'to_day': 9, 'window': {'before_days': 0, 'after_days': 0}},
-        ],
-      };
-      expect(ParcoursEngine.generateTasks(docOf('mini'), {'start_date': '2026-03-01'}, forged, const [], {'today': '2026-03-01'}),
-          {'ok': false, 'error': 'too_many_occurrences'});
+    group('forged adjusted state (local base) : no error, no loop, keys unchanged (ENGINES §9.6, SEC-PARC-28)', () {
+      const enr = {'start_date': '2026-03-01'};
+      const ctx = {'today': '2026-03-01'};
+      List<Map> occ(Map<String, Object?> adj, [Map<String, Object?> e = enr]) =>
+          (ParcoursEngine.generateTasks(docOf('mini'), e, adj, const [], ctx)['occurrences'] as List).cast<Map>();
+      Map<String, Object?> perso(Map<String, Object?> t) => {
+            'personal_tasks': [
+              {'code': 'f_x', 'window': {'before_days': 0, 'after_days': 0}, ...t},
+            ],
+          };
+
+      test('every_days 0, negative, over 365 or not an integer: no occurrence of the task, the rest generated', () {
+        for (final every in <Object?>[0, -2, 366, 2.5, 'x', null]) {
+          final o = occ(perso({'every_days': every, 'from_day': 0, 'to_day': 9}));
+          expect(o.where((x) => x['code'] == 'f_x'), isEmpty, reason: '$every');
+          expect(o.length, 11, reason: '$every');
+        }
+      });
+
+      test('non-integer bounds: no occurrence', () {
+        for (final b in <Object?>[1.5, 'x', null]) {
+          expect(occ(perso({'every_days': 2, 'from_day': b, 'to_day': 9})).where((x) => x['code'] == 'f_x'), isEmpty);
+          expect(occ(perso({'every_days': 2, 'from_day': 0, 'to_day': b})).where((x) => x['code'] == 'f_x'), isEmpty);
+        }
+      });
+
+      test('a series far beyond the parcours is bounded to [start_day, last day], ranks of the whole series kept', () {
+        final o = occ(perso({'every_days': 3, 'from_day': -3000000, 'to_day': 900000000}), {'start_date': '2026-03-05', 'start_day': 4});
+        final f = o.where((x) => x['code'] == 'f_x').toList();
+        expect([for (final x in f) x['day']], [6, 9]);
+        expect([for (final x in f) x['key']], ['f_x#1000002', 'f_x#1000003']);
+      });
+
+      test('day_param not an integer or outside [min, max]: the parameter default (7)', () {
+        for (final v in <Object?>[7.5, 'x', null, 5, 10, -1, 1000000]) {
+          final tp = occ({'values': {'p_day': v}}).singleWhere((x) => x['code'] == 't_param');
+          expect([tp['day'], tp['due_date']], [7, '2026-03-08'], reason: '$v');
+        }
+        final ok = occ({'values': {'p_day': 9}}).singleWhere((x) => x['code'] == 't_param');
+        expect(ok['day'], 9);
+      });
     });
 
     test('a postponement with an unreadable new date is ignored (date_invalide)', () {
