@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 34 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 39 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 34);
+  assert.equal(OPS.length, 39);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -151,7 +151,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
   const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, ...c }] });
-  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
   assert.ok(V.errors(cell({ masked: false, farms: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
   // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
   assert.ok(V.errors(cell({ masked: true, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
@@ -160,7 +160,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   // Point 15 : un montant n'est jamais un nombre nu.
   assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
   const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
-  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
   assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });
@@ -192,4 +192,119 @@ test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles
   const VPP = makeValidator(PP);
   assert.deepEqual(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500, prix_aliment_kg: 330 }, sources: ['releve marche Douala 2026-11'] }), []);
   assert.ok(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500.5 }, sources: ['x x x'] }).length > 0, 'montant flottant refuse');
+});
+
+test('R-WEB02-01 : attestation lisible (noms) sans justificatif', () => {
+  const v = F.components.schemas.ExpertAttestationView.properties;
+  for (const k of ['user_name', 'verified_by_name', 'organisation_name']) assert.ok(v[k], k);
+  assert.equal(v.credential_ref, undefined);
+  assert.equal(F.components.schemas.ExpertAttestationView.additionalProperties, false);
+});
+
+test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dans la reponse', () => {
+  const prev = F.paths['/v1/admin/expert-attestations/{attestationId}/revoke-preview'].get;
+  assert.deepEqual(prev['x-roles'], ['platform_admin']);
+  assert.equal(prev.responses['200'].content['application/json'].schema.$ref, '#/components/schemas/RevokeEffects');
+  const rev = F.paths['/v1/admin/expert-attestations/{attestationId}/revoke'].post.responses['200'].content['application/json'].schema;
+  assert.deepEqual(rev.required, ['attestation', 'effects']);
+  assert.deepEqual(V.errors({ fraud: false, versions_suspended: 0, enrollments_affected: 0, farms_affected: 0, versions: [] }, S('RevokeEffects')), []);
+});
+
+test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minimale', () => {
+  const o = F.paths['/v1/admin/accounts/search'].post;
+  assert.equal(F.paths['/v1/admin/accounts/search'].get, undefined, 'jamais le terme dans l URL');
+  assert.equal((o.parameters ?? []).length, 0, 'aucun parametre de requete');
+  assert.deepEqual(o.requestBody.content['application/json'].schema.required, ['q']);
+  assert.deepEqual(o['x-roles'], ['platform_admin']);
+  assert.equal(o.responses['200'].content['application/json'].schema.properties.data.maxItems, 10);
+  const hit = F.components.schemas.AccountHit;
+  assert.equal(hit.additionalProperties, false);
+  for (const k of ['email', 'phone', 'farms', 'roles', 'address']) assert.equal(hit.properties[k], undefined, k);
+  assert.deepEqual(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM' }, S('AccountHit')), []);
+  assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6 90 00 00 01', country: 'CM' }, S('AccountHit')).length > 0, 'numero complet refuse');
+  assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM', email: 'a@b.c' }, S('AccountHit')).length > 0, 'e-mail refuse');
+});
+
+test('R-WEB02-04 : libelles resolus dans les reponses, aucun libelle sur une cellule masquee', () => {
+  assert.match(F['x-labels'].masked, /AUCUN libelle/);
+  const cell = (c) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'poulet_chair_45j', ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: 'Poulet de chair' }), S('OrgImpactView')).length > 0, 'libelle sur cellule masquee refuse');
+  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null, observance_class: 'forte' }), S('OrgImpactView')).length > 0, 'classe d observance sur cellule masquee refusee');
+  assert.deepEqual(V.errors(cell({ masked: false, farms: 6, indicators: [{ kpi: 'mortalite', label: 'Mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration' }], on_time_bp: 7000, parcours_label: 'Poulet de chair en 45 jours' }), S('OrgImpactView')), []);
+  const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ farms: null, masked: true, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
+});
+
+test('surcharge org : document stocke = surcharge seule, resolution calculee a la lecture', () => {
+  const r = F.components.schemas.OverlayResolution;
+  assert.match(r.description, /ne contient QUE la surcharge/);
+  assert.deepEqual(r.required, ['base_version_id', 'base_stamp', 'base_incompatible', 'content', 'stamp', 'rejected']);
+  assert.ok(F.components.schemas.ParcoursVersionView.properties.resolution);
+});
+
+test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adaptation d un parcours (surcharge ou copie)', () => {
+  const p = F.paths['/v1/organisations/{orgId}/parcours-messaging'];
+  assert.deepEqual(p.get['x-roles'], ['admin']);
+  assert.deepEqual(p.put['x-roles'], ['admin']);
+  const dto = F.components.schemas.OrgMessagingDto.properties.limits.properties;
+  assert.equal(dto.external_per_farm_day.maximum, 2);
+  assert.equal(dto.max_relances_per_task.maximum, 3);
+  const ok = { reminders: { before_open_days: 1, at_close: true, after_close_days: 1, escalation: null }, limits: { external_per_farm_day: 2, max_relances_per_task: 3, quiet_hours: { from: '20:00', to: '07:00' } }, monthly_budget: { amount_minor: 50000, currency: 'XAF' } };
+  assert.deepEqual(V.errors(ok, S('OrgMessagingDto')), []);
+  assert.ok(V.errors({ ...ok, limits: { ...ok.limits, external_per_farm_day: 5 } }, S('OrgMessagingDto')).length > 0, 'au-dela de P-12 refuse');
+  assert.deepEqual(F.components.schemas.CreateParcoursDto.properties.mode.enum, ['nouveau', 'surcharge', 'copie', 'duplication']);
+});
+
+test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si la cellule atteint 5 fermes', () => {
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', farms: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 300, ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ contributors: 1, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')).length > 0, 'mediane d une seule ferme refusee');
+  assert.deepEqual(V.errors(agg({ contributors: 1, median: null }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(agg({ contributors: 6, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ median: null }), S('OrgAdjustmentsView')).length > 0, 'contributors obligatoire');
+  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', masked: false, farms: 12, on_time_bp: 7000, ...c }] });
+  const ind = (i) => ({ kpi: 'marge', kind: 'montant', direction: 'min', evolution: 'amelioration', ...i });
+  assert.ok(V.errors(cell({ indicators: [ind({ contributors: 2, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
+  assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: 2, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ indicators: [], on_time_contributors: 3 }), S('OrgImpactView')).length > 0, 'taux de 3 fermes refuse');
+  assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: 3, on_time_bp: null }), S('OrgImpactView')), []);
+  assert.match(F['x-labels'].contributors, /F6/);
+});
+
+test('ME-PARC-02 : pas des parametres ajustables (step entier, unite mineure pour un montant, defaut 1)', () => {
+  const st = PS.$defs.param.properties.step;
+  assert.equal(st.type, 'integer');
+  assert.equal(st.minimum, 1);
+  assert.equal(st.default, 1);
+  assert.match(F['x-display'].param_step, /unite mineure/);
+  const ex = readJson('packages/params/examples/parcours.poulet_chair_45j.json');
+  assert.equal(ex.params.find((p) => p.code === 'prix_aliment_kg').step, 25);
+  assert.equal(ex.params.find((p) => p.code === 'poids_vente_cible_kg').step, 100, 'decimal : 0,1 kg = 100 milliemes');
+});
+
+test('BE-PARC-01 : manifeste avec decalage et fuseau, raisons serveur, bascule, kpi_finals, signature', () => {
+  const m = F.paths['/v1/farms/{farmId}/parcours-manifest'].get.responses['200'].content['application/json'].schema;
+  assert.deepEqual(m.required, ['entries', 'utc_offset_minutes', 'timezone']);
+  assert.deepEqual(Object.keys(F['x-realisation-reasons'].server), ['cle_inconnue', 'tache_close']);
+  const ev = F.components.schemas.EnrollmentView.properties;
+  for (const k of ['switched_from_version_id', 'switched_from_org_version_id', 'kpi_finals']) assert.ok(ev[k], k);
+  assert.match(F['x-impact'].farm_now, /kpi_finals/);
+  assert.match(F['x-signature'].canonical, /JSON canonique/);
+});
+
+test('marques a_valider : format { list, code } (document : null, null), compte et liste ; roles d expert definis', () => {
+  const C = F.components.schemas;
+  assert.equal(C.ParcoursVersionView.properties.markers.type, 'integer');
+  assert.equal(C.ParcoursVersionView.properties.marked.items.$ref, '#/components/schemas/MarkerRef');
+  assert.deepEqual(V.errors({ list: null, code: null }, S('MarkerRef')), []);
+  assert.deepEqual(V.errors({ list: 'milestones', code: 'm1' }, S('MarkerRef')), []);
+  assert.ok(V.errors({ list: null, code: 't1' }, S('MarkerRef')).length > 0, 'marque du document sans code');
+  assert.ok(V.errors({ list: 'tasks', code: null }, S('MarkerRef')).length > 0, 'element sans code');
+  assert.ok(V.errors('tasks[t1]', S('MarkerRef')).length > 0, 'plus de texte libre');
+  assert.deepEqual(V.errors({ action: 'valider', content_hash: 'a'.repeat(64), acknowledged_markers: [{ list: 'tasks', code: 't1' }, { list: null, code: null }] }, S('TransitionDto')), []);
+  const M = F['x-role-matrix'];
+  assert.deepEqual(Object.keys(M.actor_definitions), M.actors);
+  assert.match(M.actor_definitions.expert_plateforme, /attestation/);
+  assert.match(M.referent_sanitaire, /n est pas un acteur/);
 });

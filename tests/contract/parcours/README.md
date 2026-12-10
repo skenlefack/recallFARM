@@ -11,6 +11,7 @@ Lancer : `node --test tests/contract/parcours/*.test.mjs` (Node >= 22, aucune de
 - `openapi.contract.test.mjs` : `docs/contracts/parcours.openapi.json` 0.1.0 (34 operations) : 401/403/404/422/429 partout,
   404 uniforme entre Structures, registre des codes `PARC-*`, machine de statuts de D-17, matrice role x portee complete,
   DTO stricts, argent entier, ordre de synchro et index, charges utiles valides et invalides.
+- `corpus.contract.test.mjs` : corpus croise `packages/params/vectors/parcours-corpus.json` (600 cas, generateur `tools/make-corpus.mjs`, mulberry32) : determinisme et rejeu sur l oracle ; TS et Dart rejouent le meme fichier.
 - `lib/parcours-oracle.mjs` : implementation de reference de l'architecte de `packages/params/ENGINES.md` §9. **Ce n'est
   pas le produit** : les moteurs TS (`apps/api/src/params/engine/parcours.ts`) et Dart
   (`apps/mobile/lib/core/params/parcours_engine.dart`) rejouent les memes vecteurs (lot P2-parcours, MP-PARC-01 et 02).

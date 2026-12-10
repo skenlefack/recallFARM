@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/parcours/parcours_routes.dart';
 import '../../features/alerts/alerts_screen.dart';
 import '../../features/alerts/critical_alert_screen.dart';
 import '../../features/dogs/dog_profile_screen.dart';
@@ -178,6 +179,7 @@ GoRouter buildRouter(AppSession session, GlobalKey<NavigatorState> rootKey,
         parentNavigatorKey: rootKey,
         builder: (_, s) => JournalScreen(subjectRef: q(s, 'subject')),
       ),
+      ...parcoursRoutes(rootKey), // ME-PARC-01
       GoRoute(path: '/health', parentNavigatorKey: rootKey, builder: (_, __) => const HealthScreen()),
       GoRoute(
         path: '/health/new',
