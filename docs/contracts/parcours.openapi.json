@@ -8383,12 +8383,17 @@
       "description": "Libelle resolu (x-labels, R-WEB02-04)."
      },
      "contributors": {
-      "type": [
-       "integer",
-       "null"
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5,
+        "multipleOf": 5
+       },
+       {
+        "type": "null"
+       }
       ],
-      "minimum": 0,
-      "description": "Agregats de Structure : nombre de PROPRIETAIRES distincts qui ont fourni CETTE valeur (F6, x-impact.org_k) ; sous 5, valeurs et libelle nuls. Absent pour la vue d une ferme."
+      "description": "Agregats de Structure : nombre de PROPRIETAIRES distincts qui ont fourni CETTE valeur (F6, x-impact.org_k), ARRONDI au multiple de 5 inferieur, jamais sous 5 (x-impact.org_counts, Q-PARC-DI02-SEC2) ; sous 5 : null, et valeurs et libelle nuls. Absent pour la vue d une ferme."
      },
      "kind": {
       "enum": [
@@ -8535,8 +8540,7 @@
       "if": {
        "properties": {
         "contributors": {
-         "type": "integer",
-         "maximum": 4
+         "type": "null"
         }
        },
        "required": [
@@ -9998,7 +10002,7 @@
   "org_rate": "Taux = 10000 * numerateur / denominateur, arrondi au multiple de 500 le plus proche (a egale distance : vers le haut) ; publie seulement si numerateur et denominateur proviennent d au moins 5 proprietaires distincts.",
   "org_median": "Mediane robuste = moyenne des 3 valeurs centrales : valeurs (une par proprietaire : moyenne de ses fermes, n >= 5) triees par ordre croissant, indices 0-bases i0 = floor((n - 3) / 2), i0 + 1, i0 + 2 ; moyenne arrondie a l entier le plus proche (a egale distance : loin de zero) pour un montant mineur, a 1 decimale pour un nombre. Exemples : [1,2,3,4,100] -> 3 ; [1,2,3,4,5,6] -> 3 ; montants [100,200,250,300,10000] mineurs -> 250.",
   "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires. Suppression complementaire ITERATIVE sur l arbre speculation > parcours > classe, comptee sur l UNION des proprietaires distincts de chaque noeud (un proprietaire present dans plusieurs parcours compte une fois au noeud parent) : tant qu un noeud a exactement un enfant masque, le plus petit enfant publie est masque aussi, et l on recommence jusqu a point fixe (DI-PARC-02, maskedNodes).",
-  "org_counts": "Les nombres de contributeurs publies d une cellule de classe (contributors, on_time_contributors) sont arrondis au multiple de 5 inferieur, jamais sous 5 (5 a 9 -> 5) : un compte exact d une nuit a l autre revelerait l entree ou la sortie d un proprietaire et sa classe (2e contre-revue DI-PARC-02).",
+  "org_counts": "Les nombres de contributeurs publies d une cellule de classe (contributors, on_time_contributors) ET le contributors de chaque indicateur (ImpactIndicator) de la cellule sont arrondis au multiple de 5 inferieur, jamais sous 5 (5 a 9 -> 5 ; sous 5 : null) : un compte exact d une nuit a l autre revelerait l entree ou la sortie d un proprietaire et sa classe (2e contre-revue DI-PARC-02).",
   "org_sensitive_min": "critical_missed_bp et grave_bp (parts de proprietaires en defaut) ne sont publies qu a partir de 20 proprietaires de leur base ; sinon null.",
   "org_frozen_periods": "Trimestres et semestres CLOS figes : l instantane d une periode close n est plus recalcule a l entree d une ferme (une ferme qui entre n est jamais ajoutee au passe) ; un retrait de consentement (partage_organisation) ou un refus de mesure masque TOUTE la periode close concernee pour la Structure (toutes ses cellules d apport et lignes d execution : masked = true, sans valeur), sans recalcul sur les proprietaires restants. Seule la periode en cours est recalculee chaque nuit.",
   "org_rollups": "Q-PARC-DI02-06 (architecte, 2026-12-10). Apport (OrgImpactCell) : les lignes englobantes (observance_class nulle, par parcours et par speculation) restent en base pour la suppression complementaire mais ne sont JAMAIS servies a une Structure : avec leur nombre de proprietaires et ceux des classes publiees, elles donneraient l effectif d une classe masquee, et leurs medianes croisees avec celles des classes approcheraient ses valeurs. Seules les 3 lignes de classe sont servies. Execution (OrgExecutionRow, sans classes) : lignes par speculation et par parcours servies, sous suppression complementaire iterative ; uniquement des taux arrondis et des medianes.",

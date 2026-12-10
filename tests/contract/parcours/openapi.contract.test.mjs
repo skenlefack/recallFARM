@@ -266,8 +266,8 @@ test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si
   assert.ok(V.errors(agg({ median: null }), S('OrgAdjustmentsView')).length > 0, 'contributors obligatoire');
   const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', observance_class: 'faible', masked: false, contributors: 10, on_time_bp: 7000, ...c }] });
   const ind = (i) => ({ kpi: 'marge', kind: 'montant', direction: 'min', evolution: 'amelioration', ...i });
-  assert.ok(V.errors(cell({ indicators: [ind({ contributors: 2, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
-  assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: 2, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ indicators: [ind({ contributors: null, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
+  assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: null, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
   assert.ok(V.errors(cell({ indicators: [], on_time_contributors: 3 }), S('OrgImpactView')).length > 0, 'taux de 3 fermes refuse');
   assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: null, on_time_bp: null }), S('OrgImpactView')), []);
   assert.match(F['x-labels'].contributors, /F6/);
@@ -440,4 +440,18 @@ test('2e contre-revue DI-PARC-02 : admin seul, periodes closes figees, comptes d
   assert.match(X.org_sensitive_min, /20 proprietaires/);
   assert.match(X.org_classes, /ITERATIVE/);
   assert.match(X.org_classes, /UNION des proprietaires distincts/);
+});
+
+test('Q-PARC-DI02-SEC2 : contributors de chaque indicateur arrondi au multiple de 5 inferieur, jamais sous 5', () => {
+  const C = F.components.schemas;
+  const ind = (i) => ({ kpi: 'mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration', ...i });
+  assert.deepEqual(V.errors(ind({ contributors: 5 }), S('ImpactIndicator')), []);
+  assert.deepEqual(V.errors(ind({ contributors: 10 }), S('ImpactIndicator')), []);
+  assert.ok(V.errors(ind({ contributors: 7 }), S('ImpactIndicator')).length > 0, 'compte exact refuse (7 -> 5)');
+  assert.ok(V.errors(ind({ contributors: 3, before: null, now: null, evolution: 'inconnu' }), S('ImpactIndicator')).length > 0, 'sous 5 : null, pas le compte');
+  assert.deepEqual(V.errors(ind({ contributors: null, before: null, now: null, evolution: 'inconnu' }), S('ImpactIndicator')), []);
+  assert.ok(V.errors(ind({ contributors: null }), S('ImpactIndicator')).length > 0, 'valeurs sans contributeurs refusees');
+  assert.deepEqual(V.errors(ind({}), S('ImpactIndicator')), [], 'vue de ferme : contributors absent');
+  assert.equal(C.ImpactIndicator.properties.contributors.oneOf[0].multipleOf, 5);
+  assert.match(F['x-impact'].org_counts, /chaque indicateur/);
 });
