@@ -7189,6 +7189,13 @@
       "format": "date-time",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
      },
+     "received_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$",
+      "readOnly": true,
+      "description": "Instant de reception serveur (ecrit par le serveur, rejoue avec l entree : instant d effet = max(at, received_at), ENGINES.md §9.4)."
+     },
      "code": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,50}$"
@@ -7880,6 +7887,14 @@
       "maxLength": 200,
       "description": "Libelle resolu (x-labels, R-WEB02-04)."
      },
+     "contributors": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Agregats de Structure : nombre de fermes distinctes qui ont fourni CETTE valeur (F6) ; sous 5, valeurs et libelle nuls. Absent pour la vue d une ferme."
+     },
      "kind": {
       "enum": [
        "nombre",
@@ -8017,6 +8032,39 @@
           "number",
           "null"
          ]
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "contributors": {
+         "type": "integer",
+         "maximum": 4
+        }
+       },
+       "required": [
+        "contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "before": {
+         "type": "null"
+        },
+        "now": {
+         "type": "null"
+        },
+        "target": {
+         "type": "null"
+        },
+        "label": {
+         "type": "null"
+        },
+        "gap": false,
+        "evolution": {
+         "const": "inconnu"
         }
        }
       }
@@ -8159,6 +8207,14 @@
        "integer",
        "null"
       ]
+     },
+     "on_time_contributors": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Fermes distinctes qui ont des occurrences closes comptees dans on_time_bp (F6) ; sous 5, on_time_bp nul."
      }
     },
     "allOf": [
@@ -8204,6 +8260,26 @@
         "farms": {
          "type": "integer",
          "minimum": 5
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "on_time_contributors": {
+         "type": "integer",
+         "maximum": 4
+        }
+       },
+       "required": [
+        "on_time_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "on_time_bp": {
+         "type": "null"
         }
        }
       }
@@ -8266,6 +8342,7 @@
         "param",
         "farms",
         "masked",
+        "contributors",
         "median",
         "share_adjusted_bp"
        ],
@@ -8274,6 +8351,14 @@
         "param": {
          "type": "string",
          "pattern": "^[a-z0-9_]{1,50}$"
+        },
+        "contributors": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "minimum": 0,
+         "description": "Fermes distinctes qui ont AJUSTE ce parametre (base de la mediane, F6) ; sous 5, mediane nulle."
         },
         "param_label": {
          "type": [
@@ -8351,6 +8436,26 @@
            "farms": {
             "type": "integer",
             "minimum": 5
+           }
+          }
+         }
+        },
+        {
+         "if": {
+          "properties": {
+           "contributors": {
+            "type": "integer",
+            "maximum": 4
+           }
+          },
+          "required": [
+           "contributors"
+          ]
+         },
+         "then": {
+          "properties": {
+           "median": {
+            "type": "null"
            }
           }
          }
@@ -9041,6 +9146,7 @@
  },
  "x-labels": {
   "rule": "Les reponses de lecture (catalogue, apport, ajustements de Structure) portent des libelles RESOLUS dans la langue de Accept-Language (repli fr) : parcours = i18n[title_key] du document resolu ; indicateur = i18n[kpi.code] du parcours, sinon i18n du pack qui definit l objet kpi ; parametre = i18n[param.label_key] du parcours ; sinon le code. Le client n a jamais a resoudre une cle.",
+  "contributors": "Chaque valeur agregee porte le nombre de fermes distinctes qui la fournissent (contributors, on_time_contributors) ; sous 5, la valeur et son libelle sont nuls meme si la cellule (farms) atteint 5 : une mediane des seules fermes qui ont ajuste, ou un indicateur connu de 2 fermes, reveleraient la valeur d une ferme (cas F6 du modele de menace).",
   "masked": "Une cellule ou un agregat masque (moins de 5 fermes, suppression complementaire) ne porte AUCUN libelle ni valeur : seules ses dimensions fixes (periode, speculation, code du parcours ou du parametre) et masked: true (R-WEB02-04, SEC-PARC-31)."
  },
  "x-media": {
