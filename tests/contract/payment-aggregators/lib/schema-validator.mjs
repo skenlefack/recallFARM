@@ -17,7 +17,7 @@ export const ANNOTATIONS = new Set([
 ]);
 export const ASSERTIONS = new Set([
   '$ref', 'type', 'enum', 'const', 'pattern', 'required', 'properties', 'additionalProperties', 'propertyNames',
-  'items', 'minItems', 'maxItems', 'uniqueItems', 'minimum', 'maximum', 'minLength', 'maxLength', 'minProperties',
+  'items', 'minItems', 'maxItems', 'uniqueItems', 'minimum', 'maximum', 'multipleOf', 'minLength', 'maxLength', 'minProperties',
   'maxProperties', 'oneOf', 'anyOf', 'allOf', 'not', 'if', 'then', 'else', 'unevaluatedProperties',
 ]);
 
@@ -81,6 +81,7 @@ export function makeValidator(root, documents = {}) {
     if (typeof value === 'number') {
       if (schema.minimum !== undefined && value < schema.minimum) err(`< ${schema.minimum}`);
       if (schema.maximum !== undefined && value > schema.maximum) err(`> ${schema.maximum}`);
+      if (schema.multipleOf !== undefined && !Number.isInteger(value / schema.multipleOf)) err(`pas multiple de ${schema.multipleOf}`);
     }
     if (Array.isArray(value)) {
       if (schema.minItems !== undefined && value.length < schema.minItems) err(`moins de ${schema.minItems} elements`);
