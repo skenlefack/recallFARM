@@ -4855,9 +4855,9 @@
      }
     ],
     "x-roles": [
-     "admin",
-     "veterinaire"
+     "admin"
     ],
+    "x-roles-note": "Admin de Structure SEULEMENT : veterinaire retire (2e contre-revue de securite DI-PARC-02, re-identification par comptes de classe entre deux nuits et motif de masquage).",
     "x-scope": "membre actif de l organisation ; consentement partage_organisation lu a chaque calcul (SEC-PARC-32)",
     "x-rules": [
      "instantane nocturne parcours_execution_stats (DI-PARC-02), periodes et filtres fixes ; aucune ligne par ferme ; aucune somme absolue (x-impact.org_no_sums) ; refus de mesure exclu"
@@ -4988,9 +4988,9 @@
      }
     ],
     "x-roles": [
-     "admin",
-     "veterinaire"
+     "admin"
     ],
+    "x-roles-note": "Admin de Structure SEULEMENT : veterinaire retire (2e contre-revue de securite DI-PARC-02).",
     "x-scope": "membre actif de l organisation ; consentement partage_organisation lu a chaque calcul (SEC-PARC-32)",
     "x-rules": [
      "periodes et filtres fixes (trimestre, semestre, speculation) ; aucune ligne par ferme ; suppression complementaire",
@@ -8677,13 +8677,14 @@
       "oneOf": [
        {
         "type": "integer",
-        "minimum": 5
+        "minimum": 5,
+        "multipleOf": 5
        },
        {
         "type": "null"
        }
       ],
-      "description": "Nombre de PROPRIETAIRES distincts (pas de fermes) consentants et sans refus de mesure dans la cellule ; null si masquee. Jamais une somme de lots, de taches ou de sujets."
+      "description": "Nombre de PROPRIETAIRES distincts (pas de fermes) consentants et sans refus de mesure dans la cellule, ARRONDI au multiple de 5 inferieur (jamais < 5 : 5 a 9 -> 5, 12 -> 10) (x-impact.org_counts) ; null si masquee. Jamais une somme de lots, de taches ou de sujets."
      },
      "indicators": {
       "oneOf": [
@@ -8714,12 +8715,17 @@
       "description": "Taux dans les delais, arrondi au pas de 500 bp (x-impact.org_rate)."
      },
      "on_time_contributors": {
-      "type": [
-       "integer",
-       "null"
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5,
+        "multipleOf": 5
+       },
+       {
+        "type": "null"
+       }
       ],
-      "minimum": 0,
-      "description": "Proprietaires distincts dont des occurrences closes entrent dans on_time_bp (F6) ; sous 5, on_time_bp nul."
+      "description": "Proprietaires distincts dont des occurrences closes entrent dans on_time_bp (F6), arrondi au multiple de 5 inferieur (x-impact.org_counts) ; sous 5 : null, et on_time_bp nul."
      }
     },
     "allOf": [
@@ -8878,7 +8884,7 @@
         "type": "null"
        }
       ],
-      "description": "Part des proprietaires ayant au moins une tache critique non faite."
+      "description": "Part des proprietaires ayant au moins une tache critique non faite ; publiee seulement a partir de 20 proprietaires (share_contributors >= 20), sinon null (x-impact.org_sensitive_min)."
      },
      "grave_bp": {
       "oneOf": [
@@ -8892,13 +8898,13 @@
         "type": "null"
        }
       ],
-      "description": "Part des proprietaires ayant au moins un retard grave ; base propre : proprietaires dont la politique de suivi est valide (>= 5), sinon null."
+      "description": "Part des proprietaires ayant au moins un retard grave ; base propre : proprietaires dont la politique de suivi est valide ; publiee seulement a partir de 20 proprietaires de cette base, sinon null (x-impact.org_sensitive_min)."
      },
      "grave_contributors": {
       "oneOf": [
        {
         "type": "integer",
-        "minimum": 5
+        "minimum": 20
        },
        {
         "type": "null"
@@ -8977,6 +8983,60 @@
      }
     },
     "allOf": [
+     {
+      "if": {
+       "properties": {
+        "share_contributors": {
+         "oneOf": [
+          {
+           "type": "null"
+          },
+          {
+           "type": "integer",
+           "maximum": 19
+          }
+         ]
+        }
+       },
+       "required": [
+        "share_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "critical_missed_bp": {
+         "type": "null"
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "grave_contributors": {
+         "oneOf": [
+          {
+           "type": "null"
+          },
+          {
+           "type": "integer",
+           "maximum": 19
+          }
+         ]
+        }
+       },
+       "required": [
+        "grave_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "grave_bp": {
+         "type": "null"
+        }
+       }
+      }
+     },
      {
       "if": {
        "properties": {
@@ -9937,7 +9997,10 @@
   "org_no_sums": "Aucune vue de Structure ne rend de somme ou de compte absolu d objets (total, by_status, critical_missed, grave, adjusted, nombre de lots, de taches, de sujets) ; ExecutionReport n est servi qu a la ferme et a ses agents ou veterinaire. Seuls sont rendus des taux en points de base arrondis au pas de 500 et des medianes robustes, chacun avec son nombre de contributeurs (proprietaires distincts) >= 5, et le nombre de proprietaires de la cellule >= 5.",
   "org_rate": "Taux = 10000 * numerateur / denominateur, arrondi au multiple de 500 le plus proche (a egale distance : vers le haut) ; publie seulement si numerateur et denominateur proviennent d au moins 5 proprietaires distincts.",
   "org_median": "Mediane robuste = moyenne des 3 valeurs centrales : valeurs (une par proprietaire : moyenne de ses fermes, n >= 5) triees par ordre croissant, indices 0-bases i0 = floor((n - 3) / 2), i0 + 1, i0 + 2 ; moyenne arrondie a l entier le plus proche (a egale distance : loin de zero) pour un montant mineur, a 1 decimale pour un nombre. Exemples : [1,2,3,4,100] -> 3 ; [1,2,3,4,5,6] -> 3 ; montants [100,200,250,300,10000] mineurs -> 250.",
-  "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires ; une suppression complementaire (iterative, DI-PARC-02) masque une 2e classe quand une seule est masquee.",
+  "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires. Suppression complementaire ITERATIVE sur l arbre speculation > parcours > classe, comptee sur l UNION des proprietaires distincts de chaque noeud (un proprietaire present dans plusieurs parcours compte une fois au noeud parent) : tant qu un noeud a exactement un enfant masque, le plus petit enfant publie est masque aussi, et l on recommence jusqu a point fixe (DI-PARC-02, maskedNodes).",
+  "org_counts": "Les nombres de contributeurs publies d une cellule de classe (contributors, on_time_contributors) sont arrondis au multiple de 5 inferieur, jamais sous 5 (5 a 9 -> 5) : un compte exact d une nuit a l autre revelerait l entree ou la sortie d un proprietaire et sa classe (2e contre-revue DI-PARC-02).",
+  "org_sensitive_min": "critical_missed_bp et grave_bp (parts de proprietaires en defaut) ne sont publies qu a partir de 20 proprietaires de leur base ; sinon null.",
+  "org_frozen_periods": "Trimestres et semestres CLOS figes : l instantane d une periode close n est plus recalcule a l entree d une ferme (une ferme qui entre n est jamais ajoutee au passe) ; un retrait de consentement (partage_organisation) ou un refus de mesure masque TOUTE la periode close concernee pour la Structure (toutes ses cellules d apport et lignes d execution : masked = true, sans valeur), sans recalcul sur les proprietaires restants. Seule la periode en cours est recalculee chaque nuit.",
   "org_rollups": "Q-PARC-DI02-06 (architecte, 2026-12-10). Apport (OrgImpactCell) : les lignes englobantes (observance_class nulle, par parcours et par speculation) restent en base pour la suppression complementaire mais ne sont JAMAIS servies a une Structure : avec leur nombre de proprietaires et ceux des classes publiees, elles donneraient l effectif d une classe masquee, et leurs medianes croisees avec celles des classes approcheraient ses valeurs. Seules les 3 lignes de classe sont servies. Execution (OrgExecutionRow, sans classes) : lignes par speculation et par parcours servies, sous suppression complementaire iterative ; uniquement des taux arrondis et des medianes.",
   "org_observance_thresholds": "Classe d un proprietaire selon SON taux dans les delais (on_time_bp sur ses occurrences comptees) : faible < 5000 bp ; moyenne de 5000 a 7999 ; forte >= 8000 (50 % / 80 %, arbitrage delegue par le PO, architecte 2026-12-10, D-17 P-10). Proprietaire sans occurrence comptee : dans aucune classe. Les seuils sont ceux de DI-PARC-02 (OBSERVANCE_MEDIUM_FROM_BP, OBSERVANCE_HIGH_FROM_BP) ; les changer exige une nouvelle decision."
  },
