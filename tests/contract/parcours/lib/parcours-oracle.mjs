@@ -628,6 +628,8 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   if (enr.closed_on !== undefined && enr.closed_on !== null && closed === null) return { ok: false, error: 'invalid_date' };
   const a = adj ?? { values: {}, windows: {}, window_events: {}, milestones: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } };
   const optional = Array.isArray(ctx.optional_statuses) ? ctx.optional_statuses : [];
+  const offset = isInt(ctx.utc_offset_minutes) ? ctx.utc_offset_minutes : 0;
+  const maxBack = isInt(ctx.max_backdate_days) ? ctx.max_backdate_days : 7;
   const last = doc.duration_days - 1;
   const occ = [];
   const push = (src, kind, days, win, extra) => {
@@ -683,6 +685,10 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
     if (en.state === 'fait') {
       const d = dayNumber(en.done_date); if (d === null) return ig('date_invalide');
       if (d > today) return ig('date_future');
+      // Point 11 : date de realisation au plus max_backdate_days avant la date metier de la saisie, jamais apres.
+      const da = businessDate(en.at, offset);
+      if (d > da) return ig('date_future');
+      if (da - d > maxBack) return ig('antidate');
       if (d < b.s) return ig('avant_demarrage');
     } else if (en.state === 'annule' || en.state === 'reporte') {
       if (!REASONS.includes(en.reason)) return ig('motif_requis');
@@ -690,6 +696,8 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       if (en.state === 'reporte') {
         if (!optional.includes('reportee')) return ig('statut_inactif');
         const nd = dayNumber(en.new_date); if (nd === null) return ig('date_invalide');
+        // Point 10 : report borne a [date metier de la saisie, dernier jour du parcours].
+        if (nd < businessDate(en.at, offset) || nd > b.day0 + doc.duration_days - 1) return ig('report_hors_bornes');
         if (o.critical && (nd < o.ws || nd > o.we)) return ig('critique');
       }
     } else return ig('etat_invalide');
@@ -744,22 +752,26 @@ export function healthProtocol(doc, diseases) {
 
 // ---- §9.8 Rappels de taches ---------------------------------------------------------------------------------------------
 const MOMENTS = ['ouverture', 'fermeture', 'retard', 'escalade'];
-export function taskReminders(occurrences, policy, today) {
+export function taskReminders(occurrences, policy, today, closedOn) {
   const t = dayNumber(today); if (t === null) return { ok: false, error: 'invalid_date' };
+  // Point 4 : lot clos -> aucun envoi apres la date de cloture (closedOn, date metier ; absent ou null = lot ouvert).
+  const closed = closedOn === undefined || closedOn === null ? null : dayNumber(closedOn);
+  if (closedOn !== undefined && closedOn !== null && closed === null) return { ok: false, error: 'invalid_date' };
   const r = policy.reminders; const maxRel = policy.limits.max_relances_per_task;
   const out = [];
   occurrences.forEach((o, idx) => {
     if (!['app', 'externe'].includes(o.reminder) || !['a_venir', 'en_cours', 'reportee', 'non_realisee'].includes(o.status)) return;
+    if (o.trop_tard === true) return; // point 3 : deja faite (trop tard), plus rien a rappeler
     const ws = dayNumber(o.window_start); const we = dayNumber(o.window_end);
     const cand = [['ouverture', ws - r.before_open_days, o.reminder]];
     if (r.at_close && we > ws) cand.push(['fermeture', we, o.reminder]);
     let rel = 0;
     if (r.after_close_days > 0 && rel < maxRel) { cand.push(['retard', we + r.after_close_days, o.reminder]); rel++; }
     const esc = r.escalation;
-    if (esc && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
+    if (esc && o.kind !== 'perso' && (o.critical || !esc.critical_only) && rel < maxRel) { cand.push(['escalade', we + esc.after_close_days, 'externe']); rel++; }
     const seen = new Set();
     for (const [moment, d, cls] of cand) {
-      if (d < t || d > t + 7 || seen.has(d)) continue;
+      if (d < t || d > t + 7 || seen.has(d) || (closed !== null && d > closed)) continue;
       seen.add(d);
       out.push({ key: o.key, moment, send_date: dateOf(d), channel_class: cls, critical: o.critical, _i: idx, _m: MOMENTS.indexOf(moment) });
     }

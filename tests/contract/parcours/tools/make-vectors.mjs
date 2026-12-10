@@ -143,7 +143,10 @@ V.generation = [
   G('realisee 2 jours apres la fenetre (limite 2) : hors delais', { ctx: { today: '2026-03-06' }, entries: [fait('t_rec#0', '2026-03-06', at(6))], expected: { by_key: { 't_rec#0': { status: 'realisee_hors_delais', ecart_jours: 2 } } } }),
   G('realisee 3 jours apres la fenetre (limite 2) : non realisee, trop tard', { ctx: { today: '2026-03-07' }, entries: [fait('t_rec#0', '2026-03-07', at(7))], expected: { by_key: { 't_rec#0': { status: 'non_realisee', ecart_jours: 3, trop_tard: true } } } }),
   G('realisee avant l ouverture de la fenetre : hors delais, ecart negatif', { entries: [fait('t_j5#0', '2026-03-04', at(4))], expected: { by_key: { 't_j5#0': { status: 'realisee_hors_delais', ecart_jours: -1 } } } }),
-  G('fuseau Africa/Douala : la date metier saisie fait foi, pas la date UTC', { entries: [fait('t_crit#0', '2026-03-04', '2026-03-03T23:30:00Z')], expected: { by_key: { 't_crit#0': { status: 'realisee_dans_les_delais', done_date: '2026-03-04' } } } }),
+  G('fuseau Africa/Douala : la date metier saisie fait foi, pas la date UTC', { ctx: { today: '2026-03-04', utc_offset_minutes: 60 }, entries: [fait('t_crit#0', '2026-03-04', '2026-03-03T23:30:00Z')], expected: { by_key: { 't_crit#0': { status: 'realisee_dans_les_delais', done_date: '2026-03-04' } } } }),
+  G('meme saisie sans decalage du pays (UTC) : date de realisation posterieure a la saisie, ignoree', { entries: [fait('t_crit#0', '2026-03-04', '2026-03-03T23:30:00Z')], expected: { ignored_entries: [{ index: 0, reason: 'date_future' }], by_key: { 't_crit#0': { status: 'en_cours' } } } }),
+  G('point 11 : antidatage au-dela de 7 jours ignore, 7 jours accepte', { ctx: { today: '2026-03-10' }, entries: [fait('t_daily#0', '2026-03-01', '2026-03-09T08:00:00Z'), fait('t_daily#1', '2026-03-02', '2026-03-09T08:00:00Z')], expected: { ignored_entries: [{ index: 0, reason: 'antidate' }], by_key: { 't_daily#0': { status: 'non_realisee' }, 't_daily#1': { status: 'realisee_dans_les_delais' } } } }),
+  G('point 10 : report avant la date de saisie ou apres la fin du parcours ignore', { ctx: { today: '2026-03-06', optional_statuses: ['reportee'] }, entries: [{ key: 't_j5#0', state: 'reporte', reason: 'meteo', new_date: '2026-03-05', at: at(6) }, { key: 't_rec#2', state: 'reporte', reason: 'meteo', new_date: '2026-03-11', at: at(6) }, { key: 't_rec#1', state: 'reporte', reason: 'meteo', new_date: '2026-03-10', at: at(6) }], expected: { ignored_entries: [{ index: 0, reason: 'report_hors_bornes' }, { index: 1, reason: 'report_hors_bornes' }], by_key: { 't_rec#1': { status: 'reportee', due_date: '2026-03-10' } } } }),
   G('lot clos le 6 mars : fenetres non closes a la cloture sans objet', { enrollment: { ...E, closed_on: '2026-03-06' }, ctx: { today: '2026-03-10' }, expected: { by_key: {
     't_daily#3': { status: 'non_realisee' }, 't_rec#0': { status: 'non_realisee' }, 't_crit#0': { status: 'non_realisee' },
     's1#0': { status: 'sans_objet', reason: 'lot_cloture' }, 't_j5#0': { status: 'sans_objet', reason: 'lot_cloture' }, 't_rec#1': { status: 'sans_objet' }, 't_param#0': { status: 'sans_objet' }, 't_rec#2': { status: 'sans_objet' } } } }),
@@ -198,6 +201,18 @@ V.reminders = [
     { key: 't_j5#0', moment: 'fermeture', send_date: '2026-03-08' }, { key: 't_j5#0', moment: 'retard', send_date: '2026-03-09' },
   ] } },
   { name: 'tache faite : plus de rappel ; rappel coupe par la ferme : aucun', generation: { ctx: { today: '2026-03-03' }, journal: [{ id: 'a1', type: 'reminder_off', task: 't_j5' }], entries: [fait('t_crit#0', '2026-03-03', at(3))] }, policy: 'policy', today: '2026-03-03', expected: { ok: true, reminders: [] } },
+  { name: 'point 3 : faite trop tard (non_realisee, trop_tard) : plus aucune relance', generation: { ctx: { today: '2026-03-09' }, patch: { tasks: mini.tasks.map((t) => (t.code === 't_j5' ? { ...t, late_limit_days: 0 } : t)) }, entries: [fait('t_j5#0', '2026-03-09', at(9))] }, policy: 'policy', today: '2026-03-09', expected: { ok: true, reminders: [] } },
+  { name: 'point 4 : lot clos le 6 mars : aucun envoi apres la cloture', generation: { enrollment: { start_date: '2026-03-01', start_day: 0, closed_on: '2026-03-06' }, ctx: { today: '2026-03-06' } }, closed_on: '2026-03-06', policy: 'policy', today: '2026-03-06', expected: { ok: true, reminders: [
+    { key: 't_crit#0', moment: 'retard', send_date: '2026-03-06', channel_class: 'app' },
+  ] } },
+  { name: 'point 5 : tache personnelle : jamais d escalade externe (P-12), meme sans critical_only', generation: { ctx: { today: '2026-03-03' }, journal: [{ id: 'a1', type: 'task_add', task: { code: 'f_x', label: 'Verifier la cloture', day: 3 } }] }, policy: 'policy', policy_patch: { reminders: { before_open_days: 1, at_close: true, after_close_days: 1, critical_reminders: true, escalation: { after_close_days: 2, to: ['organisation'], critical_only: false } } }, today: '2026-03-03', expected: { ok: true, reminders: [
+    { key: 't_crit#0', moment: 'ouverture', send_date: '2026-03-03' }, { key: 'f_x#0', moment: 'ouverture', send_date: '2026-03-03', channel_class: 'app' },
+    { key: 't_j5#0', moment: 'ouverture', send_date: '2026-03-04' },
+    { key: 't_crit#0', moment: 'fermeture', send_date: '2026-03-05' }, { key: 'f_x#0', moment: 'retard', send_date: '2026-03-05', channel_class: 'app' },
+    { key: 't_crit#0', moment: 'retard', send_date: '2026-03-06' }, { key: 't_crit#0', moment: 'escalade', send_date: '2026-03-07', channel_class: 'externe' },
+    { key: 't_j5#0', moment: 'fermeture', send_date: '2026-03-08' }, { key: 't_j5#0', moment: 'retard', send_date: '2026-03-09' },
+    { key: 't_j5#0', moment: 'escalade', send_date: '2026-03-10', channel_class: 'externe' },
+  ] } },
 ];
 
 // ---- rapport d'execution ---------------------------------------------------------------------------------------------------

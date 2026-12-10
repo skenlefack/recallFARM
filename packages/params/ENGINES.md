@@ -991,7 +991,8 @@ locale (SEC-PARC-28).
 ### 9.6 `generateTasks(doc, enrollment, adj, entries, ctx)` -> occurrences (P-10)
 `enrollment` : `{ start_date (effective : adj.start_date), start_day, closed_on? }` ; `adj` : sortie de §9.4 ; `entries` :
 realisations `{ key, state: fait | annule | reporte, at, done_date?, new_date?, reason?, window_snapshot? { start, end,
-due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspended? }`.
+due }, ... }` ; `ctx` : `{ today (date metier du pays), optional_statuses (politique de suivi), suspended?, utc_offset_minutes?
+(defaut 0), max_backdate_days? (defaut 7) }`.
 1. Sources dans l'ordre : taches du parcours, etapes sanitaires (`kind: soin`), taches personnelles (`kind: perso`).
    Jours : `day` ; `day_param` -> valeur ajustee du parametre ; recurrence de `from_day` (defaut : debut de la phase,
    sinon `-lead_days`) a `to_day` (defaut : fin de la phase, sinon `duration_days - 1`) par pas de `every_days` ; etape :
@@ -1007,9 +1008,11 @@ due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspen
    revue v2 B5, vecteur de 60 occurrences a echeances egales).
 5. Entrees : toutes les entrees de toutes les lignes `parcours_task_logs` du lot, a plat (aucune n est jamais remplacee ni
    supprimee, contrat `x-task-log`, B4). `key` texte (`cle_invalide`) ; `id` texte non vide (`id_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
-   perdue) ; `fait` : `done_date` lisible (`date_invalide`), pas dans le futur (`date_future`), pas avant `start_date`
-   (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
-   `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible, et pour une critique dans sa fenetre
+   perdue) ; `fait` : `done_date` lisible (`date_invalide`), pas dans le futur (`date_future` : apres `today` ou apres la date
+   metier de `at`), pas plus de `max_backdate_days` avant la date metier de `at` (`antidate`, point 11), pas avant
+   `start_date` (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
+   `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible (`date_invalide`) et dans
+   `[date metier de at, day0 + duration_days - 1]` (`report_hors_bornes`, point 10), et pour une critique dans sa fenetre
    (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
    celle dont l'`id` est le plus grand (ordre des unites de code) : le resultat ne depend pas de l'ordre des lignes ni de
    la liste. Une entree invalide ne masque jamais une entree valide anterieure.
@@ -1034,12 +1037,13 @@ false, steps: [{ code, disease, offset_days, route?, withdrawal_*_days? }] }` pa
 `{ start_date: day0 }` (regles 1 a 8 inchangees). `diseases` (codes de la pile, ou `null` = pas de controle) : etape
 d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`.
 
-### 9.8 `taskReminders(occurrences, policy, today)`
-Pour les occurrences dont `reminder` vaut `app` ou `externe` et dont le statut est `a_venir`, `en_cours`, `reportee` ou
-`non_realisee` (les soins gardent les rappels de §2) : moments `ouverture` (debut de fenetre - `before_open_days`),
+### 9.8 `taskReminders(occurrences, policy, today, closed_on?)`
+Pour les occurrences dont `reminder` vaut `app` ou `externe`, dont le statut est `a_venir`, `en_cours`, `reportee` ou
+`non_realisee` **sans** `trop_tard` (point 3 ; les soins gardent les rappels de §2) : moments `ouverture` (debut de fenetre - `before_open_days`),
 `fermeture` (fin de fenetre, si `at_close` et fenetre de plus d'un jour), `retard` (fin + `after_close_days` si > 0),
-`escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, classe `externe`) ; `retard` et
-`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]` sont rendues (une par
+`escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, jamais pour une tache personnelle (`kind: perso`, D-17 P-12, point 5), classe
+`externe`) ; `retard` et
+`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), sont rendues (une par
 date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
 `reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
 

@@ -3639,7 +3639,9 @@
      "agent"
     ],
     "x-rules": [
-     "done_date dans le futur ou avant le demarrage : 422 (SEC-PARC-39)",
+     "done_date dans le futur, plus de max_backdate_days (7) avant la date metier de at, ou avant le demarrage : 422 (SEC-PARC-39, point 11)",
+     "report : new_date entre la date metier de at et le dernier jour du parcours (point 10)",
+     "window_snapshot recalcule par le serveur, received_at journalise",
      "critique : ni annulation, report dans la fenetre seulement (SEC-PARC-38)",
      "received_at serveur journalise avec at"
     ],
@@ -6409,7 +6411,8 @@
         "format": "date",
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
        }
-      }
+      },
+      "description": "Fenetre en vigueur a la saisie. Le serveur la RECALCULE a la reception (moteur, journal rejoue jusqu a at) et remplace celle du client (revue v2 point 11) ; received_at et l ecart a at sont journalises."
      }
     }
    },

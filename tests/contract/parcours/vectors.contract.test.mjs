@@ -79,7 +79,7 @@ test('generation des taches : statuts, fenetres, cles stables, idempotence', () 
 test('rappels de taches (taskReminders)', () => {
   for (const c of V.reminders) {
     const g = generate(c.generation);
-    const r = O.taskReminders(g.occurrences, policyOf(c), c.today);
+    const r = O.taskReminders(g.occurrences, policyOf(c), c.today, c.closed_on);
     assert.equal(r.ok, true, c.name);
     assert.equal(r.reminders.length, c.expected.reminders.length, `${c.name} : nombre`);
     c.expected.reminders.forEach((x, i) => subset(r.reminders[i], x, `${c.name} [${i}]`));
