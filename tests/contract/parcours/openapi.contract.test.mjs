@@ -282,3 +282,29 @@ test('ME-PARC-02 : pas des parametres ajustables (step entier, unite mineure pou
   assert.equal(ex.params.find((p) => p.code === 'prix_aliment_kg').step, 25);
   assert.equal(ex.params.find((p) => p.code === 'poids_vente_cible_kg').step, 100, 'decimal : 0,1 kg = 100 milliemes');
 });
+
+test('BE-PARC-01 : manifeste avec decalage et fuseau, raisons serveur, bascule, kpi_finals, signature', () => {
+  const m = F.paths['/v1/farms/{farmId}/parcours-manifest'].get.responses['200'].content['application/json'].schema;
+  assert.deepEqual(m.required, ['entries', 'utc_offset_minutes', 'timezone']);
+  assert.deepEqual(Object.keys(F['x-realisation-reasons'].server), ['cle_inconnue', 'tache_close']);
+  const ev = F.components.schemas.EnrollmentView.properties;
+  for (const k of ['switched_from_version_id', 'switched_from_org_version_id', 'kpi_finals']) assert.ok(ev[k], k);
+  assert.match(F['x-impact'].farm_now, /kpi_finals/);
+  assert.match(F['x-signature'].canonical, /JSON canonique/);
+});
+
+test('marques a_valider : format { list, code } (document : null, null), compte et liste ; roles d expert definis', () => {
+  const C = F.components.schemas;
+  assert.equal(C.ParcoursVersionView.properties.markers.type, 'integer');
+  assert.equal(C.ParcoursVersionView.properties.marked.items.$ref, '#/components/schemas/MarkerRef');
+  assert.deepEqual(V.errors({ list: null, code: null }, S('MarkerRef')), []);
+  assert.deepEqual(V.errors({ list: 'milestones', code: 'm1' }, S('MarkerRef')), []);
+  assert.ok(V.errors({ list: null, code: 't1' }, S('MarkerRef')).length > 0, 'marque du document sans code');
+  assert.ok(V.errors({ list: 'tasks', code: null }, S('MarkerRef')).length > 0, 'element sans code');
+  assert.ok(V.errors('tasks[t1]', S('MarkerRef')).length > 0, 'plus de texte libre');
+  assert.deepEqual(V.errors({ action: 'valider', content_hash: 'a'.repeat(64), acknowledged_markers: [{ list: 'tasks', code: 't1' }, { list: null, code: null }] }, S('TransitionDto')), []);
+  const M = F['x-role-matrix'];
+  assert.deepEqual(Object.keys(M.actor_definitions), M.actors);
+  assert.match(M.actor_definitions.expert_plateforme, /attestation/);
+  assert.match(M.referent_sanitaire, /n est pas un acteur/);
+});
