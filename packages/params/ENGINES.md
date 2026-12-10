@@ -996,7 +996,13 @@ max_personal_tasks? (defaut 20, politique de suivi), received_at?, max_backdate_
   cette date, fourni par l'appelant : le Dart n'a pas de base IANA, Q-PAR-SPEC-04 ; Africa/Douala = 60 ; vecteurs
   `business_date`). `at` hors de la forme UTC `...Z` : illisible.
 
-Journal : liste ordonnee d'entrees `{ id, type, ..., at }` (table `parcours_adjustments`, ajout seul), rejouee dans l'ordre ;
+Journal : liste ordonnee d'entrees `{ id, type, ..., at }` (table `parcours_adjustments`, ajout seul), rejouee dans l'ordre
+recu. **Ordre canonique** (Q-PARC-MS01-02, architecte 2026-12-10) : serveur et mobile passent TOUJOURS le journal au moteur
+trie par `canonicalJournal` : instant `at` normalise a la milliseconde, puis `id` (ordre des unites de code), une entree
+a `at` illisible apres toutes les autres dans son ordre d'origine (tri stable ecrit explicitement ; vecteurs
+`journal_order`). Ni le serveur ni le mobile ne reecrivent `at` : forcer un `at` strictement croissant cote mobile est
+permis mais inutile (le departage par `id` suffit) ; le serveur indexe `(enrollment_id, at, id)`. Le `seq` d'un evenement
+(§9.6 regle 3) est le rang dans cet ordre canonique ;
 chaque entree est acceptee ou refusee (raison) ; un refus ne change rien. Une entree sans `id` texte non vide est refusee
 `id_invalide` (id rendu `#<index>`), **`revert` compris** (point 9). Un type commencant par `_` est reserve (`type_inconnu`).
 
