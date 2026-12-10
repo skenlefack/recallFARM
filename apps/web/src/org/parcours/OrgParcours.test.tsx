@@ -16,7 +16,7 @@ import OrgParcours from './OrgParcours';
 import { PORG_EN, PORG_FR } from './i18n';
 import { money } from '../../lib/format';
 import { validateMessaging } from './MessagingCard';
-import { boundsText, fromMinor, minorDigits, toMinor, isAggregatePublished, isPublished, locksFrom, orgRights, parseNum, periods, rowsFrom, showsAdjustedValues, validateRows } from './logic';
+import { boundsText, fromMinor, minorDigits, toMinor, isAggregatePublished, isPublished, isRate, locksFrom, orgRights, parseNum, periods, rowsFrom, showsMedian, validateRows } from './logic';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -52,7 +52,7 @@ const HOSTILE_IMPACT: OrgImpactView = {
       parcours: 'NOM-SECRET-A',
       observance_class: 'faible',
       masked: true,
-      farms: 3,
+      contributors: 3,
       on_time_bp: 4321,
       indicators: [{ kpi: 'kpi_secret', kind: 'nombre', direction: 'min', before: 9876, now: 5432, evolution: 'degradation' }],
     },
@@ -60,8 +60,9 @@ const HOSTILE_IMPACT: OrgImpactView = {
       period: '2026-S2',
       speculation: 'espece_secrete',
       parcours: 'NOM-SECRET-B',
+      observance_class: 'moyenne',
       masked: false,
-      farms: 4, // sous le seuil, bien que « non masquee » : defense en profondeur
+      contributors: 4, // sous le seuil, bien que « non masquee » : defense en profondeur
       on_time_bp: 8765,
       indicators: [{ kpi: 'kpi_secret_b', kind: 'montant', direction: 'max', before: { amount_minor: 111111, currency: 'XAF' }, now: { amount_minor: 222222, currency: 'XAF' }, evolution: 'amelioration' }],
     },
@@ -74,22 +75,21 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     const { container } = page();
     const table = await screen.findByRole('table', { name: 'Apport agrégé par période et par parcours' });
     expect(within(table).getAllByText('Parcours A')).toHaveLength(2);
-    expect(within(table).getByText('forte')).toBeInTheDocument();
-    expect(within(table).getByText('moyenne')).toBeInTheDocument();
+    expect(within(table).getAllByText('forte').length).toBeGreaterThan(0);
+    expect(within(table).getAllByText('moyenne').length).toBeGreaterThan(0);
     expect(within(table).getByText('14')).toBeInTheDocument();
     // montants en Money : devise du serveur, jamais ecrite en dur
     expect(norm(table.textContent)).toContain(norm(money(270, 'XAF')));
     // les deux cellules masquees (3 et 2 fermes) : lignes de texte fixe seulement
     const masked = table.querySelectorAll('tr[data-masked="true"]');
-    expect(masked).toHaveLength(2);
+    expect(masked).toHaveLength(4); // A faible + les 3 classes de B : les 3 classes sont toujours rendues, masquees au besoin
     for (const row of Array.from(masked)) {
       expect(row.textContent).toContain('masqué');
-      expect(row.textContent).not.toMatch(/Parcours|faible|aviculture|\d{2,}\s?%/);
+      expect(row.textContent).not.toMatch(/Parcours|aviculture|\d{2,}\s?%/);
     }
     expect(screen.queryByText('Parcours B')).not.toBeInTheDocument();
-    expect(screen.queryByText('faible')).not.toBeInTheDocument();
     expect(container.innerHTML).not.toContain('Parcours B');
-    expect(screen.getByText('2 résultats masqués : moins de 5 fermes.')).toBeInTheDocument();
+    expect(screen.getByText('4 résultats masqués : moins de 5 fermes.')).toBeInTheDocument();
   });
 
   it('serveur hostile : masked=true ou moins de 5 fermes, aucune valeur ni aucun nom ne sort dans le DOM', async () => {
@@ -98,7 +98,7 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     const { container } = page();
     await screen.findAllByText('masqué');
     const html = container.innerHTML + document.body.textContent;
-    for (const leak of ['NOM-SECRET-A', 'NOM-SECRET-B', 'espece_secrete', 'espece secrete', 'kpi_secret', 'kpi secret', '9876', '5432', '4321', '43 %', '8765', '88 %', '111', '222', 'faible']) {
+    for (const leak of ['NOM-SECRET-A', 'NOM-SECRET-B', 'espece_secrete', 'espece secrete', 'kpi_secret', 'kpi secret', '9876', '5432', '4321', '43 %', '8765', '88 %', '111', '222']) {
       expect(html, `fuite : ${leak}`).not.toContain(leak);
     }
     expect(container.querySelector('svg')).toBeNull(); // aucune barre pour une cellule masquee
@@ -121,18 +121,18 @@ describe('Apport agrege : masquage k >= 5 (SEC-PARC-31, 32, D-17 P-8)', () => {
     const { container } = page();
     await screen.findByRole('table', { name: 'Apport agrégé par période et par parcours' });
     expect(container.querySelector('svg')).not.toBeNull();
-    expect(screen.getByText(/Parcours A, observance forte : 91 % des tâches à temps, 14 fermes/)).toBeInTheDocument();
+    expect(screen.getByText(/Parcours A, observance forte : 90 % des tâches à temps, 14 éleveurs/)).toBeInTheDocument();
   });
 
   it('isPublished : seuil et defense en profondeur', () => {
-    const base = { period: '2026-S2', speculation: 's', parcours: 'p', masked: false, farms: 5, indicators: [], on_time_bp: 1 };
+    const base = { period: '2026-S2', speculation: 's', parcours: 'p', observance_class: 'forte' as const, masked: false, contributors: 5, indicators: [], on_time_bp: 1 };
     expect(isPublished(base)).toBe(true);
-    expect(isPublished({ ...base, farms: 4 })).toBe(false);
+    expect(isPublished({ ...base, contributors: 4 })).toBe(false);
     expect(isPublished({ ...base, masked: true })).toBe(false);
-    expect(isPublished({ ...base, farms: null })).toBe(false);
+    expect(isPublished({ ...base, contributors: null })).toBe(false);
     expect(isPublished({ ...base, indicators: null })).toBe(false);
-    expect(isAggregatePublished({ param: 'a', farms: 4, masked: false, median: 1, share_adjusted_bp: 1 })).toBe(false);
-    expect(isAggregatePublished({ param: 'a', farms: 5, masked: false, median: 1, share_adjusted_bp: 1 })).toBe(true);
+    expect(isAggregatePublished({ param: 'a', share_contributors: 4, masked: false, median: 1, share_adjusted_bp: 1 })).toBe(false);
+    expect(isAggregatePublished({ param: 'a', share_contributors: 5, masked: false, median: 1, share_adjusted_bp: 1 })).toBe(true);
   });
 });
 
@@ -142,11 +142,11 @@ describe('Ajustements des membres (P-11.4)', () => {
     page();
     const table = await screen.findByRole('table', { name: 'Ajustements des membres, par réglage' });
     expect(within(table).getByText('Âge de vente')).toBeInTheDocument();
-    expect(within(table).getByText('58 %')).toBeInTheDocument();
-    expect(within(table).getByText('81 %')).toBeInTheDocument();
+    expect(within(table).getByText('60 %')).toBeInTheDocument();
+    expect(within(table).getByText('80 %')).toBeInTheDocument();
     expect(within(table).getByText(hasText(money(3200, 'XAF')))).toBeInTheDocument(); // texte complet formate depuis Money (entier + devise)
     // 12 fermes x 16 % = moins de 5 fermes ayant ajuste : ni part ni mediane
-    expect(within(table).queryByText('16 %')).not.toBeInTheDocument();
+    expect(within(within(table).getByText('Rappel coupé').closest('tr') as HTMLElement).getByText('masqué')).toBeInTheDocument(); // médiane masquée, part (15 %) visible
     expect(table.textContent).not.toContain('densite_finale');
     expect(table.textContent).not.toContain('densite finale');
     expect(within(table).getByText('Réglage masqué')).toBeInTheDocument();
@@ -165,8 +165,8 @@ describe('Ajustements des membres (P-11.4)', () => {
       organisation_id: ORG_ID,
       k_min: 5,
       aggregate: [
-        { param: 'reglage_secret', farms: 2, masked: true, median: { amount_minor: 987654, currency: 'XAF' }, share_adjusted_bp: 7777 },
-        { param: 'reglage_bas', farms: 4, masked: false, median: 31337, share_adjusted_bp: 6666 },
+        { param: 'reglage_secret', share_contributors: 2, masked: true, median: { amount_minor: 987654, currency: 'XAF' }, share_adjusted_bp: 7777 },
+        { param: 'reglage_bas', share_contributors: 4, masked: false, median: 31337, share_adjusted_bp: 6666 },
       ],
       by_farm: [],
     };
@@ -179,7 +179,7 @@ describe('Ajustements des membres (P-11.4)', () => {
 
   it('le detail par ferme vide est dit', async () => {
     login('u-aicha');
-    setTransport(override((_m, u) => (u.includes('/parcours-adjustments') ? json({ organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'x', farms: 6, masked: false, median: 1, share_adjusted_bp: 100 }], by_farm: [] }) : null)));
+    setTransport(override((_m, u) => (u.includes('/parcours-adjustments') ? json({ organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'x', share_contributors: 6, masked: false, median: 1, share_adjusted_bp: 100 }], by_farm: [] }) : null)));
     page();
     await userEvent.click(await screen.findByRole('button', { name: 'Voir le détail par ferme' }));
     expect(await screen.findByText('Aucune ferme ne partage son détail avec la Structure.')).toBeInTheDocument();
@@ -441,7 +441,7 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     const hostile: OrgAdjustmentsView = {
       organisation_id: ORG_ID,
       k_min: 5,
-      aggregate: [{ param: 'reglage_rare', param_label: 'Réglage rare', farms: 6, masked: false, median: { amount_minor: 424242, currency: 'XAF' }, share_adjusted_bp: 1667 }],
+      aggregate: [{ param: 'reglage_rare', param_label: 'Réglage rare', share_contributors: 6, masked: false, median: { amount_minor: 424242, currency: 'XAF' }, share_adjusted_bp: 1667 }],
       by_farm: [],
     };
     setTransport(override((_m, u) => (u.includes('/parcours-adjustments') ? json(hostile) : null)));
@@ -449,16 +449,19 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     await screen.findByText('Réglage rare');
     expect(container.innerHTML).not.toContain('424');
     expect(container.innerHTML).not.toContain('17 %');
-    expect(showsAdjustedValues(6, 1667)).toBe(false);
-    expect(showsAdjustedValues(30, 1667, 12)).toBe(true);
-    expect(showsAdjustedValues(30, 1667)).toBe(false); // contributors absent : masque (R1)
-    expect(showsAdjustedValues(30, 1667, null)).toBe(false);
-    expect(showsAdjustedValues(6, null)).toBe(false);
+    expect(showsMedian(12)).toBe(true);
+    expect(showsMedian(4)).toBe(false);
+    expect(showsMedian(null)).toBe(false);
+    expect(showsMedian(undefined)).toBe(false);
+    expect(isRate(1667)).toBe(false); // pas de 500 bp seulement
+    expect(isRate(9500)).toBe(true);
+    expect(isRate(10500)).toBe(false);
+    expect(isRate(null)).toBe(false);
   });
 
   it('libelles resolus du serveur ; une cellule masquee n\'en montre aucun meme si le serveur en envoie', async () => {
     login('u-aicha');
-    const v: OrgImpactView = { ...HOSTILE_IMPACT, cells: [{ ...HOSTILE_IMPACT.cells[0], parcours_label: 'LIBELLE-SECRET' }, { period: '2026-S2', speculation: 's', parcours: 'p_code', parcours_label: 'Libellé visible', masked: false, farms: 7, on_time_bp: 5000, on_time_contributors: 7, indicators: [{ kpi: 'k_code', label: 'KPI lisible', contributors: 7, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'amelioration' }] }] };
+    const v: OrgImpactView = { ...HOSTILE_IMPACT, cells: [{ ...HOSTILE_IMPACT.cells[0], parcours_label: 'LIBELLE-SECRET' }, { period: '2026-S2', speculation: 's', parcours: 'p_code', observance_class: 'forte' as const, parcours_label: 'Libellé visible', masked: false, contributors: 7, on_time_bp: 5000, on_time_contributors: 7, indicators: [{ kpi: 'k_code', label: 'KPI lisible', contributors: 7, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'amelioration' }] }] };
     setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(v) : null)));
     const { container } = page();
     expect(await screen.findAllByText('Libellé visible')).not.toHaveLength(0);
@@ -575,9 +578,9 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     login('u-aicha');
     const impact: OrgImpactView = {
       ...HOSTILE_IMPACT,
-      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours visible', masked: false, farms: 9, on_time_bp: 7373, on_time_contributors: 3, indicators: [{ kpi: 'k_rare', label: 'LIBELLE-RARE', contributors: 2, kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'amelioration' }, { kpi: 'k_ok', label: 'KPI courant', contributors: 8, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
+      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', observance_class: 'forte' as const, parcours_label: 'Parcours visible', masked: false, contributors: 9, on_time_bp: 7373, on_time_contributors: 3, indicators: [{ kpi: 'k_rare', label: 'LIBELLE-RARE', contributors: 2, kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'amelioration' }, { kpi: 'k_ok', label: 'KPI courant', contributors: 8, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
     };
-    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_rare', param_label: 'Réglage courant', contributors: 3, farms: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
+    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_rare', param_label: 'Réglage courant', contributors: 3, share_contributors: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
     setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(impact) : u.includes('/parcours-adjustments') ? json(adj) : null)));
     const { container } = page();
     await screen.findByText(/KPI courant/);
@@ -590,9 +593,9 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     login('u-aicha');
     const impact: OrgImpactView = {
       ...HOSTILE_IMPACT,
-      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours R1', masked: false, farms: 9, on_time_bp: 7373, indicators: [{ kpi: 'k_none', label: 'LIBELLE-SANS', kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'stable' }, { kpi: 'k_null', label: 'LIBELLE-NULL', contributors: null, kind: 'nombre', direction: 'max', before: 4141, now: 4242, evolution: 'stable' }, { kpi: 'k_ok', label: 'KPI affiche', contributors: 5, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
+      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', observance_class: 'forte' as const, parcours_label: 'Parcours R1', masked: false, contributors: 9, on_time_bp: 7373, indicators: [{ kpi: 'k_none', label: 'LIBELLE-SANS', kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'stable' }, { kpi: 'k_null', label: 'LIBELLE-NULL', contributors: null, kind: 'nombre', direction: 'max', before: 4141, now: 4242, evolution: 'stable' }, { kpi: 'k_ok', label: 'KPI affiche', contributors: 5, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
     };
-    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_x', param_label: 'Réglage sans compteur', farms: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
+    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_x', param_label: 'Réglage sans compteur', share_contributors: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
     setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(impact) : u.includes('/parcours-adjustments') ? json(adj) : null)));
     const { container } = page();
     await screen.findByText(/KPI affiche/);
@@ -606,8 +609,8 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
       organisation_id: ORG_ID,
       k_min: 5,
       aggregate: [
-        { param: 'age_vente_j', param_label: 'Âge de vente', contributors: 8, farms: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
-        { param: 'densite_finale', param_label: null, contributors: 2, farms: null, masked: true, median: null, share_adjusted_bp: null },
+        { param: 'age_vente_j', param_label: 'Âge de vente', contributors: 8, share_contributors: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
+        { param: 'densite_finale', param_label: null, contributors: 2, share_contributors: null, masked: true, median: null, share_adjusted_bp: null },
       ],
       by_farm: [{ farm_id: 'c1c1c1c1-0001-4000-8000-000000000001', adjusted_params: ['age_vente_j', 'densite_finale'] }],
     };
@@ -658,5 +661,26 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les règles' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].monthly_budget).toEqual({ amount_minor: 12345, currency: 'EUR' });
+  });
+
+  it('k-anonymat v3 : taux hors pas de 500 refuses, 3 classes toujours visibles (masquees), part visible quand la mediane est masquee', async () => {
+    login('u-aicha');
+    const impact: OrgImpactView = {
+      ...HOSTILE_IMPACT,
+      cells: ['forte', 'moyenne', 'faible'].map((o, i) => ({ period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours V3', observance_class: o as 'forte', masked: i === 2, contributors: i === 2 ? null : 8, on_time_bp: i === 2 ? null : i === 0 ? 7333 : 7500, on_time_contributors: i === 2 ? null : 8, indicators: i === 2 ? null : [{ kpi: 'k', label: 'KPI v3', contributors: 8, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] })),
+    };
+    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_v3', param_label: 'Réglage V3', share_contributors: 20, contributors: 3, masked: false, median: 98765, share_adjusted_bp: 1500 }], by_farm: [] };
+    setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(impact) : u.includes('/parcours-adjustments') ? json(adj) : null)));
+    const { container } = page();
+    const table = await screen.findByRole('table', { name: 'Apport agrégé par période et par parcours' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.textContent).join('|')).toMatch(/forte.*moyenne.*faible/);
+    expect(rows[2].getAttribute('data-masked')).toBe('true');
+    expect(norm(table.textContent)).not.toContain('73 %'); // 7333 n'est pas un pas de 500
+    expect(norm(table.textContent)).toContain('75 %');
+    expect(container.innerHTML).not.toContain('98765');
+    expect(container.innerHTML).not.toContain('98 765');
+    expect(await screen.findByText('15 %')).toBeInTheDocument(); // la part reste, la mediane est masquee
   });
 });

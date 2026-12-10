@@ -53,31 +53,33 @@ function seedAttestations(): ExpertAttestationView[] {
 
 /** Cellules brutes (nombre de fermes consentantes reel) ; le masquage se decide a l'envoi. */
 const RAW_CELLS = [
-  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'forte' as const, farms: 14, on_time: 9100, before: 8.1, now: 4.0, margin: 270 },
-  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'moyenne' as const, farms: 9, on_time: 7200, before: 7.8, now: 5.6, margin: 190 },
-  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'faible' as const, farms: 3, on_time: 3000, before: 9.5, now: 9.9, margin: 20 },
-  { speculation: 'aviculture', parcours: 'Parcours B', obs: undefined, farms: 2, on_time: 5000, before: 6, now: 5, margin: 50 },
+  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'forte' as const, owners: 14, on_time: 9000, before: 8.1, now: 4.0, margin: 270 },
+  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'moyenne' as const, owners: 9, on_time: 7000, before: 7.8, now: 5.6, margin: 190 },
+  { speculation: 'aviculture', parcours: 'Parcours A', obs: 'faible' as const, owners: 3, on_time: 3000, before: 9.5, now: 9.9, margin: 20 },
+  { speculation: 'aviculture', parcours: 'Parcours B', obs: 'forte' as const, owners: 2, on_time: 5000, before: 6, now: 5, margin: 50 },
+  { speculation: 'aviculture', parcours: 'Parcours B', obs: 'moyenne' as const, owners: 1, on_time: 5000, before: 6, now: 5, margin: 50 },
+  { speculation: 'aviculture', parcours: 'Parcours B', obs: 'faible' as const, owners: 4, on_time: 5000, before: 6, now: 5, margin: 50 },
 ];
 
 function impact(period: string, speculation: string | null): OrgImpactView {
   const cells: OrgImpactCell[] = RAW_CELLS.filter((c) => !speculation || c.speculation === speculation).map((c) => {
-    if (c.farms < K_MIN) {
+    if (c.owners < K_MIN) {
       // masquee : AUCUNE valeur (ni nom de parcours, ni classe, ni nombre de fermes)
-      return { period, speculation: c.speculation, parcours: null, parcours_label: null, masked: true, farms: null, indicators: null, on_time_bp: null };
+      return { period, speculation: c.speculation, parcours: null, parcours_label: null, observance_class: c.obs, masked: true, contributors: null, indicators: null, on_time_bp: null, on_time_contributors: null };
     }
     return {
       period,
       speculation: c.speculation,
       parcours: c.parcours.toLowerCase().replace(' ', '_'),
       parcours_label: c.parcours,
-      ...(c.obs ? { observance_class: c.obs } : {}),
+      observance_class: c.obs,
       masked: false,
-      farms: c.farms,
+      contributors: c.owners,
       on_time_bp: c.on_time,
-      on_time_contributors: c.farms,
+      on_time_contributors: c.owners,
       indicators: [
-        { kpi: 'mortalite_pct', label: 'Mortalité (%)', contributors: c.farms, kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
-        { kpi: 'marge_par_sujet', label: 'Marge par sujet', contributors: c.farms, kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
+        { kpi: 'mortalite_pct', label: 'Mortalité (%)', contributors: c.owners, kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
+        { kpi: 'marge_par_sujet', label: 'Marge par sujet', contributors: c.owners, kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
       ],
     };
   });
@@ -89,10 +91,10 @@ function adjustments(): OrgAdjustmentsView {
     organisation_id: ORG_ID,
     k_min: 5,
     aggregate: [
-      { param: 'age_vente_j', param_label: 'Âge de vente', farms: 31, contributors: 18, masked: false, median: 42, share_adjusted_bp: 5800 },
-      { param: 'prix_vente_poulet', param_label: 'Prix de vente d’un poulet', farms: 23, contributors: 19, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8100 },
-      { param: 'reminder_off', param_label: 'Rappel coupé', farms: 12, contributors: 2, masked: false, median: null, share_adjusted_bp: 1600 },
-      { param: 'densite_finale', param_label: null, farms: null, masked: true, median: null, share_adjusted_bp: null },
+      { param: 'age_vente_j', param_label: 'Âge de vente', share_contributors: 31, contributors: 18, masked: false, median: 42, share_adjusted_bp: 6000 },
+      { param: 'prix_vente_poulet', param_label: 'Prix de vente d’un poulet', share_contributors: 23, contributors: 19, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8000 },
+      { param: 'reminder_off', param_label: 'Rappel coupé', share_contributors: 12, contributors: 2, masked: false, median: null, share_adjusted_bp: 1500 },
+      { param: 'densite_finale', param_label: null, share_contributors: null, contributors: null, masked: true, median: null, share_adjusted_bp: null },
     ],
     by_farm: [
       { farm_id: 'c1c1c1c1-0001-4000-8000-000000000001', adjusted_params: ['age_vente_j', 'prix_vente_poulet'], reminders_off: 1, personal_tasks: 2 },
