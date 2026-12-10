@@ -159,7 +159,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors(cell({ masked: false, contributors: 5, indicators: [{ kpi: 'marge', kind: 'montant', direction: 'min', before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' }, evolution: 'amelioration' }], on_time_bp: 8000 }), S('OrgImpactView')), []);
   // Point 15 : un montant n'est jamais un nombre nu.
   assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
-  const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [], next_cursor: null });
   assert.deepEqual(V.errors(agg({ share_contributors: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ share_contributors: null, masked: true, contributors: null, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
   assert.ok(V.errors(agg({ share_contributors: 3, masked: false, contributors: 3, median: null, share_adjusted_bp: 500 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
@@ -233,7 +233,7 @@ test('R-WEB02-04 : libelles resolus dans les reponses, aucun libelle sur une cel
   const noClass = cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null }); delete noClass.cells[0].observance_class;
   assert.ok(V.errors(noClass, S('OrgImpactView')).length > 0, 'classe d observance toujours presente, meme masquee (DI-PARC-02)');
   assert.deepEqual(V.errors(cell({ masked: false, contributors: 5, indicators: [{ kpi: 'mortalite', label: 'Mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration' }], on_time_bp: 7000, parcours_label: 'Poulet de chair en 45 jours' }), S('OrgImpactView')), []);
-  const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
+  const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [], next_cursor: null });
   assert.ok(V.errors(agg({ share_contributors: null, masked: true, contributors: null, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
 });
 
@@ -259,7 +259,7 @@ test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adap
 
 test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si la cellule atteint 5 fermes', () => {
   const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
-  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', share_contributors: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 500, ...a }], by_farm: [] });
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', share_contributors: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 500, ...a }], by_farm: [], next_cursor: null });
   assert.ok(V.errors(agg({ contributors: 1, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')).length > 0, 'mediane d une seule ferme refusee');
   assert.deepEqual(V.errors(agg({ contributors: 1, median: null }), S('OrgAdjustmentsView')), []);
   assert.deepEqual(V.errors(agg({ contributors: 6, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')), []);
@@ -357,7 +357,7 @@ test('revue DI-PARC-02 : aucune somme absolue dans les vues de Structure ; taux 
   assert.deepEqual(V.errors(cell({ on_time_bp: 8500, on_time_contributors: 10 }), S('OrgImpactView')), []);
   assert.ok(V.errors(cell({ on_time_bp: 8123, on_time_contributors: 10 }), S('OrgImpactView')).length > 0, 'taux non arrondi a 500 bp refuse');
   assert.ok(V.errors(cell({ on_time_bp: 8500, total: 40 }), S('OrgImpactView')).length > 0, 'somme absolue refusee');
-  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', masked: false, share_contributors: 12, contributors: 6, median: 350, ...a }], by_farm: [] });
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', masked: false, share_contributors: 12, contributors: 6, median: 350, ...a }], by_farm: [], next_cursor: null });
   assert.ok(V.errors(agg({ share_adjusted_bp: 5100 }), S('OrgAdjustmentsView')).length > 0, 'part non arrondie refusee');
   assert.deepEqual(V.errors(agg({ share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ share_adjusted_bp: 5000, share_contributors: 4 }), S('OrgAdjustmentsView')).length > 0, 'base du taux sous 5 proprietaires refusee');
@@ -473,4 +473,18 @@ test('base_stamp : format <level>:<code>@<version> ecrit dans le schema et x-sig
   }
   assert.match(F['x-signature'].base_stamp, /<level>:<code>@<version>/);
   assert.match(F['x-signature'].base_stamp, /octet pour octet/);
+});
+
+test('R-BB01-05 : by_farm pagine par next_cursor (corps) et parametre cursor, 500 fermes au plus', () => {
+  const C = F.components.schemas;
+  const op = F.paths['/v1/organisations/{orgId}/parcours-adjustments'].get;
+  assert.ok(C.OrgAdjustmentsView.required.includes('next_cursor'));
+  assert.equal(C.OrgAdjustmentsView.properties.by_farm.maxItems, 500);
+  assert.ok(op.parameters.some((x) => x.name === 'cursor' && x.in === 'query'), 'parametre cursor');
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const v = (x) => ({ organisation_id: org, k_min: 5, aggregate: [], by_farm: [], ...x });
+  assert.deepEqual(V.errors(v({ next_cursor: null }), S('OrgAdjustmentsView')), []);
+  assert.deepEqual(V.errors(v({ next_cursor: '9b2e1c3a-0000-4000-8000-000000000001' }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(v({}), S('OrgAdjustmentsView')).length > 0, 'next_cursor obligatoire (null en fin)');
+  assert.match(C.OrgAdjustmentsView.properties.next_cursor.description, /X-Next-Cursor \(abandonne\)/);
 });

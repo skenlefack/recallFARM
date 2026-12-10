@@ -5362,6 +5362,16 @@
        "type": "string",
        "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
       }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 200,
+       "description": "Valeur de next_cursor de la page precedente (R-BB01-05) ; absent pour la premiere page. Curseur inconnu ou mal forme : 422."
+      }
      }
     ],
     "x-roles": [
@@ -9306,10 +9316,19 @@
      "organisation_id",
      "k_min",
      "aggregate",
-     "by_farm"
+     "by_farm",
+     "next_cursor"
     ],
     "additionalProperties": false,
     "properties": {
+     "next_cursor": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "R-BB01-05 : curseur opaque de la page suivante de by_farm (500 fermes au plus par page, ordre stable de l identifiant de ferme) ; null quand il n en reste plus. A renvoyer tel quel dans le parametre `cursor`. aggregate est identique sur toutes les pages. Remplace l en-tete X-Next-Cursor (abandonne)."
+     },
      "organisation_id": {
       "type": "string",
       "format": "uuid"
@@ -9460,7 +9479,8 @@
      },
      "by_farm": {
       "type": "array",
-      "description": "Seulement les fermes sous partage_organisation en vigueur (agent : son farmer_scope) ; jamais les textes libres (motifs, taches personnelles).",
+      "maxItems": 500,
+      "description": "Une page (500 fermes au plus, suite par next_cursor). Seulement les fermes sous partage_organisation en vigueur (agent : son farmer_scope) ; jamais les textes libres (motifs, taches personnelles).",
       "items": {
        "type": "object",
        "required": [
