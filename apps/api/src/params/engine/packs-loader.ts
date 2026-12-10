@@ -18,6 +18,6 @@ export function loadPacksFromDir(dir = defaultPacksDir()): PackDoc[] {
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as PackDoc);
 }
 
-export function loadVectors(name: 'expressions' | 'resolution' | 'reminders' | 'semver' | 'phone' | 'speculations' | 'workflows' | 'entitlements', dir = defaultVectorsDir()): any {
+export function loadVectors(name: 'expressions' | 'resolution' | 'reminders' | 'semver' | 'phone' | 'speculations' | 'workflows' | 'entitlements' | 'parcours', dir = defaultVectorsDir()): any {
   return JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8'));
 }
