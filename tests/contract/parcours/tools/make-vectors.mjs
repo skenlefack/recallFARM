@@ -177,6 +177,8 @@ V.generation = [
   G('B3 Douala : changement a 23 h 30 UTC le 8 = 9 mars a Douala, fenetre deja close', { ctx: { today: '2026-03-09', utc_offset_minutes: 60 }, journal: [{ id: 'w', type: 'task_window', task: 't_j5', before_days: 1, after_days: 3, at: '2026-03-08T23:30:00Z' }], expected: { by_key: { 't_j5#0': { window_end: '2026-03-08', status: 'non_realisee' } } } }),
   G('B3 meme instant en UTC (decalage 0) : 8 mars, fenetre encore ouverte, appliquee', { ctx: { today: '2026-03-09', utc_offset_minutes: 0 }, journal: [{ id: 'w', type: 'task_window', task: 't_j5', before_days: 1, after_days: 3, at: '2026-03-08T23:30:00Z' }], expected: { by_key: { 't_j5#0': { window_end: '2026-03-09', status: 'en_cours' } } } }),
   G('point 7 : premiere realisation calculee des entrees ; date de demarrage deplacee ensuite : figee', { ctx: { today: '2026-03-01' }, journal: [{ id: 's', type: 'start_date', date: '2026-03-02', at: '2026-03-01T08:00:00Z' }], entries: [fait('t_daily#0', '2026-03-01', '2026-03-01T07:00:00Z')], expected: { day0_date: '2026-03-01', by_key: { 't_daily#0': { status: 'realisee_dans_les_delais' } } } }),
+  G('point 6 : etape d une maladie a protocole mandatory du pays : critique d office, annulation ignoree', { ctx: { today: '2026-03-05', mandatory_diseases: ['d1'] }, patch: { health_steps: [{ ...mini.health_steps[0], critical: false }] }, entries: [{ key: 's1#0', state: 'annule', reason: 'meteo', at: at(5) }], expected: { ignored_entries: [{ index: 0, reason: 'critique' }], by_key: { 's1#0': { critical: true, status: 'en_cours' } } } }),
+  G('point 6 : meme etape sans protocole mandatory : non critique, annulation acceptee', { ctx: { today: '2026-03-05' }, patch: { health_steps: [{ ...mini.health_steps[0], critical: false }] }, entries: [{ key: 's1#0', state: 'annule', reason: 'meteo', at: at(5) }], expected: { by_key: { 's1#0': { critical: false, status: 'annulee' } } } }),
   G('B4 : une saisie invalide posterieure (annulation d une critique) n efface pas la realisation', { entries: [fait('t_crit#0', '2026-03-04', '2026-03-04T08:00:00Z'), { key: 't_crit#0', state: 'annule', reason: 'meteo', at: '2026-03-04T09:00:00Z' }], expected: { ignored_entries: [{ index: 1, reason: 'critique' }], by_key: { 't_crit#0': { status: 'realisee_dans_les_delais', done_date: '2026-03-04' } } } }),
   G('B4 : meme at sur deux telephones, le plus grand id l emporte (ordre des lignes 1)', { ctx: { today: '2026-03-06' }, entries: [{ id: 'b', key: 't_j5#0', state: 'annule', reason: 'meteo', at: '2026-03-06T08:00:00Z' }, { id: 'a', ...fait('t_j5#0', '2026-03-06', '2026-03-06T08:00:00Z') }], expected: { by_key: { 't_j5#0': { status: 'annulee' } } } }),
   G('B4 : meme cas, lignes dans l autre ordre (ordre des lignes 2)', { ctx: { today: '2026-03-06' }, entries: [{ id: 'a', ...fait('t_j5#0', '2026-03-06', '2026-03-06T08:00:00Z') }, { id: 'b', key: 't_j5#0', state: 'annule', reason: 'meteo', at: '2026-03-06T08:00:00Z' }], expected: { by_key: { 't_j5#0': { status: 'annulee' } } } }),
@@ -324,6 +326,16 @@ const withIds = (spec) => {
 V.generation.forEach(withIds);
 V.reminders.forEach((c) => withIds(c.generation));
 V.report.forEach((c) => withIds(c.generation));
+V.remap = [
+  { name: 'point 16 : bascule de version le 8 mars, t_daily passe a un jour sur deux : rattachement par code et jour du parcours', old: 'mini', new: 'mini', new_patch: { tasks: mini.tasks.map((t) => (t.code === 't_daily' ? { ...t, every_days: 2 } : t)) }, enrollment: E, switched_at: '2026-03-08T00:00:00Z',
+    entries: [
+      { id: 'e1', key: 't_daily#2', state: 'fait', done_date: '2026-03-03', at: '2026-03-03T08:00:00Z' },
+      { id: 'e2', key: 't_daily#1', state: 'fait', done_date: '2026-03-02', at: '2026-03-02T08:00:00Z' },
+      { id: 'e3', key: 't_j5#0', state: 'fait', done_date: '2026-03-06', at: '2026-03-06T08:00:00Z' },
+      { id: 'e4', key: 't_daily#0', state: 'fait', done_date: '2026-03-01', at: '2026-03-09T08:00:00Z' },
+    ],
+    expected: { ok: true, orphans: ['t_daily#1'], entries: [{ id: 'e1', key: 't_daily#1', previous_key: 't_daily#2' }, { id: 'e3', key: 't_j5#0' }, { id: 'e4', key: 't_daily#0' }] } },
+];
 V.business_date = [
   { name: 'Douala (+60) : 23 h 30 UTC le 3 = 4 mars', at: '2026-03-03T23:30:00Z', offset: 60, expected: '2026-03-04' },
   { name: 'UTC : meme instant = 3 mars', at: '2026-03-03T23:30:00Z', offset: 0, expected: '2026-03-03' },

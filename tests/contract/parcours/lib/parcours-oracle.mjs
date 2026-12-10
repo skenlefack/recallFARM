@@ -630,6 +630,9 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   const optional = Array.isArray(ctx.optional_statuses) ? ctx.optional_statuses : [];
   const offset = isInt(ctx.utc_offset_minutes) ? ctx.utc_offset_minutes : 0;
   const maxBack = isInt(ctx.max_backdate_days) ? ctx.max_backdate_days : 7;
+  // Point 6 (D-17 P-12) : une etape dont la maladie releve d'un protocole `mandatory` du pays applicable au sujet est
+  // critique d'office, quel que soit le parcours (codes fournis par l'appelant depuis la pile resolue).
+  const mandatory = new Set(Array.isArray(ctx.mandatory_diseases) ? ctx.mandatory_diseases.filter(isStr) : []);
   const last = doc.duration_days - 1;
   const occ = [];
   const push = (src, kind, days, win, extra) => {
@@ -662,7 +665,7 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       push(t, 'tache', days, t.window, { late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null, critical, category: t.category, reminder: reminderOf(t, critical),
         ajuste: a.adjusted.tasks.includes(t.code) || a.reminders_off.includes(t.code) || (t.day_param !== undefined && a.adjusted.params.includes(t.day_param)) });
     }
-    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false, category: 'sante', reminder: 'protocole', ajuste: false });
+    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false || mandatory.has(s.disease), category: 'sante', reminder: 'protocole', ajuste: false });
     for (const t of a.personal_tasks ?? []) {
       const days = isInt(t.day) ? [t.day] : range(t.from_day, t.to_day, t.every_days);
       push(t, 'perso', days, t.window, { critical: false, category: t.category, reminder: a.reminders_off.includes(t.code) ? 'aucun' : 'app', ajuste: true });
@@ -732,6 +735,28 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
     return r;
   });
   return { ok: true, day0_date: dateOf(b.day0), occurrences: out, ignored_entries: ignored, orphans };
+}
+
+// ---- §9.6 bis Bascule de version : correspondance des cles (revue v2 point 16) -----------------------------------------
+// Les realisations saisies AVANT la bascule (at < switched_at) portent des cles de l'ancienne version. Une cle ancienne
+// est rattachee a l'occurrence de la nouvelle version de MEME CODE et de MEME JOUR du parcours ; sinon elle est orpheline
+// (gardee, jamais supprimee, jamais rattachee a une autre occurrence). Les entrees posterieures sont gardees telles quelles.
+export function remapEntries(oldDoc, newDoc, enr, adjOld, adjNew, entries, switchedAt) {
+  const sw = instantKey(switchedAt); if (sw === null) return { ok: false, error: 'invalid_date' };
+  const ctx = { today: '9999-12-31' };
+  const go = generateTasks(oldDoc, enr, adjOld, [], ctx); if (!go.ok) return go;
+  const gn = generateTasks(newDoc, enr, adjNew, [], ctx); if (!gn.ok) return gn;
+  const oldDay = new Map(go.occurrences.map((o) => [o.key, `${o.code}@${o.day}`]));
+  const newKey = new Map(gn.occurrences.map((o) => [`${o.code}@${o.day}`, o.key]));
+  const out = []; const orphans = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const at = isObj(e) ? instantKey(e.at) : null;
+    if (!isObj(e) || at === null || at >= sw) { out.push(e); continue; }
+    const k = newKey.get(oldDay.get(e.key));
+    if (k === undefined) { if (!orphans.includes(e.key)) orphans.push(e.key); continue; }
+    out.push(k === e.key ? e : { ...e, key: k, previous_key: e.key });
+  }
+  return { ok: true, entries: out, orphans };
 }
 
 // ---- §9.7 Protocole sanitaire pour le moteur de rappels (§2) ----------------------------------------------------------

@@ -992,7 +992,9 @@ locale (SEC-PARC-28).
 `enrollment` : `{ start_date (effective : adj.start_date), start_day, closed_on? }` ; `adj` : sortie de §9.4 ; `entries` :
 realisations `{ key, state: fait | annule | reporte, at, done_date?, new_date?, reason?, window_snapshot? { start, end,
 due }, ... }` ; `ctx` : `{ today (date metier du pays), optional_statuses (politique de suivi), suspended?, utc_offset_minutes?
-(defaut 0), max_backdate_days? (defaut 7) }`.
+(defaut 0), max_backdate_days? (defaut 7), mandatory_diseases? }`. `mandatory_diseases` : maladies des protocoles
+`vaccination_protocol` `mandatory: true` de la pile resolue applicables au sujet (espece, type de production), fournies
+par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'office** (D-17 P-12, revue v2 point 6).
 1. Sources dans l'ordre : taches du parcours, etapes sanitaires (`kind: soin`), taches personnelles (`kind: perso`).
    Jours : `day` ; `day_param` -> valeur ajustee du parametre ; recurrence de `from_day` (defaut : debut de la phase,
    sinon `-lead_days`) a `to_day` (defaut : fin de la phase, sinon `duration_days - 1`) par pas de `every_days` ; etape :
@@ -1030,6 +1032,14 @@ due }, ... }` ; `ctx` : `{ today (date metier du pays), optional_statuses (polit
    `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
 
 Idempotence : memes entrees, meme sortie (aucun identifiant aleatoire ; le serveur stocke les realisations par cle).
+
+### 9.6 bis `remapEntries(oldDoc, newDoc, enrollment, adjOld, adjNew, entries, switched_at)` (bascule de version)
+Quand un lot passe a une nouvelle version (`proposee` acceptee ou `imposee_sanitaire`), les realisations saisies **avant**
+`switched_at` portent des cles de l'ancienne version : chacune est rattachee a l'occurrence de la nouvelle version de
+**meme code et meme jour du parcours** (nouvelle `key`, `previous_key` garde) ; sans correspondance, elle devient
+orpheline (`orphans`, jamais supprimee, jamais rattachee a une autre occurrence). Les entrees posterieures sont gardees
+telles quelles. Le serveur enregistre `switched_at` sur l'inscription ; le mobile applique la meme regle (vecteurs
+`remap`, revue v2 point 16).
 
 ### 9.7 `healthProtocol(doc, diseases)`
 Objet `{ kind: vaccination_protocol, code: parcours.<code>, species, production_type?, reference: start_date, mandatory:
@@ -1083,8 +1093,8 @@ produit, plancher du parcours) ; aucun des deux : `null` ; la vente reste bloque
 Erreurs bloquantes en plus de §9.2 (sur le document **resolu** dans chaque pile controlee) : schema de saisie ; maladie,
 intrant, objet `kpi`, `species_profile`, `production_type`, `checklist` absents de la pile ; source citee inconnue ;
 valeur sanitaire sans source (SEC-PARC-22) ; parcours global sans politiques explicites sur `phases`, `tasks`,
-`health_steps`, `biosecurity`, `params` ; protocole de rage du pays retire ou espace dans un parcours de l'espece qui le
-porte ; antimicrobien classe critique par le pack pays en usage preventif ; marque `a_valider` (validation et
+`health_steps`, `biosecurity`, `params` ; etape d'une maladie couverte par un protocole `mandatory` du pays applicable a l'espece retiree, espacee ou rendue
+non critique (aucune maladie n'est nommee dans le code, revue v2 point 6) ; antimicrobien classe critique par le pack pays en usage preventif ; marque `a_valider` (validation et
 publication) ; limites SEC-PARC-20 (256 Kio canoniques, profondeur 8, textes de 2 000 caracteres, cles `__proto__`,
 `constructor`, `prototype`). Avertissements : etape sanitaire dont la maladie est deja couverte par un protocole national
 applicable ; surcharge dont la base n'est plus servie ; texte qui ressemble a un telephone ou a un e-mail (SEC-PARC-17).

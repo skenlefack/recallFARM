@@ -3410,6 +3410,109 @@
    }
   },
   {
+   "name": "point 6 : etape d une maladie a protocole mandatory du pays : critique d office, annulation ignoree",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "s1#0",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-05T08:00:00.000Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-05",
+    "mandatory_diseases": [
+     "d1"
+    ]
+   },
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": false
+     }
+    ]
+   },
+   "expected": {
+    "ignored_entries": [
+     {
+      "index": 0,
+      "reason": "critique"
+     }
+    ],
+    "by_key": {
+     "s1#0": {
+      "critical": true,
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "point 6 : meme etape sans protocole mandatory : non critique, annulation acceptee",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "s1#0",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-05T08:00:00.000Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-05"
+   },
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": false
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "s1#0": {
+      "critical": false,
+      "status": "annulee"
+     }
+    }
+   }
+  },
+  {
    "name": "B4 : une saisie invalide posterieure (annulation d une critique) n efface pas la realisation",
    "doc": "mini",
    "enrollment": {
@@ -5306,6 +5409,143 @@
      {
       "step": "s1",
       "reason": "maladie_inconnue"
+     }
+    ]
+   }
+  }
+ ],
+ "remap": [
+  {
+   "name": "point 16 : bascule de version le 8 mars, t_daily passe a un jour sur deux : rattachement par code et jour du parcours",
+   "old": "mini",
+   "new": "mini",
+   "new_patch": {
+    "tasks": [
+     {
+      "code": "t_daily",
+      "phase": "a",
+      "every_days": 2,
+      "category": "hygiene",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_j5",
+      "phase": "b",
+      "day": 5,
+      "window": {
+       "before_days": 1,
+       "after_days": 2
+      },
+      "window_adjust": {
+       "before_max": 2,
+       "after_max": 3
+      },
+      "category": "pesee",
+      "reminder": {
+       "enabled": true
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": true,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_rec",
+      "every_days": 3,
+      "from_day": 2,
+      "to_day": 9,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "late_limit_days": 2,
+      "category": "alimentation",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "t_param",
+      "day_param": "p_day",
+      "category": "economie",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "switched_at": "2026-03-08T00:00:00Z",
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_daily#2",
+     "state": "fait",
+     "done_date": "2026-03-03",
+     "at": "2026-03-03T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_daily#1",
+     "state": "fait",
+     "done_date": "2026-03-02",
+     "at": "2026-03-02T08:00:00Z"
+    },
+    {
+     "id": "e3",
+     "key": "t_j5#0",
+     "state": "fait",
+     "done_date": "2026-03-06",
+     "at": "2026-03-06T08:00:00Z"
+    },
+    {
+     "id": "e4",
+     "key": "t_daily#0",
+     "state": "fait",
+     "done_date": "2026-03-01",
+     "at": "2026-03-09T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "ok": true,
+    "orphans": [
+     "t_daily#1"
+    ],
+    "entries": [
+     {
+      "id": "e1",
+      "key": "t_daily#1",
+      "previous_key": "t_daily#2"
+     },
+     {
+      "id": "e3",
+      "key": "t_j5#0"
+     },
+     {
+      "id": "e4",
+      "key": "t_daily#0"
      }
     ]
    }

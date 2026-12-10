@@ -30,7 +30,7 @@ const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ??
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
   assert.equal(V.version, 2);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation'];
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -174,6 +174,18 @@ test('B4 : l entree valide la plus recente decide, independamment de l ordre des
   const a = generate(V.generation.find((c) => c.name.includes('ordre des lignes 1')));
   const b = generate(V.generation.find((c) => c.name.includes('ordre des lignes 2')));
   assert.deepEqual(a.occurrences, b.occurrences);
+});
+
+test('point 16 : bascule de version, rattachement des realisations par code et jour du parcours', () => {
+  for (const c of V.remap) {
+    const oldDoc = docOf(c.old, c.old_patch); const newDoc = docOf(c.new, c.new_patch);
+    const ctx = { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day };
+    const r = O.remapEntries(oldDoc, newDoc, c.enrollment, O.applyFarmAdjustments(oldDoc, ctx, []), O.applyFarmAdjustments(newDoc, ctx, []), c.entries, c.switched_at);
+    assert.equal(r.ok, c.expected.ok, c.name);
+    assert.deepEqual(r.orphans, c.expected.orphans, `${c.name} : orphelines`);
+    assert.equal(r.entries.length, c.expected.entries.length, `${c.name} : nombre`);
+    c.expected.entries.forEach((e, i) => subset(r.entries[i], e, `${c.name} [${i}]`));
+  }
 });
 
 test('date metier d un instant (decalage du pays) et premiere realisation', () => {
