@@ -966,12 +966,28 @@ export type AdjustRejectReason =
 export interface WindowEvent {
   date: number;
   window: ParcoursWindow;
+  /** Rank of the entry in the journal: tie-break with the start date moves on the same day (P-14). */
+  seq: number;
+}
+
+/**
+ * A move of the start date (D-17 P-14): from the business date `date` (effective instant max(at, received_at)), the
+ * occurrences still open follow `day0`; closed ones keep their due date and window (`start_frozen`).
+ */
+export interface StartEvent {
+  date: string;
+  day0: string;
+  seq: number;
 }
 
 export interface FarmAdjustments {
   ok: true;
   values: Record<string, ParamValue>;
   start_date: string;
+  /** Start date chosen at the opening (before any move). */
+  start_origin: string;
+  /** Moves of the start date in journal order (P-14), read by `generateTasks`. */
+  start_events: StartEvent[];
   /** Latest window of each adjusted task (display). */
   windows: Record<string, ParcoursWindow>;
   /** Window changes in journal order, read by `generateTasks`. */
@@ -1072,9 +1088,7 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
   const milestones: Record<string, string> = {};
   const personal: PersonalTask[] = [];
   const off = new Set<string>();
-  /** Personal tasks removed (and their window changes): their occurrences may already be closed (B1). */
-  const removedPersonal = new Map<string, PersonalTask>();
-  const removedEvents = new Map<string, WindowEvent[]>();
+  const startEvents: StartEvent[] = [];
   const accepted: string[] = [];
   const rejected: FarmAdjustments['rejected'] = [];
   const inverses = new Map<string, Inverse>();
@@ -1097,35 +1111,8 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
     return { eff: rc > at ? rc : at, back: businessDate(rc, offset)! - businessDate(at, offset)! > maxBack };
   };
 
-  /**
-   * B1: smallest EFFECTIVE window end of the occurrences of the calendar in force, computed by the generation itself
-   * (window events applied while the occurrence is open, milestones included), removed personal tasks included (a removal
-   * then a revert must not reopen an occurrence). Null when the calendar cannot be generated.
-   */
-  const firstClose = (): number | null => {
-    const all = new Map(removedPersonal);
-    for (const t of personal) all.set(t.code, t);
-    const windowEvents: Record<string, WindowEvent[]> = {};
-    for (const [code, ev] of removedEvents) windowEvents[code] = ev;
-    for (const [code, ev] of events) windowEvents[code] = ev;
-    const g = generateTasks(
-      doc,
-      { start_date: parcoursDate(start), start_day: startDay },
-      { values, window_events: windowEvents, milestones, personal_tasks: [...all.values()], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } },
-      [],
-      { today: '9999-12-31' },
-    );
-    if (!g.ok) return null;
-    let best: number | null = null;
-    for (const o of g.occurrences) {
-      const end = parcoursDay(o.window_end)!;
-      if (best === null || end < best) best = end;
-    }
-    return best;
-  };
-
   /** Applies an entry (from the journal, or the inverse of a reverted one): the refusal, or the inverse of this entry. */
-  const apply = (x: Raw): AdjustRejectReason | Inverse => {
+  const apply = (x: Raw, seq: number): AdjustRejectReason | Inverse => {
     switch (x.type) {
       case 'param': {
         const p = params.get(x.code);
@@ -1144,9 +1131,9 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
         const ef = effective(x);
         if (d === null || ef === null) return 'type';
         if (ef.back) return 'antidate';
+        // D-17 P-14: frozen by the first realisation only; the move is a dated event that applies only to the occurrences
+        // still open at its effective date (§9.6 rule 3).
         if (firstDone !== null && ef.eff >= firstDone) return 'fige';
-        const close = firstClose();
-        if (close !== null && businessDate(ef.eff, offset)! > close) return 'fige';
         if (d - origin < -sda.max_days_before || d - origin > sda.max_days_after) return 'hors_bornes';
         for (const m of doc.milestones ?? []) {
           const md = parcoursDay(milestones[m.code]);
@@ -1154,6 +1141,7 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
         }
         const before = start;
         start = d;
+        startEvents.push({ date: parcoursDate(businessDate(ef.eff, offset)!), day0: parcoursDate(d - startDay), seq });
         return { type: 'start_date', date: parcoursDate(before) };
       }
       case 'task_window': {
@@ -1170,7 +1158,7 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
         if (x.before_days < 0 || x.after_days < 0 || x.before_days > maxB || x.after_days > maxA) return 'hors_bornes';
         const before = windowOf(x.task, t ? t.window : pt!.window) ?? { before_days: 0, after_days: 0 };
         const list = events.get(x.task) ?? [];
-        list.push({ date: atD, window: { before_days: x.before_days, after_days: x.after_days } });
+        list.push({ date: atD, window: { before_days: x.before_days, after_days: x.after_days }, seq });
         events.set(x.task, list);
         return { type: 'task_window', task: x.task, before_days: before.before_days, after_days: before.after_days };
       }
@@ -1210,8 +1198,6 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
         const [removed] = personal.splice(k, 1);
         const ev = events.get(x.code);
         events.delete(x.code);
-        removedPersonal.set(removed.code, removed);
-        if (ev) removedEvents.set(removed.code, ev);
         const wasOff = off.delete(x.code);
         return { type: '_restore_personal', task: removed, events: ev, off: wasOff, index: k };
       }
@@ -1219,8 +1205,6 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
         const task = x.task as PersonalTask;
         if (personal.some((y) => y.code === task.code)) return 'doublon';
         if (personal.length >= maxPerso) return 'limite'; // A5
-        removedPersonal.delete(task.code);
-        removedEvents.delete(task.code);
         personal.splice(Math.min(x.index, personal.length), 0, task);
         if (x.events) events.set(task.code, x.events);
         if (x.off) off.add(task.code);
@@ -1266,11 +1250,11 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
       // The inverse of its target, at ITS position with ITS instant and the same refusals (B2: a frozen start date is not
       // reopened by a revert). If refused, the target stays applied.
       const inv = isStr(x.target) && !reverted.has(x.target) ? inverses.get(x.target) : undefined;
-      r = inv ? apply({ ...inv, at: x.at, received_at: x.received_at }) : 'revert_invalide';
+      r = inv ? apply({ ...inv, at: x.at, received_at: x.received_at }, i) : 'revert_invalide';
       if (typeof r !== 'string') reverted.add(x.target);
     } else if (isStr(x.type) && x.type.startsWith('_')) r = 'type_inconnu';
     else {
-      r = apply(x);
+      r = apply(x, i);
       if (typeof r !== 'string') inverses.set(x.id, r);
     }
     if (typeof r === 'string') rejected.push({ id, reason: r });
@@ -1291,6 +1275,8 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
     ok: true,
     values,
     start_date: parcoursDate(start),
+    start_origin: parcoursDate(origin),
+    start_events: startEvents,
     windows,
     window_events: windowEvents,
     milestones,
@@ -1391,6 +1377,8 @@ export interface Occurrence {
   ecart_jours?: number;
   trop_tard?: boolean;
   reportee?: boolean;
+  /** Closed before a move of the start date: keeps its due date and window (D-17 P-14). */
+  start_frozen?: boolean;
   /** A realisation of this occurrence was withdrawn (`retire`, entered by mistake): it no longer counts. */
   realisation_retiree?: boolean;
   /** `non_realisee` only: still catchable (farm label « En retard ») or not (« Pas faite »), D-17 P-13. */
@@ -1423,6 +1411,8 @@ export interface GenerateResult {
 export type GenerationAdjustments = Pick<FarmAdjustments, 'values' | 'personal_tasks' | 'reminders_off' | 'adjusted'> & {
   window_events?: Record<string, WindowEvent[]>;
   milestones?: Record<string, string>;
+  start_origin?: string;
+  start_events?: StartEvent[];
 };
 
 export interface GenerateContext {
@@ -1457,6 +1447,7 @@ interface RawOcc {
   category: string | undefined;
   reminder: OccurrenceReminder;
   ajuste: boolean;
+  start_frozen: boolean;
 }
 
 /** A readable window (0..365 days on each side). */
@@ -1467,10 +1458,12 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : 
  * Defensive reading of an adjusted state (review (a), SEC-PARC-28: the local base may have been modified): every
  * unreadable part becomes its neutral value, never an exception.
  */
-function readAdjustments(adj: unknown): Required<GenerationAdjustments> {
+function readAdjustments(adj: unknown): Required<Omit<GenerationAdjustments, 'start_origin' | 'start_events'>> & { start_origin: unknown; start_events: Raw[] } {
   const a0: Raw = isObj(adj) ? adj : {};
   const ad: Raw = isObj(a0.adjusted) ? a0.adjusted : {};
   return {
+    start_origin: a0.start_origin,
+    start_events: Array.isArray(a0.start_events) ? a0.start_events : [],
     values: isObj(a0.values) ? a0.values : {},
     window_events: isObj(a0.window_events) ? a0.window_events : {},
     milestones: isObj(a0.milestones) ? a0.milestones : {},
@@ -1511,13 +1504,22 @@ export function generateTasks(
   // Milestones: from the planned day of an entered milestone, due dates follow its real date.
   const entered = (d0.milestones ?? []).flatMap((m) => {
     const real = parcoursDay(a.milestones[m.code]);
-    return real === null ? [] : [{ day: m.day, shift: real - (b.day0 + m.day) }];
+    return real === null ? [] : [{ day: m.day, real }];
   });
-  const shift = (d: number): number => {
+  /** Milestone shift of day d for a day 0 (planned date = day0 + milestone day). */
+  const shift = (d: number, day0: number): number => {
     let k = 0;
-    for (const m of entered) if (m.day <= d) k = m.shift;
+    for (const m of entered) if (m.day <= d) k = m.real - (day0 + m.day);
     return k;
   };
+  // D-17 P-14: moves of the start date, read defensively; without a readable origin they are ignored.
+  const startEvents = a.start_events.flatMap((e) => {
+    const date = isObj(e) ? parcoursDay(e.date) : null;
+    const day0 = isObj(e) ? parcoursDay(e.day0) : null;
+    return date === null || day0 === null ? [] : [{ date, seq: isInt(e.seq) ? e.seq : 0, day0 }];
+  });
+  const origin = parcoursDay(a.start_origin);
+  const originDay0 = startEvents.length && origin !== null ? origin - (isInt((enrollment as Raw).start_day) ? (enrollment as Raw).start_day : 0) : null;
   /**
    * Days `[day, n]` of the series from, from + every... up to to, `n` = rank in the WHOLE series (stable key), kept to
    * [start_day, last day]. Defensive (review S2): a series that is not readable (adjusted state forged by a caller:
@@ -1540,19 +1542,30 @@ export function generateTasks(
     win: ParcoursWindow | null | undefined,
     extra: Pick<RawOcc, 'late_limit' | 'critical' | 'category' | 'reminder' | 'ajuste'>,
   ): boolean => {
+    // B3 and D-17 P-14: the window changes of this source and the moves of the start date, in order (effective date, then
+    // rank in the journal, then window changes first); each applies only if the occurrence is not closed at its date; at
+    // the first closed one nothing applies any more (no requalification).
+    const list: unknown[] = Array.isArray(events[code]) ? (events[code] as unknown[]) : [];
+    const evs: { date: number; seq: number; kind: 0 | 1; window?: ParcoursWindow; day0?: number }[] = [];
+    for (const ev of list) if (isObj(ev) && isInt(ev.date) && okWindow(ev.window)) evs.push({ date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, kind: 0, window: ev.window });
+    if (originDay0 !== null) for (const ev of startEvents) evs.push({ date: ev.date, seq: ev.seq, kind: 1, day0: ev.day0 });
+    const order = evs.map((ev, i) => ({ ev, i })).sort((x, y) => x.ev.date - y.ev.date || x.ev.seq - y.ev.seq || x.ev.kind - y.ev.kind || x.i - y.i);
     for (const [d, n] of days) {
       if (d < b.sd || d > last) continue;
-      const due = b.day0 + d + shift(d);
-      // B3: a window change (business date of its `at`) applies only to occurrences whose window was not closed at that
-      // date; it never reopens a closed occurrence.
+      let day0 = originDay0 ?? b.day0;
       let w = okWindow(win) ? win : { before_days: 0, after_days: 0 };
-      const list: unknown[] = Array.isArray(events[code]) ? (events[code] as unknown[]) : [];
-      for (const ev of list) {
-        if (!isObj(ev) || !isInt(ev.date) || !okWindow(ev.window)) continue;
-        if (due + w.after_days < ev.date) break;
-        w = ev.window;
+      let frozen = false;
+      for (let i = 0; i < order.length; i++) {
+        const ev = order[i].ev;
+        if (day0 + d + shift(d, day0) + w.after_days < ev.date) {
+          frozen = order.slice(i).some((x) => x.ev.kind === 1 && x.ev.day0 !== day0);
+          break;
+        }
+        if (ev.kind === 0) w = ev.window!;
+        else day0 = ev.day0!;
       }
-      occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d).code, ...extra });
+      const due = day0 + d + shift(d, day0);
+      occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d).code, start_frozen: frozen, ...extra });
     }
     return occ.length <= PARCOURS_MAX_OCCURRENCES;
   };
@@ -1685,6 +1698,7 @@ export function generateTasks(
       ajuste: o.ajuste,
       status: 'a_venir',
     };
+    if (o.start_frozen) r.start_frozen = true;
     const en = latest.get(o.key)?.en;
     if (voided.has(o.key)) r.realisation_retiree = true;
     if (en?.state === 'fait') {
@@ -1822,13 +1836,13 @@ export interface HealthProtocolResult {
     mandatory: false;
     steps: ParcoursProtocolStep[];
   };
-  ignored: { step: string; reason: 'maladie_inconnue' }[];
+  ignored: { step: string; reason: 'maladie_inconnue' | 'close' }[];
 }
 
 const STEP_COPIED = ['route', 'withdrawal_meat_days', 'withdrawal_eggs_days', 'withdrawal_milk_days'] as const;
 
 /** Health steps as a protocol of the reminder engine, subject `{ start_date: day0 }` (ENGINES.md §9.7). */
-export function healthProtocol(doc: unknown, diseases: string[] | null | undefined): HealthProtocolResult | Failure<'invalid_parcours'> {
+export function healthProtocol(doc: unknown, diseases: string[] | null | undefined, closedSteps?: string[] | null): HealthProtocolResult | Failure<'invalid_parcours'> {
   if (!valid(doc)) return { ok: false, error: 'invalid_parcours' };
   const known = Array.isArray(diseases) ? new Set(diseases) : null;
   const steps: ParcoursProtocolStep[] = [];
@@ -1836,6 +1850,12 @@ export function healthProtocol(doc: unknown, diseases: string[] | null | undefin
   for (const s of doc.health_steps ?? []) {
     if (known && !known.has(s.disease)) {
       ignored.push({ step: s.code, reason: 'maladie_inconnue' });
+      continue;
+    }
+    // D-17 P-14: a step whose occurrence was closed before a move of the start date (start_frozen) is not computed again
+    // by the reminder engine with the new reference date.
+    if (Array.isArray(closedSteps) && closedSteps.includes(s.code)) {
+      ignored.push({ step: s.code, reason: 'close' });
       continue;
     }
     const st: ParcoursProtocolStep = { code: s.code, disease: s.disease, offset_days: s.offset_days };
@@ -2232,4 +2252,43 @@ export function withdrawalUntil(act: string, productDays: number | null | undefi
   if (!ok(productDays) || !ok(floorDays)) return { ok: false, error: 'invalid_days' };
   const ds = [productDays, floorDays].filter(isInt);
   return { ok: true, until: ds.length ? parcoursDate(d + Math.max(...ds)) : null };
+}
+
+// ---- §9.4 bis Preview of a move of the start date (D-17 P-14) -------------------------------------------------------------------
+
+export type StartPreview =
+  | { ok: true; accepted: false; reason: AdjustRejectReason; closing: [] }
+  | { ok: true; accepted: true; closing: { key: string; due_date_before: string; due_date_after: string; critical: boolean }[] };
+
+/**
+ * BEFORE validation: the occurrences still open at the effective date that the move would close (`non_realisee`; moving
+ * the date forward can close several windows at once), or the refusal the journal would give.
+ */
+export function previewStartDate(
+  doc: unknown,
+  ctx: AdjustContext,
+  journal: unknown,
+  candidate: unknown,
+): StartPreview | Failure<'invalid_parcours' | 'invalid_currency' | 'invalid_date' | 'invalid_start_day' | 'too_many_occurrences'> {
+  const j: unknown[] = Array.isArray(journal) ? journal : [];
+  const a1 = applyFarmAdjustments(doc, ctx, j);
+  if (!a1.ok) return a1;
+  const entry: Raw = { ...(isObj(candidate) ? candidate : {}), id: '__apercu', type: 'start_date' };
+  const a2 = applyFarmAdjustments(doc, ctx, [...j, entry]) as FarmAdjustments;
+  const refused = a2.rejected.find((r) => r.id === '__apercu');
+  if (refused) return { ok: true, accepted: false, reason: refused.reason, closing: [] };
+  const c: Raw = ctx;
+  const off = isInt(c.utc_offset_minutes) ? c.utc_offset_minutes : 0;
+  const k1 = instantKey(entry.at)!;
+  const k2 = instantKey(has(entry.received_at) ? entry.received_at : c.received_at);
+  const today = parcoursDate(businessDate(k2 !== null && k2 > k1 ? k2 : k1, off)!);
+  const sd = isInt(c.start_day) ? c.start_day : 0;
+  const g1 = generateTasks(doc, { start_date: a1.start_date, start_day: sd }, a1, [], { today });
+  if (!g1.ok) return g1;
+  const g2 = generateTasks(doc, { start_date: a2.start_date, start_day: sd }, a2, [], { today }) as GenerateResult;
+  const before = new Map(g1.occurrences.map((o) => [o.key, o]));
+  const closing = g2.occurrences
+    .filter((o) => o.status === 'non_realisee' && before.has(o.key) && before.get(o.key)!.status !== 'non_realisee')
+    .map((o) => ({ key: o.key, due_date_before: before.get(o.key)!.due_date, due_date_after: o.due_date, critical: o.critical }));
+  return { ok: true, accepted: true, closing };
 }

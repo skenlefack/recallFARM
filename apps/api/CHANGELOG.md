@@ -21,6 +21,12 @@
   desserrement temporel d'un element protege (S6) ; lecture defensive de l'etat ajuste et de la politique de suivi
   (cle absente = moment ignore, `grave: null`) ; `remapEntries` rend `orphan_entries`. Nouveau test
   `parcours.corpus.spec.ts` : les 600 cas de `vectors/parcours-corpus.json` rejoues contre `result`.
+### Modifie (D-17 P-14, main 80385f08)
+- Date de demarrage modifiable tant qu'aucune realisation : les deplacements sont des evenements dates
+  (`max(at, received_at)`, `start_events`, `start_origin`) appliques dans l'ordre avec les changements de fenetre, seulement
+  aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
+  (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
+  closed_steps)` ecarte les etapes closes (`close`).
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 

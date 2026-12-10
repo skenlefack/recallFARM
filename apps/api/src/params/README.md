@@ -9,7 +9,9 @@ mêmes vecteurs de `packages/params/vectors` (RG-PAR-02). La couverture exigée 
 - **Fonctions** :
   - `parcoursErrors` : structure du document ;
   - `resolveParcours` : global puis surcharge de Structure, resserrement sanitaire, verrous de Structure ;
-  - `applyFarmAdjustments` : rejoue le journal d'ajustements de la ferme (retours arrière, dates figées) ;
+  - `applyFarmAdjustments` : rejoue le journal d'ajustements de la ferme (retours arrière, déplacements datés de la date
+    de démarrage, figée à la première réalisation, D-17 P-14) ;
+  - `previewStartDate` : aperçu d'un déplacement de la date (occurrences qui se fermeraient) ;
   - `phaseOn` : phase du jour ;
   - `generateTasks` : occurrences datées et statuts ;
   - `remapEntries` : bascule de version ;

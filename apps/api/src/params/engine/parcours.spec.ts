@@ -73,6 +73,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       'business_date',
       'first_realisation',
       'remap',
+      'start_preview',
     ];
     expect(Object.keys(V).sort()).toEqual([...groups, 'fixtures', 'note', 'version'].sort());
     for (const g of groups) {
@@ -202,7 +203,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       expect(P.startFromTarget(docOf(c.doc, c.patch), c.target)).toEqual(c.expected);
     });
     it.each(named('health'))('health: %s', (n, c) => {
-      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases);
+      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps);
       subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, n);
       subset(r.protocol, c.expected.protocol, `${n} protocole`);
     });
@@ -232,6 +233,12 @@ describe('parcours.json (shared vectors, TS)', () => {
     const a = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 1')));
     const b = generate(V.generation.find((c: Json) => c.name.includes('ordre des lignes 2')));
     expect(a.occurrences).toEqual(b.occurrences);
+  });
+
+  describe('start_preview (D-17 P-14)', () => {
+    it.each(named('start_preview'))('%s', (_n, c) => {
+      expect(P.previewStartDate(docOf(c.doc, c.patch), c.ctx, c.journal, c.candidate)).toEqual(c.expected);
+    });
   });
 
   describe('remap (version switch, point 16)', () => {
