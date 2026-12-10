@@ -982,7 +982,7 @@ etat precedent ; `milestone` -> date precedente ou jalon efface. Le retour d'une
 | `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
 | `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
 | `reminder_off`, `reminder_on` | `task` | `inconnu` ou `non_ajustable` (critique, sans rappel, `farm_can_disable: false`) |
-| `milestone` | `code`, `date` | `inconnu`, `type`, `hors_bornes` (ecart a la date prevue, `day0 + jour du jalon`, > `max_shift_days`) |
+| `milestone` | `code`, `date`, `at` | `inconnu`, `type` (dont `at` illisible), `antidate`, `date_future` (date du jalon posterieure a la date d'effet de l'entree : revue du moteur J1), `hors_bornes` (ecart a la date prevue, `day0 + jour du jalon`, > `max_shift_days`). Accepte : evenement `{ date: date d'effet, code, value: date du jalon (null pour un retour qui l'efface), seq }` ajoute a `milestone_events` |
 | `revert` | `target`, `at` | `id_invalide`, `revert_invalide`, puis les refus de l'inverse |
 | autre | | `type_inconnu` |
 
@@ -1032,11 +1032,14 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
 3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
    prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre : depart = `window` de la source, sinon
    `{0, 0}` ; jour 0 de depart = `start_origin - start_day` s'il y a des `start_events`, sinon `day0`. Puis les evenements
-   de fenetre de la source (`adj.window_events[code]`) et de date (`adj.start_events`), tries par date d'effet puis `seq`,
+   de fenetre de la source (`adj.window_events[code]`), de date (`adj.start_events`) et de **jalon**
+   (`adj.milestone_events`, revue du moteur J1 : un jalon ne deplace jamais une occurrence close), tries par date d'effet,
+   puis `seq`, puis le type (date de demarrage, puis jalon, puis fenetre : departage d'un `adj` forge a rangs egaux),
    s'appliquent un a un **seulement si l'occurrence n'est pas close a leur date** (`echeance + after_days >= date`, avec
    le jour 0 et la fenetre en cours) ; a la premiere occurrence close, on s'arrete (B3 et D-17 P-14 : rien ne rouvre ni
    ne deplace une occurrence close ; `start_frozen: true` si un deplacement de date ne s'est pas applique). Le decalage
-   des jalons se calcule avec le jour 0 de l'occurrence ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
+   des jalons se calcule avec le jour 0 et les jalons connus **de l'occurrence** (seuls les evenements de jalon qui lui ont ete
+   appliques comptent ; une table `milestones` sans `milestone_events` est ignoree) ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
 4. Tri par echeance puis par **rang de generation** (position dans l'ordre de l'etape 1), departage ecrit explicitement
    dans le comparateur : ne jamais compter sur un tri stable (`List.sort` du Dart ne l'est pas au-dela de 32 elements ;
    revue v2 B5, vecteur de 60 occurrences a echeances egales).
