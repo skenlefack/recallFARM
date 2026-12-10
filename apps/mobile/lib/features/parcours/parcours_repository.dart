@@ -3,19 +3,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/data/providers.dart';
+import '../../core/util/dates.dart';
 import 'parcours_models.dart';
 
 abstract class ParcoursRepository {
   /// Parcours publiés pour le sujet (lot, cycle), ou état vide / pas encore reçus.
   Future<CatalogueView> catalogue(String batchId);
 
-  /// Aperçu du plan pour une date d'arrivée et un effectif (moteur, hors ligne).
-  Future<StartPreview> preview({required String batchId, required String ref, required String startDate});
+  /// Aperçu du plan (moteur, hors ligne). Ancre `debut` : `startDate` ; ancre `cible` : `targetDate`, et le jour 0
+  /// (`StartPreview.day0Date`) vient du moteur (ENGINES.md §9.13 `startFromTarget`).
+  Future<StartPreview> preview({required String batchId, required String ref, String? startDate, String? targetDate});
 
-  /// Ouvre le lot sur ce parcours : le moteur génère les tâches. Hors ligne.
-  Future<void> start({required String batchId, required String ref, required String startDate, required int count});
+  /// Ouvre le lot sur ce parcours : le moteur génère les tâches. Hors ligne. Lève [ParcoursRefused].
+  Future<void> start(
+      {required String batchId, required String ref, String? startDate, String? targetDate, required int count});
 
-  /// Le lot se suit sans parcours.
+  /// Le lot se suit sans parcours. Lève si le choix n'a pas pu être enregistré.
   Future<void> skip(String batchId);
 
   /// Plan du lot ; émet à chaque changement local (réalisation, report, synchro).
@@ -25,55 +28,66 @@ abstract class ParcoursRepository {
 
   /// Renvoie le statut figé par le moteur. Lève [ParcoursRefused].
   Future<TaskStatusKind> complete(CompletionInput input);
-  Future<void> postpone({required String batchId, required String taskKey, required String newDate, required String reason});
 
-  /// Jamais appelé pour une tâche critique ; le moteur la refuserait aussi.
-  Future<void> cancel({required String batchId, required String taskKey, required String reason});
+  /// `note` : texte brut facultatif, 280 caractères au plus (`TaskEntryDto.note`).
+  Future<void> postpone(
+      {required String batchId, required String taskKey, required String newDate, required String reason, String? note});
 
-  /// Nouvelle version proposée : passer (true) ou garder l'actuelle (false).
+  /// Jamais appelé pour une tâche critique ; le moteur la refuserait aussi (`critique`).
+  Future<void> cancel({required String batchId, required String taskKey, required String reason, String? note});
+
+  /// Nouvelle version proposée : passer (true) ou garder l'actuelle (false). Lève si non enregistré.
   Future<void> answerVersion({required String batchId, required bool accept});
 }
 
-/// Tant que le socle n'est pas branché : aucun parcours reçu (état M11 honnête, pas de fausse donnée).
+/// Tant que le socle n'est pas branché : aucun parcours reçu (état M11 honnête, pas de fausse donnée). Toute écriture
+/// échoue : rien n'est enregistré, l'écran le dit.
 class UnavailableParcoursRepository implements ParcoursRepository {
   const UnavailableParcoursRepository();
+
+  static const _no = ParcoursRefused('indisponible');
 
   @override
   Future<CatalogueView> catalogue(String batchId) async => const CatalogueView(status: CatalogueStatus.notReceived);
 
   @override
-  Future<StartPreview> preview({required String batchId, required String ref, required String startDate}) =>
-      Future.error(const ParcoursRefused('indisponible'));
+  Future<StartPreview> preview({required String batchId, required String ref, String? startDate, String? targetDate}) =>
+      Future.error(_no);
 
   @override
-  Future<void> start({required String batchId, required String ref, required String startDate, required int count}) =>
-      Future.error(const ParcoursRefused('indisponible'));
+  Future<void> start(
+          {required String batchId, required String ref, String? startDate, String? targetDate, required int count}) =>
+      Future.error(_no);
 
   @override
-  Future<void> skip(String batchId) async {}
+  Future<void> skip(String batchId) => Future.error(_no);
 
   @override
-  Stream<PlanView> watchPlan(String batchId) => Stream.error(const ParcoursRefused('indisponible'));
+  Stream<PlanView> watchPlan(String batchId) => Stream.error(_no);
 
   @override
   Future<PlanTask?> task(String batchId, String taskKey) async => null;
 
   @override
-  Future<TaskStatusKind> complete(CompletionInput input) => Future.error(const ParcoursRefused('indisponible'));
+  Future<TaskStatusKind> complete(CompletionInput input) => Future.error(_no);
 
   @override
-  Future<void> postpone({required String batchId, required String taskKey, required String newDate, required String reason}) =>
-      Future.error(const ParcoursRefused('indisponible'));
+  Future<void> postpone(
+          {required String batchId, required String taskKey, required String newDate, required String reason, String? note}) =>
+      Future.error(_no);
 
   @override
-  Future<void> cancel({required String batchId, required String taskKey, required String reason}) =>
-      Future.error(const ParcoursRefused('indisponible'));
+  Future<void> cancel({required String batchId, required String taskKey, required String reason, String? note}) =>
+      Future.error(_no);
 
   @override
-  Future<void> answerVersion({required String batchId, required bool accept}) async {}
+  Future<void> answerVersion({required String batchId, required bool accept}) => Future.error(_no);
 }
 
 final parcoursRepositoryProvider = Provider<ParcoursRepository>((ref) => const UnavailableParcoursRepository());
+
+/// Date métier du jour dans le fuseau du pays : le socle la fournit (jamais l'horloge de l'écran).
+final parcoursTodayProvider = Provider<String>((ref) => Dates.today());
 
 /// Réseau absent : bandeau en tête des écrans ; tout reste possible (hors ligne d'abord).
 final parcoursOfflineProvider = Provider<bool>((ref) => !ref.watch(connectivityProvider.select((c) => c.online)));
@@ -92,8 +106,9 @@ final parcoursTaskProvider = FutureProvider.autoDispose.family<PlanTask?, ({Stri
     (ref, a) => ref.watch(parcoursRepositoryProvider).task(a.batchId, a.taskKey));
 
 final parcoursPreviewProvider = FutureProvider.autoDispose
-    .family<StartPreview, ({String batchId, String ref, String startDate})>((ref, a) =>
-        ref.watch(parcoursRepositoryProvider).preview(batchId: a.batchId, ref: a.ref, startDate: a.startDate));
+    .family<StartPreview, ({String batchId, String ref, String? startDate, String? targetDate})>((ref, a) => ref
+        .watch(parcoursRepositoryProvider)
+        .preview(batchId: a.batchId, ref: a.ref, startDate: a.startDate, targetDate: a.targetDate));
 
 /// Les routes des réglages, de la situation de départ, des tâches personnelles et des résultats (ME-PARC-02) sont
 /// montées : vrai. Le drapeau reste pour couper les liens et les onglets si besoin (tests, déploiement progressif).

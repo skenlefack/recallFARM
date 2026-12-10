@@ -9,25 +9,21 @@ import '../../core/theme/typography.dart';
 import '../../core/util/format.dart';
 import 'parcours_widgets.dart';
 
-/// Raisons de refus du moteur (ENGINES.md §9.4) qui ont un texte propre ; les autres tombent sur le texte général.
-const List<String> kAdjustRefusalReasons = [
-  'hors_bornes',
-  'verrouille_structure',
-  'fige',
-  'non_ajustable',
-  'jalon',
-  'doublon',
-  'limite',
-  'revert_invalide',
-  'type',
-  'devise',
-  'inconnu',
-  'indisponible',
-];
+/// Écran qui affiche le refus du moteur : un texte par raison et par écran (même convention que ME-PARC-01).
+enum AdjustScreen { settings, personal }
 
-String adjustRefusalMessage(BuildContext context, String? reason) {
-  if (reason != null && kAdjustRefusalReasons.contains(reason)) return context.tr('parcours_adjust_refused_$reason');
-  return context.tr('parcours_adjust_refused_generic');
+/// Raisons de refus (ENGINES.md §9.4) qui ont un texte propre sur chaque écran ; autre raison : texte « other ».
+const Map<AdjustScreen, Set<String>> kAdjustRefusalCodes = {
+  AdjustScreen.settings: {
+    'hors_bornes', 'verrouille_structure', 'fige', 'non_ajustable', 'jalon', 'revert_invalide', 'type', 'devise', 'inconnu'
+  },
+  AdjustScreen.personal: {'hors_bornes', 'non_ajustable', 'doublon', 'limite', 'type', 'inconnu'},
+};
+
+String adjustRefusalMessage(BuildContext context, String? reason, AdjustScreen screen) {
+  if (reason == 'indisponible') return context.tr('parcours_refused_indisponible');
+  if (reason != null && kAdjustRefusalCodes[screen]!.contains(reason)) return context.tr('parcours_adjust_refused_$reason');
+  return context.tr('parcours_adjust_refused_${screen.name}_other');
 }
 
 /// Nombre (ou montant en unité mineure) sans unité : « 9 000 », « 4,25 ».

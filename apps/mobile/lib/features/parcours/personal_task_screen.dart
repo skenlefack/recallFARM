@@ -12,6 +12,7 @@ import '../../core/widgets/common.dart';
 import 'parcours_adjust_models.dart';
 import 'parcours_adjust_repository.dart';
 import 'parcours_adjust_widgets.dart';
+import 'parcours_repository.dart';
 import 'parcours_widgets.dart';
 
 class PersonalTaskScreen extends ConsumerStatefulWidget {
@@ -27,7 +28,7 @@ enum _When { once, every }
 class _PersonalState extends ConsumerState<PersonalTaskScreen> {
   final _label = TextEditingController();
   _When _when = _When.once;
-  String _date = Dates.today();
+  late String _date = ref.read(parcoursTodayProvider);
   int _every = 7;
   int _window = 0;
   bool _tried = false;
@@ -41,7 +42,7 @@ class _PersonalState extends ConsumerState<PersonalTaskScreen> {
   }
 
   Future<void> _pickDate() async {
-    final today = Dates.today();
+    final today = ref.read(parcoursTodayProvider);
     final picked = await showDatePicker(
       context: context,
       initialDate: Dates.toLocal(_date) ?? DateTime.now(),
@@ -84,7 +85,7 @@ class _PersonalState extends ConsumerState<PersonalTaskScreen> {
       ref.invalidate(parcoursPersonalProvider(widget.batchId));
       showSnack(context, context.tr('parcours_pers_added'));
     } else {
-      setState(() => _error = adjustRefusalMessage(context, out.reason));
+      setState(() => _error = adjustRefusalMessage(context, out.reason, AdjustScreen.personal));
     }
   }
 
@@ -99,7 +100,7 @@ class _PersonalState extends ConsumerState<PersonalTaskScreen> {
     if (out.accepted) {
       ref.invalidate(parcoursPersonalProvider(widget.batchId));
     } else {
-      setState(() => _error = adjustRefusalMessage(context, out.reason));
+      setState(() => _error = adjustRefusalMessage(context, out.reason, AdjustScreen.personal));
     }
   }
 

@@ -1,5 +1,5 @@
 // ME-PARC-02 — dépôt factice des réglages, de la situation de départ et des résultats : données réalistes du poulet
-// de chair 45 j (bande B03, 10 déc. 2026). Le factice imite le REFUS du moteur (bornes, verrou, rappel d'une tâche
+// de chair 45 j (lot B03, 10 déc. 2026). Le factice imite le REFUS du moteur (bornes, verrou, rappel d'une tâche
 // indispensable) pour que les tests prouvent ce que l'écran affiche de la réponse ; la règle elle-même est testée
 // avec les vecteurs du moteur côté socle.
 import 'dart:async';
@@ -83,7 +83,7 @@ SettingsView settingsB03({
   int personalCount = 0,
 }) =>
     SettingsView(
-      batchTitle: 'Bande B03',
+      batchTitle: 'Lot B03',
       subtitle: 'Poulet de chair en 45 jours · 979 oiseaux',
       items: items ?? [itemAge(), itemPrixVente(), itemPrixPoussin(), itemVide, itemDate(), itemAliment],
       reminders: reminders ??
@@ -121,7 +121,7 @@ SettingsView settingsB03({
     );
 
 BaselineForm baselinePoulet({num? deaths, bool unknownMargin = false}) => BaselineForm(
-      title: "Vos bandes d'avant",
+      title: "Vos lots d'avant",
       subtitle: 'Avant RecallFarm · poulets de chair',
       fields: [
         BaselineField(code: 'morts_sur_100', label: 'Sur 100 poussins, combien mouraient ?', kind: BaselineFieldKind.number, unit: 'poussins', min: 0, max: 100, value: deaths),
@@ -142,7 +142,7 @@ BaselineForm baselinePoulet({num? deaths, bool unknownMargin = false}) => Baseli
     );
 
 ImpactView impactB03({bool baseline = true, int cycles = 2, int criticalMissed = 1, bool provisional = true}) => ImpactView(
-      batchTitle: 'Bande B03',
+      batchTitle: 'Lot B03',
       subtitle: 'Poulet de chair en 45 jours · 979 oiseaux',
       hasBaseline: baseline,
       cyclesClosed: baseline ? cycles : 0,

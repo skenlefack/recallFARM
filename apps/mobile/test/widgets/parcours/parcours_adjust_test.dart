@@ -73,7 +73,7 @@ void main() {
     testWidgets('lignes, étiquette « Ajusté par vous », bornes écrites, devise du pack', (t) async {
       await _settings(t, FakeAdjustRepository());
       expect(find.text('Réglages du lot'), findsNothing);
-      expect(find.text('Bande B03'), findsOneWidget);
+      expect(find.text('Lot B03'), findsOneWidget);
       expect(find.text('Âge de vente'), findsOneWidget);
       expect(find.text('Ajusté par vous'), findsOneWidget);
       expect(tx('Entre 35 et 56 jours · parcours : 45'), findsOneWidget);
@@ -489,13 +489,13 @@ void main() {
       expect(find.byType(ParcoursTabs), findsNothing);
     });
 
-    testWidgets('depuis « Démarrer la bande » : réglages sans onglets (le plan n existe pas encore)', (t) async {
+    testWidgets('depuis « Démarrer le lot » : réglages sans onglets (le plan n existe pas encore)', (t) async {
       await _settings(t, FakeAdjustRepository(), query: '?tabs=0');
       expect(find.byType(ParcoursTabs), findsNothing);
       expect(find.text('Âge de vente'), findsOneWidget);
     });
 
-    testWidgets('« Mes réglages » de M02 ouvre les réglages, « Vos bandes d avant » la situation de départ', (t) async {
+    testWidgets('« Mes réglages » de M02 ouvre les réglages, « Vos lots d avant » la situation de départ', (t) async {
       await pumpParcours(t, '/parcours/start/$kBatch?ref=x',
           repo: FakeParcoursRepository(), adjust: FakeAdjustRepository(), adjustRoutes: true, size: const Size(360, 1400));
       await t.tap(find.text('Mes réglages'));
@@ -589,7 +589,7 @@ void main() {
 
     testWidgets('les questions viennent du formulaire du pack, avec unités, devise et aide', (t) async {
       await open(t, FakeAdjustRepository());
-      expect(find.text("Vos bandes d'avant"), findsOneWidget);
+      expect(find.text("Vos lots d'avant"), findsOneWidget);
       expect(find.text('Avant RecallFarm · poulets de chair'), findsOneWidget);
       expect(find.text('Sur 100 poussins, combien mouraient ?'), findsOneWidget);
       expect(find.text('Ce qui vous restait par poulet vendu'), findsOneWidget);
@@ -603,7 +603,7 @@ void main() {
     testWidgets('aucune question codée en dur : un autre formulaire de pack donne d autres questions', (t) async {
       final repo = FakeAdjustRepository(
         baseline: const BaselineForm(
-          title: "Vos bandes d'avant",
+          title: "Vos lots d'avant",
           subtitle: 'Avant RecallFarm · porcs',
           fields: [
             BaselineField(code: 'porcelets_par_portee', label: 'Porcelets sevrés par portée', kind: BaselineFieldKind.number, unit: 'porcelets', min: 0, max: 20),
@@ -677,7 +677,7 @@ void main() {
       await t.tap(find.text('Plus tard'));
       await t.pumpAndSettle();
       expect(repo.calls, isEmpty);
-      expect(find.text("Vos bandes d'avant"), findsNothing);
+      expect(find.text("Vos lots d'avant"), findsNothing);
     });
 
     testWidgets('réponses déjà enregistrées : retrouvées dans le formulaire', (t) async {
@@ -721,7 +721,7 @@ void main() {
     testWidgets('avant / maintenant : valeurs écrites, unités, devise du pack, évolution en mot + icône', (t) async {
       await open(t, FakeAdjustRepository());
       expect(find.text('Depuis RecallFarm'), findsOneWidget);
-      expect(find.text("2 bandes terminées, comparées à vos bandes d'avant"), findsOneWidget);
+      expect(find.text("2 lots terminés, comparés à vos lots d'avant"), findsOneWidget);
       expect(find.text('Morts sur 100 poussins'), findsOneWidget);
       expect(find.text('Mieux'), findsNWidgets(3));
       expect(find.byIcon(Icons.trending_up), findsNWidgets(3));
@@ -746,13 +746,13 @@ void main() {
       await open(t, FakeAdjustRepository(impact: impact));
       expect(find.text('1,50 EUR'), findsOneWidget);
       expect(find.text('2,59 EUR'), findsOneWidget);
-      expect(find.text('1 bande terminée, comparée à vos bandes d\'avant'), findsOneWidget);
+      expect(find.text("1 lot terminé, comparé à vos lots d'avant"), findsOneWidget);
     });
 
     testWidgets('réel / objectif provisoire : objectif ≥ ou ≤ selon le sens, écart en mot + icône', (t) async {
       await open(t, FakeAdjustRepository());
-      expect(find.text('Cette bande, par rapport au parcours'), findsOneWidget);
-      expect(find.text('Provisoire : la bande est en cours (jour 10)'), findsOneWidget);
+      expect(find.text('Ce lot, par rapport au parcours'), findsOneWidget);
+      expect(find.text('Provisoire : le lot est en cours (jour 10)'), findsOneWidget);
       expect(find.text('Réel 262 g · objectif ≥ 300 g'), findsOneWidget);
       expect(find.text('Réel 2,1 % · objectif ≤ 1,6 %'), findsOneWidget);
       expect(find.text('Proche'), findsOneWidget);
@@ -762,14 +762,14 @@ void main() {
       expect(find.text("Le trait blanc marque l'objectif du parcours."), findsOneWidget);
     });
 
-    testWidgets('bande terminée : plus de mention « provisoire »', (t) async {
+    testWidgets('lot terminé : plus de mention « provisoire »', (t) async {
       await open(t, FakeAdjustRepository(impact: impactB03(provisional: false)));
       expect(find.textContaining('Provisoire'), findsNothing);
     });
 
     testWidgets('rapport d exécution : un mot, une icône et un nombre par statut', (t) async {
       await open(t, FakeAdjustRepository());
-      expect(find.text('Tâches de la bande'), findsOneWidget);
+      expect(find.text('Tâches du lot'), findsOneWidget);
       expect(find.text('Faites à temps'), findsOneWidget);
       expect(find.text('84 %'), findsOneWidget);
       expect(find.text('Retard moyen'), findsOneWidget);
@@ -800,15 +800,15 @@ void main() {
       await open(t, FakeAdjustRepository(impact: impactB03(baseline: false)));
       expect(find.text('Depuis RecallFarm'), findsNothing);
       expect(find.text('1 minute pour mesurer vos progrès'), findsOneWidget);
-      expect(find.text('Cette bande, par rapport au parcours'), findsOneWidget);
+      expect(find.text('Ce lot, par rapport au parcours'), findsOneWidget);
       await t.tap(find.text('1 minute pour mesurer vos progrès'));
       await t.pumpAndSettle();
       expect(find.text('Sur 100 poussins, combien mouraient ?'), findsOneWidget);
     });
 
-    testWidgets('situation de départ saisie mais aucune bande terminée', (t) async {
+    testWidgets('situation de départ saisie mais aucun lot terminé', (t) async {
       await open(t, FakeAdjustRepository(impact: const ImpactView(hasBaseline: true, execution: ExecutionSummary())));
-      expect(find.text('La comparaison viendra à la fin de votre première bande avec RecallFarm.'), findsOneWidget);
+      expect(find.text('La comparaison viendra à la fin de votre premier lot avec RecallFarm.'), findsOneWidget);
       expect(find.text('Aucune tâche à compter pour le moment.'), findsOneWidget);
     });
 
@@ -844,10 +844,12 @@ void main() {
     });
 
     test('clés composées : raisons de refus, évolutions, écarts, types du journal, onglets', () {
-      for (final r in kAdjustRefusalReasons) {
-        expect(kParcoursAdjustStringsFr.containsKey('parcours_adjust_refused_$r'), isTrue, reason: r);
+      for (final e in kAdjustRefusalCodes.entries) {
+        for (final r in e.value) {
+          expect(kParcoursAdjustStringsFr.containsKey('parcours_adjust_refused_$r'), isTrue, reason: r);
+        }
+        expect(kParcoursAdjustStringsFr.containsKey('parcours_adjust_refused_${e.key.name}_other'), isTrue);
       }
-      expect(kParcoursAdjustStringsFr.containsKey('parcours_adjust_refused_generic'), isTrue);
       for (final e in ImpactEvolution.values) {
         expect(kParcoursAdjustStringsFr.containsKey('parcours_res_evo_${e.name}'), isTrue, reason: e.name);
       }

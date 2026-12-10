@@ -14,6 +14,7 @@ import '../../core/widgets/common.dart';
 import 'parcours_adjust_models.dart';
 import 'parcours_adjust_repository.dart';
 import 'parcours_adjust_widgets.dart';
+import 'parcours_repository.dart';
 import 'parcours_tabs.dart';
 import 'parcours_widgets.dart';
 import 'start_date_rule.dart';
@@ -325,11 +326,11 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
         return context.tr('parcours_set_too_low', {'min': qtyText(item.min!, lang, unit: item.unit, currency: _money ? item.currency : null, minorUnit: item.minorUnit)});
       }
     }
-    return adjustRefusalMessage(context, reason);
+    return adjustRefusalMessage(context, reason, AdjustScreen.settings);
   }
 
   Future<void> _pickDate() async {
-    final today = Dates.today();
+    final today = ref.read(parcoursTodayProvider);
     final cur = item.dateValue ?? today;
     final first = Dates.toLocal(item.minDate ?? Dates.addDays(cur, -30))!;
     final last = Dates.toLocal(item.maxDate ?? Dates.addDays(cur, 90))!;
@@ -377,7 +378,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
       out = const AdjustOutcome.refused('generic');
     }
     if (!mounted) return;
-    setState(() => _error = out.accepted ? null : adjustRefusalMessage(context, out.reason));
+    setState(() => _error = out.accepted ? null : adjustRefusalMessage(context, out.reason, AdjustScreen.settings));
   }
 
   @override
@@ -573,7 +574,7 @@ class _WindowSheetState extends ConsumerState<_WindowSheet> {
     } else {
       setState(() {
         _busy = false;
-        _error = adjustRefusalMessage(context, out.reason);
+        _error = adjustRefusalMessage(context, out.reason, AdjustScreen.settings);
       });
     }
   }
@@ -648,7 +649,7 @@ class _ReminderRowState extends ConsumerState<_ReminderRow> {
       out = const AdjustOutcome.refused('generic');
     }
     if (!mounted) return;
-    setState(() => _error = out.accepted ? null : adjustRefusalMessage(context, out.reason));
+    setState(() => _error = out.accepted ? null : adjustRefusalMessage(context, out.reason, AdjustScreen.settings));
   }
 
   @override
@@ -741,7 +742,7 @@ class _JournalRowState extends ConsumerState<_JournalRow> {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _error = out.accepted ? null : adjustRefusalMessage(context, out.reason);
+      _error = out.accepted ? null : adjustRefusalMessage(context, out.reason, AdjustScreen.settings);
     });
   }
 
@@ -767,7 +768,7 @@ class _JournalRowState extends ConsumerState<_JournalRow> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(summary, style: RfType.body(size: 14, color: RfColors.text, height: 1.35)),
               hintText([parcoursDay(e.date, context.lang), if (status != null) status].join(' · ')),
-              if (!e.accepted && e.reason != null) hintText(adjustRefusalMessage(context, e.reason)),
+              if (!e.accepted && e.reason != null) hintText(adjustRefusalMessage(context, e.reason, AdjustScreen.settings)),
             ]),
           ),
         ]),

@@ -1965,7 +1965,269 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ExpertAttestationView"
+         "type": "object",
+         "required": [
+          "attestation",
+          "effects"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "attestation": {
+           "$ref": "#/components/schemas/ExpertAttestationView"
+          },
+          "effects": {
+           "$ref": "#/components/schemas/RevokeEffects"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/admin/accounts/search": {
+   "get": {
+    "operationId": "AdminAccounts_search",
+    "summary": "Rechercher un compte par nom ou telephone pour attester un expert (R-WEB02-03)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 3,
+       "maxLength": 60
+      },
+      "description": "Au moins 3 caracteres : debut du nom, ou chiffres du telephone (au moins 6 chiffres pour une recherche par numero)."
+     }
+    ],
+    "x-roles": [
+     "platform_admin"
+    ],
+    "x-rate-limit": "20 recherches par minute et par administrateur",
+    "x-rules": [
+     "10 resultats au plus, jamais de pagination (pas d enumeration)",
+     "minimisation : nom affiche, telephone masque, pays ; jamais l e-mail, l adresse, les fermes ni les roles",
+     "chaque recherche ecrit audit_log (acteur, longueur de la requete, nombre de resultats ; jamais la requete en clair)"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "data"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "data": {
+           "type": "array",
+           "maxItems": 10,
+           "items": {
+            "$ref": "#/components/schemas/AccountHit"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/admin/expert-attestations/{attestationId}/revoke-preview": {
+   "get": {
+    "operationId": "ExpertAttestations_revokePreview",
+    "summary": "Effets d un retrait AVANT de le confirmer (R-WEB02-02) ; aucune ecriture",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "attestationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "fraud",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "x-roles": [
+     "platform_admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevokeEffects"
         }
        }
       }
@@ -2929,6 +3191,7 @@
            "avis_veterinaire",
            "meteo",
            "deja_fait_ailleurs",
+           "erreur_de_saisie",
            "autre"
           ]
          }
@@ -4498,6 +4761,249 @@
     }
    }
   },
+  "/v1/organisations/{orgId}/parcours-messaging": {
+   "get": {
+    "operationId": "OrgMessaging_get",
+    "summary": "Messages et quotas de la Structure (C10) : regles en vigueur, plafonds P-12, consommation et cout imputes",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgMessagingView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   },
+   "put": {
+    "operationId": "OrgMessaging_put",
+    "summary": "Modifier les regles de rappel et les quotas de la Structure : ecrit l objet task_tracking_policy du BROUILLON du pack org (publication par le studio des packs, quatre yeux si review_required)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OrgMessagingDto"
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "admin"
+    ],
+    "x-rules": [
+     "jamais au-dela des plafonds D-17 P-12 ni plus lache que la politique du pays (rappels critiques gardes, delais non espaces) : 422 PARC-QUOTA-PLAFOND (details.issues)",
+     "heures calmes dans le fuseau du pays, plage non vide",
+     "cout des messages externes impute au budget de la Structure ; budget epuise : envois externes refuses, notification a l administrateur (SEC-PARC-42)"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgMessagingView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Valeurs au-dela des plafonds ou plus laches que le pays",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR",
+       "PARC-QUOTA-PLAFOND"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
   "/v1/organisations/{orgId}/parcours-adjustments": {
    "get": {
     "operationId": "Adjustments_org",
@@ -4968,6 +5474,17 @@
      "stamp": {
       "type": "string",
       "description": "global:<code>@<v>[+org:<code>@<v>]"
+     },
+     "resolution": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/OverlayResolution"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SURCHARGE org seulement (null sinon), calculee a la lecture, jamais stockee ni editable."
      },
      "upgrade": {
       "enum": [
@@ -5575,6 +6092,459 @@
      }
     }
    },
+   "AccountHit": {
+    "type": "object",
+    "required": [
+     "id",
+     "display_name",
+     "phone_masked",
+     "country"
+    ],
+    "additionalProperties": false,
+    "description": "Resultat minimal de recherche de compte (R-WEB02-03).",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "display_name": {
+      "type": "string",
+      "maxLength": 120
+     },
+     "phone_masked": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "pattern": "^\\+\\d{1,3} [0-9•][ •]*•[ •]*\\d{2}$",
+      "description": "Indicatif et deux derniers chiffres seulement (ex. +237 6•• •• •• 01)."
+     },
+     "country": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "pattern": "^[A-Z]{2}$"
+     },
+     "has_attestation": {
+      "type": "boolean",
+      "description": "Une attestation active existe deja."
+     }
+    }
+   },
+   "OverlayResolution": {
+    "type": "object",
+    "required": [
+     "base_version_id",
+     "base_stamp",
+     "base_incompatible",
+     "content",
+     "stamp",
+     "rejected"
+    ],
+    "additionalProperties": false,
+    "description": "Decision de l'architecte (question de WEB-PARC-02) : le document STOCKE d'une surcharge ne contient QUE la surcharge (`base`, `param_locks`, elements ajoutes ou modifies) ; jamais une copie des parametres du parent (sinon le parent ne pourrait plus evoluer sous elle). Les bornes, defauts et elements du parent se LISENT ici : resolution du document global publie servi (le plus haut dans `base.version_range`) avec la surcharge (ENGINES.md §9.3), recalculee a chaque lecture et a chaque validation. L'editeur affiche `content` et montre les verrous `param_locks` contre les bornes du parent ; il n'ecrit que dans la surcharge.",
+    "properties": {
+     "base_version_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "base_stamp": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "base_incompatible": {
+      "type": "boolean"
+     },
+     "content": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "rejected": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "property",
+        "reason"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "property": {
+         "type": "string"
+        },
+        "reason": {
+         "enum": [
+          "verrouillee",
+          "bornee",
+          "ajout_seulement",
+          "desserrement",
+          "inconnu"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "OrgMessagingDto": {
+    "type": "object",
+    "required": [
+     "reminders",
+     "limits"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "reminders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "before_open_days",
+       "at_close",
+       "after_close_days"
+      ],
+      "properties": {
+       "before_open_days": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 30
+       },
+       "at_close": {
+        "type": "boolean"
+       },
+       "after_close_days": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 30
+       },
+       "escalation": {
+        "oneOf": [
+         {
+          "type": "object",
+          "required": [
+           "after_close_days",
+           "to",
+           "critical_only"
+          ],
+          "additionalProperties": false,
+          "properties": {
+           "after_close_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30
+           },
+           "to": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+             "enum": [
+              "organisation",
+              "veterinaire"
+             ]
+            }
+           },
+           "critical_only": {
+            "type": "boolean"
+           }
+          }
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "external_per_farm_day",
+       "max_relances_per_task",
+       "quiet_hours"
+      ],
+      "properties": {
+       "external_per_farm_day": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2
+       },
+       "max_relances_per_task": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3
+       },
+       "quiet_hours": {
+        "type": "object",
+        "required": [
+         "from",
+         "to"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "from": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+         },
+         "to": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+         }
+        }
+       }
+      }
+     },
+     "monthly_budget": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Money"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Budget mensuel des messages externes (devise de la Structure) ; null = aucun envoi externe paye par la Structure."
+     }
+    }
+   },
+   "OrgMessagingView": {
+    "type": "object",
+    "required": [
+     "organisation_id",
+     "effective",
+     "ceilings",
+     "source",
+     "usage"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "effective": {
+      "$ref": "#/components/schemas/OrgMessagingDto"
+     },
+     "ceilings": {
+      "type": "object",
+      "required": [
+       "external_per_farm_day",
+       "max_relances_per_task",
+       "quiet_hours_default"
+      ],
+      "additionalProperties": false,
+      "description": "Plafonds D-17 P-12 (et politique du pays si plus stricte).",
+      "properties": {
+       "external_per_farm_day": {
+        "type": "integer"
+       },
+       "max_relances_per_task": {
+        "type": "integer"
+       },
+       "quiet_hours_default": {
+        "type": "object",
+        "properties": {
+         "from": {
+          "type": "string"
+         },
+         "to": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "type": "object",
+      "required": [
+       "level",
+       "pack_version",
+       "status"
+      ],
+      "additionalProperties": false,
+      "description": "D ou viennent les valeurs effectives : pays (aucune regle de Structure publiee) ou pack org (version publiee, ou brouillon en cours).",
+      "properties": {
+       "level": {
+        "enum": [
+         "pays",
+         "org"
+        ]
+       },
+       "pack_version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "status": {
+        "oneOf": [
+         {
+          "enum": [
+           "brouillon",
+           "en_revue",
+           "teste",
+           "publie"
+          ]
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "draft_version_id": {
+        "oneOf": [
+         {
+          "type": "string",
+          "format": "uuid"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      }
+     },
+     "usage": {
+      "type": "object",
+      "required": [
+       "month",
+       "by_channel",
+       "total_cost",
+       "budget",
+       "budget_used_bp",
+       "refused"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "month": {
+        "type": "string"
+       },
+       "by_channel": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "channel",
+          "messages",
+          "cost"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "channel": {
+           "enum": [
+            "sms",
+            "whatsapp",
+            "voix",
+            "email"
+           ]
+          },
+          "messages": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "cost": {
+           "$ref": "#/components/schemas/Money"
+          }
+         }
+        }
+       },
+       "total_cost": {
+        "$ref": "#/components/schemas/Money"
+       },
+       "budget": {
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/Money"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "budget_used_bp": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "refused": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Envois refuses (quota, budget, heures calmes, consentement) dans le mois."
+       }
+      }
+     }
+    }
+   },
+   "RevokeEffects": {
+    "type": "object",
+    "required": [
+     "fraud",
+     "versions_suspended",
+     "enrollments_affected",
+     "farms_affected",
+     "versions"
+    ],
+    "additionalProperties": false,
+    "description": "Effets d un retrait (R-WEB02-02). Sans fraude : aucune version suspendue (les validations passees restent valables, SEC-PARC-07), compteurs a 0. Avec fraude : toutes les versions publiees ou archivees validees par cet expert sont suspendues et refusees au retour arriere (D-17 P-12) ; lots en cours qui les suivent.",
+    "properties": {
+     "fraud": {
+      "type": "boolean"
+     },
+     "versions_suspended": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "enrollments_affected": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "farms_affected": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "versions": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Les 50 premieres versions concernees (stamp et titre), aucune donnee de ferme.",
+      "items": {
+       "type": "object",
+       "required": [
+        "version_id",
+        "stamp"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "version_id": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "stamp": {
+         "type": "string"
+        },
+        "title": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
    "ExpertAttestationView": {
     "type": "object",
     "required": [
@@ -5623,6 +6593,30 @@
         "type": "null"
        }
       ]
+     },
+     "user_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 120,
+      "description": "Nom de l expert (console seulement, R-WEB02-01). Jamais le numero du justificatif."
+     },
+     "verified_by_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 120,
+      "description": "Nom de l administrateur qui a verifie."
+     },
+     "organisation_name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "Nom de la Structure (portee organisation), null sinon."
      },
      "verified_by": {
       "type": "string",
@@ -5778,9 +6772,10 @@
          "price_basis": {
           "enum": [
            "prix_moyens_pays",
+           "prix_par_defaut",
            "prix_ferme"
           ],
-          "description": "prix_moyens_pays : defauts by_currency du parcours dans la devise de la ferme, avant toute saisie de prix par la ferme ; affiche avec « ≈ » et la mention « calculee avec les prix moyens du pays » (cle i18n parcours.marge.prix_moyens_pays, D-17 P-13)."
+          "description": "prix_moyens_pays : prix de l objet parcours_prices du pack PAYS de la ferme (docs/contracts/schemas/pack-objet-prix-parcours.schema.json), mention « calculee avec les prix moyens du pays » ; prix_par_defaut : sans cet objet, defauts by_currency du parcours (une devise partagee par plusieurs pays, XAF : 6 pays), mention « calculee avec des prix moyens par defaut » ; prix_ferme : prix ajustes par la ferme. Toujours affiche avec « ≈ » (D-17 P-13, contre-relecture v2 point 7). Cles i18n parcours.marge.<price_basis>."
          }
         }
        },
@@ -6082,6 +7077,7 @@
          "avis_veterinaire",
          "meteo",
          "deja_fait_ailleurs",
+         "erreur_de_saisie",
          "autre"
         ]
        },
@@ -6359,8 +7355,10 @@
       "enum": [
        "fait",
        "annule",
-       "reporte"
-      ]
+       "reporte",
+       "retire"
+      ],
+      "description": "retire : retrait d une realisation erronee (motif obligatoire, ex. erreur_de_saisie), permis sur une tache critique, journalise ; ce n est pas une annulation : l occurrence redevient non faite (ENGINES.md §9.6, contre-relecture v2 point 6)."
      },
      "at": {
       "type": "string",
@@ -6387,6 +7385,7 @@
        "avis_veterinaire",
        "meteo",
        "deja_fait_ailleurs",
+       "erreur_de_saisie",
        "autre"
       ]
      },
@@ -6614,6 +7613,10 @@
      },
      "reportee": {
       "type": "boolean"
+     },
+     "realisation_retiree": {
+      "type": "boolean",
+      "description": "Une realisation anterieure a ete retiree (etat retire)."
      },
      "rattrapable": {
       "type": "boolean",
@@ -6869,6 +7872,14 @@
       "type": "string",
       "pattern": "^[a-z0-9_]{1,50}$"
      },
+     "label": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "Libelle resolu (x-labels, R-WEB02-04)."
+     },
      "kind": {
       "enum": [
        "nombre",
@@ -7099,6 +8110,14 @@
        "null"
       ]
      },
+     "parcours_label": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "Libelle resolu du parcours (x-labels) ; toujours null sur une cellule masquee (R-WEB02-04, SEC-PARC-31)."
+     },
      "observance_class": {
       "enum": [
        "faible",
@@ -7157,7 +8176,8 @@
       "then": {
        "required": [
         "indicators",
-        "on_time_bp"
+        "on_time_bp",
+        "parcours_label"
        ],
        "properties": {
         "farms": {
@@ -7168,7 +8188,11 @@
         },
         "on_time_bp": {
          "type": "null"
-        }
+        },
+        "parcours_label": {
+         "type": "null"
+        },
+        "observance_class": false
        }
       },
       "else": {
@@ -7251,6 +8275,14 @@
          "type": "string",
          "pattern": "^[a-z0-9_]{1,50}$"
         },
+        "param_label": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "maxLength": 200,
+         "description": "Libelle resolu (x-labels) ; null si masque."
+        },
         "farms": {
          "oneOf": [
           {
@@ -7307,6 +8339,9 @@
             "type": "null"
            },
            "share_adjusted_bp": {
+            "type": "null"
+           },
+           "param_label": {
             "type": "null"
            }
           }
@@ -7877,7 +8912,7 @@
  "x-task-log": {
   "namespace": "6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d",
   "name": "<enrollment_id en minuscules>/<log_date>",
-  "log_date": "done_date pour une entree fait ; sinon la date metier de at dans le fuseau du pays (serveur : fuseau du pack pays ; mobile : date du jour de l appareil, Q-PAR-SPEC-04). log_date ne sert qu a ranger : une meme occurrence peut avoir des entrees dans plusieurs lignes, le moteur les lit toutes.",
+  "log_date": "done_date pour une entree fait ; sinon la date metier de at dans le fuseau du pays : serveur = fuseau du pack pays ; mobile = decalage du pays recu avec le manifeste de la ferme (utc_offset_minutes, ENGINES.md §9.4, Q-PARC-19), decalage de l appareil seulement avant tout manifeste. log_date ne sert qu a ranger : une meme occurrence peut avoir des entrees dans plusieurs lignes, le moteur les lit toutes.",
   "post": "POST task-entries idempotent sur id d entree ; doublon exact (meme id, meme contenu) -> 200 ; meme id, contenu different -> 409 PARC-ENTREE-CONFLIT",
   "vector": "packages/params/vectors/parcours.json groupe task_log_id"
  },
@@ -7984,7 +9019,8 @@
   "PARC-AJUSTEMENT": 422,
   "PARC-REALISATION": 422,
   "PARC-ENTREE-CONFLIT": 409,
-  "PARC-ID-LIGNE": 422
+  "PARC-ID-LIGNE": 422,
+  "PARC-QUOTA-PLAFOND": 422
  },
  "x-display": {
   "note": "Libelles des statuts de tache (D-17 P-13). Ferme (mobile, web eleveur) : mots simples ; console : termes du dossier (statuts du moteur). Cles i18n task_status.<cle>, fr et en ; les statuts du moteur restent la liste fermee de TaskOccurrence.status.",
@@ -8003,6 +9039,10 @@
   "console": "statuts du dossier tels quels (a_venir, en_cours, realisee_dans_les_delais, realisee_hors_delais, non_realisee, annulee, sans_objet, reportee)",
   "validator_without_consent": "Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)"
  },
+ "x-labels": {
+  "rule": "Les reponses de lecture (catalogue, apport, ajustements de Structure) portent des libelles RESOLUS dans la langue de Accept-Language (repli fr) : parcours = i18n[title_key] du document resolu ; indicateur = i18n[kpi.code] du parcours, sinon i18n du pack qui definit l objet kpi ; parametre = i18n[param.label_key] du parcours ; sinon le code. Le client n a jamais a resoudre une cle.",
+  "masked": "Une cellule ou un agregat masque (moins de 5 fermes, suppression complementaire) ne porte AUCUN libelle ni valeur : seules ses dimensions fixes (periode, speculation, code du parcours ou du parametre) et masked: true (R-WEB02-04, SEC-PARC-31)."
+ },
  "x-media": {
   "proof_photo": {
    "max_bytes": 307200,
@@ -8013,44 +9053,8 @@
   }
  },
  "x-baseline": {
-  "volaille": {
-   "form": "farm_baseline_volaille (pack filiere.volaille, ecran M09 « Vos bandes d avant »)",
-   "fields": [
-    {
-     "code": "morts_sur_100",
-     "type": "integer",
-     "min": 0,
-     "max": 100,
-     "kpi": "mortalite_cumulee"
-    },
-    {
-     "code": "poids_vente_kg",
-     "type": "decimal",
-     "min": 0.5,
-     "max": 6,
-     "kpi": "poids_moyen_g"
-    },
-    {
-     "code": "age_vente_j",
-     "type": "integer",
-     "min": 21,
-     "max": 120
-    },
-    {
-     "code": "gain_par_sujet",
-     "type": "money",
-     "kpi": "marge_par_sujet"
-    },
-    {
-     "code": "bandes_par_an",
-     "type": "integer",
-     "min": 1,
-     "max": 12
-    }
-   ],
-   "unknown": "chaque question accepte « Je ne sais pas » (champ absent, jamais 0)",
-   "decided": "D-17 P-13"
-  }
+  "rule": "La situation de depart d une speculation est le formulaire `form` applies_to: farm_baseline du pack filiere de cette speculation (moteur de formulaires) : questions, types, bornes et indicateurs relies sont du CONTENU DE PACK, jamais du contrat (aucune espece ici). Chaque question accepte « Je ne sais pas » : champ absent, jamais 0. BaselineDto.attributes est valide par ce formulaire.",
+  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours)."
  },
  "x-changelog": [
   {
