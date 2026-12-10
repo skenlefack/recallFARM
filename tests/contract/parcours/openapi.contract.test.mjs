@@ -211,7 +211,10 @@ test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dan
 });
 
 test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minimale', () => {
-  const o = F.paths['/v1/admin/accounts/search'].get;
+  const o = F.paths['/v1/admin/accounts/search'].post;
+  assert.equal(F.paths['/v1/admin/accounts/search'].get, undefined, 'jamais le terme dans l URL');
+  assert.equal((o.parameters ?? []).length, 0, 'aucun parametre de requete');
+  assert.deepEqual(o.requestBody.content['application/json'].schema.required, ['q']);
   assert.deepEqual(o['x-roles'], ['platform_admin']);
   assert.equal(o.responses['200'].content['application/json'].schema.properties.data.maxItems, 10);
   const hit = F.components.schemas.AccountHit;
