@@ -148,15 +148,22 @@ pendant que `bootstrap()` (`core/startup/bootstrap.dart`) construit le socle, pu
 l'application. Aucune attente artificielle ; une erreur d'initialisation affiche « RecallFarm n'a pas pu demarrer »
 et « Reessayer ».
 
-- Trousseau : un seul `readAll` (`readSecureSnapshot`) sert la cle de la base, son marqueur et les jetons. Une cle
-  de base absente de l'instantane est relue directement avant qu'une nouvelle soit generee.
+- Trousseau : un seul `readAll` (`readSecureSnapshot`) sert la cle de la base, son marqueur et les jetons. Un secret
+  absent de l'instantane (ou un instantane absent) est relu directement (`LocalDb.readSecret`). Une nouvelle cle de
+  base n'est generee que si le fichier de base n'existe pas (`LocalDb.resolveKey`) : base presente et trousseau sans
+  cle (repli silencieux de flutter_secure_storage 9.2 sur des preferences non chiffrees) = rien d'ecrit, erreur et
+  « Reessayer », jamais une cle neuve qui ecraserait la vraie au lancement suivant.
+- Echec du demarrage : ce qui etait lance (dates, notifications, connectivite) est attendu, puis libere ; la base
+  ouverte est refermee ; `ConnectivityService.start` ne s'abonne jamais apres `dispose`.
 - Ordre : dates, notifications et connectivite pendant l'ouverture de la base ; session, droits et packs ensemble
-  ensuite ; `SyncEngine.start(syncNow: false)` ; la premiere synchro part apres la premiere image de l'application
+  ensuite ; `SyncEngine.start(syncNow: false)` : retour au premier plan, retour du reseau et minuterie ne lancent
+  aucune synchro tant que `startDeferred()` n'est pas appele, apres la premiere image de l'application
   (`AppServices.startBackgroundWork`). Aucune attente reseau au demarrage.
 - `MainActivity` precharge les primitives Tink et le keystore Android pendant le demarrage du moteur (aucune cle
   lue ni creee ; `proguard-rules.pro` garde leurs noms en release) et expose `reportFullyDrawn` (canal
   `app.recallfarm/startup`) : Android journalise « Fully drawn » quand l'application est affichee.
-- `StartupTrace` chronometre chaque etape (`[startup] ...` en debug et profile, rien en release) ; mesure :
+- `StartupTrace` chronometre chaque etape (`[startup] ...` en debug et profile, rien en release ; la base y est
+  branchee par le crochet `LocalDb.trace`, sans dependance de `core/db` vers `core/startup`) ; mesure :
   `integration_test/scripts/measure_startup.sh`.
 
 `RfLoader` (`core/widgets/loader.dart`) : le logo qui respire (1 -> 1,15) et dont le point fait le tour des cercles

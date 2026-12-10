@@ -1,4 +1,4 @@
-# RecallFarm release rules (R8).
+# RecallFarm release rules (R8). Picked up by the Flutter Gradle plugin (app/proguard-rules.pro), no proguardFiles needed.
 #
 # Cold start: MainActivity.KeystoreWarmup loads these Tink primitives by name while the Flutter engine starts, so that
 # the first flutter_secure_storage read finds them registered. Without these rules R8 renames them (R.a...) and the

@@ -114,8 +114,6 @@ android {
 
     buildTypes {
         release {
-            // Keeps the names the keystore warm-up of MainActivity loads (cold start, see the file).
-            proguardFiles("proguard-rules.pro")
             // Debug key only reachable with the explicit opt-in (checked above).
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
