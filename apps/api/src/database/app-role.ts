@@ -33,13 +33,13 @@ export const READ_ONLY_TABLES: readonly string[] = ['typeorm_migrations', 'membe
  * Fonctions SECURITY DEFINER (migrations 017, 018) : EXECUTE retire a PUBLIC, accorde nommement au role applicatif. La purge de
  * `membership_scope_history` n'y est PAS (revue v8 MAJ-1) : elle est lancee par le proprietaire (mode `purge-scope-history` du service migrate).
  */
-export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids', 'rf_purge_parcours_adjustments'];
+export const DEFINER_FUNCTIONS: readonly string[] = ['rf_purge_audit_log', 'rf_sync_cursor_hold_age', 'rf_sync_record_visible', 'rf_sync_revoked_farm_ids', 'rf_purge_parcours_farm', 'rf_erase_parcours_farm'];
 
 /**
  * Tables dont le role applicatif ne peut PAS supprimer de ligne (migration 021, ADR-017 : versions et secrets d'agregateurs ne se suppriment
  * pas ; la desactivation passe par l'etat).
  */
-export const NO_DELETE_TABLES: readonly string[] = ['payment_aggregator_secrets', 'payment_aggregator_versions', 'parcours_adjustments', 'parcours_transitions'];
+export const NO_DELETE_TABLES: readonly string[] = ['payment_aggregator_secrets', 'payment_aggregator_versions', 'parcours_adjustments', 'parcours_transitions', 'parcours_reviews', 'parcours_task_logs'];
 
 /**
  * Colonnes qu'il ne peut PAS mettre a jour (UPDATE accorde colonne par colonne pour le reste) : le re-enveloppement des secrets
