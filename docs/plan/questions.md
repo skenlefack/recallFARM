@@ -545,3 +545,9 @@ Arbitrages de detail delegues par le PO : reponse par defaut APPLIQUEE dans les 
 | Q-PARC-13 | La phase du jour (`phaseOn`) ne tient pas compte des jalons. | **Defaut** : limite assumee en v1 (les echeances, elles, suivent les jalons) ; a revoir si un contenu en a besoin. |
 | Q-PARC-14 | Ration piscicole selon la temperature (tables P2/P3 du contenu). | **Defaut** : v1 = `ration_pct_biomass` par phase ; tables de temperature dans une version ulterieure du schema (nouveau vecteur). |
 | Q-PARC-15 | Taille de l'ADR-023 (au-dela d'une page) : P-10, P-11, P-12 et le modele de menaces y sont repris. | A scinder si le relecteur le demande (ADR-024 taches et suivi). |
+## Questions de securite-conformite (Parcours, D-17, 2026-12-10, branche feat/P2-parcours-securite)
+
+Q-PARC-SEC-01 a Q-PARC-SEC-16 : detail et reponses par defaut dans `docs/security/modele-menace-parcours.md` §8. Bloquantes pour
+l'architecte avant l'ADR : Q-PARC-SEC-01 (statuts D-17 / studio), 02 (role expert), 06 (lot en cours), 13 (verrou et hors ligne).
+Pour le PO : 03 (preuve d'expertise), 04 (experts de Structure), 08 (nom du validateur distribue), 09 (portee du consentement),
+11 (IA hors plateforme), 14 (qui paie les SMS des Structures), 15 (taches critiques), 16 (bornes de la date de demarrage).
