@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RecallFarm mark for the native splash (D-16), same geometry as RfLogoMark (viewBox 30x30) drawn at 72 dp
+     (scale 2.4) in the centre of a 288 dp canvas: the Android 12+ splash icon size without background, and the
+     layer of launch_background.xml before Android 12. Must stay equal to kSplashMarkSize (lib/core/startup). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <path
+        android:pathData="M111.600,144.000a32.400,32.400 0 1,0 64.800,0a32.400,32.400 0 1,0 -64.800,0"
+        android:strokeColor="#C8F169"
+        android:strokeWidth="3.60" />
+    <path
+        android:pathData="M162.000,144.000A18.000,18.000 0 0,1 160.579,151.010M156.541,156.912A18.000,18.000 0 0,1 150.522,160.777M143.474,161.992A18.000,18.000 0 0,1 136.509,160.367M130.727,156.158A18.000,18.000 0 0,1 127.040,150.030M126.031,142.949A18.000,18.000 0 0,1 127.858,136.035M132.234,130.378A18.000,18.000 0 0,1 138.468,126.871M145.575,126.069A18.000,18.000 0 0,1 152.433,128.098M157.960,132.637A18.000,18.000 0 0,1 161.283,138.971"
+        android:strokeColor="#C8F169"
+        android:strokeWidth="3.60" />
+    <path
+        android:pathData="M137.760,144.000a6.240,6.240 0 1,0 12.480,0a6.240,6.240 0 1,0 -12.480,0"
+        android:fillColor="#C8F169" />
+    <path
+        android:pathData="M166.080,129.600a4.800,4.800 0 1,0 9.600,0a4.800,4.800 0 1,0 -9.600,0"
+        android:fillColor="#8FE3FF" />
+</vector>
