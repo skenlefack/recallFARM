@@ -122,6 +122,7 @@ describe('contract', () => {
     expect(M.PARCOURS_SUBJECT_TYPES).toEqual(s.EnrollmentView.properties.subject_type.enum);
     expect(M.ENROLLMENT_STATUSES).toEqual(s.EnrollmentView.properties.status.enum);
     expect(M.ENROLLMENT_CLOSE_REASONS).toEqual(s.EnrollmentView.properties.close_reason.oneOf[0].enum);
+    expect(M.ENROLLMENT_CLOSE_REASONS).toEqual(s.TaskEntryDto.properties.reason.enum);
     expect(M.ADJUSTMENT_TYPES).toEqual(s.AdjustmentDto.properties.type.enum);
     expect(M.ADJUSTMENT_OUTCOMES).toEqual(s.AdjustmentView.properties.outcome.enum);
     expect(M.ATTESTATION_STATUSES).toEqual(s.ExpertAttestationView.properties.status.enum);

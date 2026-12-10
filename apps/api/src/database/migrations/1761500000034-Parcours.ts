@@ -15,7 +15,7 @@ export const PARCOURS_ACTIONS: readonly string[] = [
 export const PARCOURS_REVIEW_DECISIONS: readonly string[] = ['valider', 'refuser', 'renvoyer'];
 export const ENROLLMENT_STATUSES: readonly string[] = ['en_cours', 'clos', 'abandonne'];
 export const ENROLLMENT_CLOSE_REASONS: readonly string[] = [
-  'lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre',
+  'lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre',
 ];
 export const ADJUSTMENT_TYPES: readonly string[] = ['param', 'start_date', 'task_window', 'task_add', 'task_remove', 'reminder_off', 'reminder_on', 'milestone', 'revert'];
 export const ADJUSTMENT_OUTCOMES: readonly string[] = ['accepte', 'refuse'];
