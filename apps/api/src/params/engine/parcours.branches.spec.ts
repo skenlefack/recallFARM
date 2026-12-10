@@ -990,19 +990,19 @@ describe('parcours engine: phaseOn and generateTasks', () => {
   it('entries: every refusal, postponed then cancelled, latest wins', () => {
     const entries = [
       3,
-      { key: 1, at: '2026-03-01T00:00:00Z' },
-      { key: 't_j5#0', at: 'x' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: 'x' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-03-05' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-02-28' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'zz' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'annule', reason: 'zz' },
-      { key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'annule', reason: 'autre' },
-      { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo' },
-      { key: 'zz#0', at: '2026-03-01T00:00:00Z', state: 'fait' },
-      { key: 'zz#0', at: '2026-03-01T00:00:00Z', state: 'fait' },
-      { key: 't_param#0', at: '2026-03-02T00:00:00Z', state: 'annule', reason: 'autre' },
-      { key: 't_param#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-03-01' },
+      { id: 'e1', key: 1, at: '2026-03-01T00:00:00Z' },
+      { id: 'e2', key: 't_j5#0', at: 'x' },
+      { id: 'e3', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: 'x' },
+      { id: 'e4', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-03-05' },
+      { id: 'e5', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-02-28' },
+      { id: 'e6', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'zz' },
+      { id: 'e7', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'annule', reason: 'zz' },
+      { id: 'e8', key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'annule', reason: 'autre' },
+      { id: 'e9', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo' },
+      { id: 'e10', key: 'zz#0', at: '2026-03-01T00:00:00Z', state: 'fait' },
+      { id: 'e11', key: 'zz#0', at: '2026-03-01T00:00:00Z', state: 'fait' },
+      { id: 'e12', key: 't_param#0', at: '2026-03-02T00:00:00Z', state: 'annule', reason: 'autre' },
+      { id: 'e13', key: 't_param#0', at: '2026-03-01T00:00:00Z', state: 'fait', done_date: '2026-03-01' },
     ];
     const r: Json = P.generateTasks(mini(), enr, null, entries, ctx);
     expect(r.ignored_entries).toEqual([
@@ -1025,11 +1025,11 @@ describe('parcours engine: phaseOn and generateTasks', () => {
       enr,
       null,
       [
-        { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: 'x' },
-        { key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-01' },
-        { key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-06' },
-        { key: 't_crit#0', at: '2026-03-02T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-05' },
-        { key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-04' },
+        { id: 'e14', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: 'x' },
+        { id: 'e15', key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-01' },
+        { id: 'e16', key: 't_crit#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-06' },
+        { id: 'e17', key: 't_crit#0', at: '2026-03-02T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-05' },
+        { id: 'e18', key: 't_j5#0', at: '2026-03-01T00:00:00Z', state: 'reporte', reason: 'meteo', new_date: '2026-03-04' },
       ],
       opt,
     );
@@ -1048,9 +1048,9 @@ describe('parcours engine: phaseOn and generateTasks', () => {
       enr,
       null,
       [
-        { key: 't_crit#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-02', window_snapshot: { start: '2026-03-02', end: 'x' } },
-        { key: 't_rec#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-02', window_snapshot: { start: '2026-03-02', end: '2026-03-02' } },
-        { key: 't_daily#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-01', window_snapshot: 'x' },
+        { id: 'e19', key: 't_crit#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-02', window_snapshot: { start: '2026-03-02', end: 'x' } },
+        { id: 'e20', key: 't_rec#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-02', window_snapshot: { start: '2026-03-02', end: '2026-03-02' } },
+        { id: 'e21', key: 't_daily#0', at: '2026-03-05T00:00:00Z', state: 'fait', done_date: '2026-03-01', window_snapshot: 'x' },
       ],
       { today: '2026-03-06', suspended: true },
     );
@@ -1192,5 +1192,80 @@ describe('parcours engine: reports, reminders, budget, targets, alerts and helpe
       [null, 'x'],
     ])
       expect(P.withdrawalUntil('2026-03-01', a as number, b as number)).toEqual({ ok: false, error: 'invalid_days' });
+  });
+});
+
+describe('parcours engine: contracts v2 (B2, B3, B4, points 4, 6, 7, 11, 16)', () => {
+  it('business date defaults to UTC; first realisation of a non-list is null', () => {
+    expect(P.parcoursDate(P.businessDate('2026-03-01T23:00:00Z')!)).toBe('2026-03-01');
+    expect(P.firstRealisationAt('x')).toBeNull();
+  });
+
+  it('B3: nearest window end over every source, from start_day on (recurrences, personal tasks, default windows)', () => {
+    const doc = bare({
+      start_date_adjust: { max_days_before: 2, max_days_after: 3 },
+      tasks: [
+        { code: 'r1', every_days: 5, from_day: 0, to_day: 1 },
+        { code: 'r2', every_days: 3 },
+        { code: 'wa', day: 4, window_adjust: { before_max: 1, after_max: 1 } },
+      ],
+    });
+    const ctx = { ...XAF, start_date: '2026-03-03', start_day: 2 };
+    const perso = [
+      { id: 'p1', type: 'task_add', task: { code: 'f_d', label: 'D', day: 1 } },
+      { id: 'p2', type: 'task_add', task: { code: 'f_e', label: 'E', every_days: 4 } },
+    ];
+    // Day 0 = 1 March; first occurrence >= day 2: r2 on day 3 (4 March) is the nearest window end.
+    const late: Json = P.applyFarmAdjustments(doc, ctx, [...perso, { id: 's', type: 'start_date', date: '2026-03-04', at: '2026-03-05T08:00:00Z' }]);
+    expect(late.rejected).toEqual([{ id: 's', reason: 'fige' }]);
+    const r: Json = P.applyFarmAdjustments(doc, ctx, [
+      ...perso,
+      { id: 's', type: 'start_date', date: '2026-03-04', at: '2026-03-04T08:00:00Z' },
+      { id: 'w', type: 'task_window', task: 'wa', before_days: 1, after_days: 1, at: '2026-03-04T08:00:00Z' },
+      { id: 'rw', type: 'revert', target: 'w', at: '2026-03-04T09:00:00Z' },
+    ]);
+    expect(r.rejected).toEqual([]);
+    expect([r.start_date, r.windows.wa, r.adjusted.tasks]).toEqual(['2026-03-04', { before_days: 0, after_days: 0 }, []]);
+    const w: Json = P.applyFarmAdjustments(doc, ctx, [{ id: 'w', type: 'task_window', task: 'wa', before_days: 1, after_days: 1, at: '2026-03-02T08:00:00Z' }]);
+    expect(w.adjusted.tasks).toEqual(['wa']);
+  });
+
+  it('point 11: backdating limit from the context', () => {
+    const e = [{ id: 'e1', key: 't_crit#0', state: 'fait', done_date: '2026-03-01', at: '2026-03-04T08:00:00Z' }];
+    const enr = { start_date: '2026-03-01', start_day: 0 };
+    expect((P.generateTasks(mini(), enr, null, e, { today: '2026-03-04', max_backdate_days: 2 }) as Json).ignored_entries).toEqual([{ index: 0, reason: 'antidate' }]);
+    expect((P.generateTasks(mini(), enr, null, e, { today: '2026-03-04' }) as Json).ignored_entries).toEqual([]);
+  });
+
+  it('point 6: the latest withdrawal decides; a realisation before it no longer counts', () => {
+    const enr = { start_date: '2026-03-01', start_day: 0 };
+    const r: Json = P.generateTasks(
+      mini(),
+      enr,
+      null,
+      [
+        { id: 'e1', key: 't_j5#0', state: 'fait', done_date: '2026-03-02', at: '2026-03-02T12:00:00Z' },
+        { id: 'e2', key: 't_j5#0', state: 'retire', reason: 'erreur_de_saisie', at: '2026-03-03T08:00:00Z' },
+        { id: 'e3', key: 't_j5#0', state: 'retire', reason: 'erreur_de_saisie', at: '2026-03-02T08:00:00Z' },
+        { id: 'e4', key: 't_rec#0', state: 'retire', reason: 'autre', at: '2026-03-02T08:00:00Z' },
+      ],
+      { today: '2026-03-04' },
+    );
+    const by = (k: string): Json => r.occurrences.find((o: Json) => o.key === k);
+    expect(by('t_j5#0')).toMatchObject({ realisation_retiree: true, status: 'a_venir' });
+    expect(by('t_rec#0').realisation_retiree).toBeUndefined();
+  });
+
+  it('point 16: remap errors, entries not a list, non-object entries kept', () => {
+    const enr = { start_date: '2026-03-01', start_day: 0 };
+    expect(P.remapEntries(mini(), mini(), enr, null, null, [], 'x')).toEqual({ ok: false, error: 'invalid_date' });
+    expect(P.remapEntries({}, mini(), enr, null, null, [], '2026-03-08T00:00:00Z')).toEqual({ ok: false, error: 'invalid_parcours' });
+    expect(P.remapEntries(mini(), {}, enr, null, null, [], '2026-03-08T00:00:00Z')).toEqual({ ok: false, error: 'invalid_parcours' });
+    expect(P.remapEntries(mini(), mini(), enr, null, null, 'x', '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [], orphans: [] });
+    expect(P.remapEntries(mini(), mini(), enr, null, null, [3, { key: 't_j5#0', at: 'x' }], '2026-03-08T00:00:00Z')).toEqual({ ok: true, entries: [3, { key: 't_j5#0', at: 'x' }], orphans: [] });
+  });
+
+  it('point 4: an unreadable closing date is an error', () => {
+    expect(P.taskReminders([], policy, '2026-03-01', '2026-02-30')).toEqual({ ok: false, error: 'invalid_date' });
   });
 });

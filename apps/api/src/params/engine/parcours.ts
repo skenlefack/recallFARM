@@ -290,6 +290,7 @@ export const PARCOURS_REASONS = [
   'avis_veterinaire',
   'meteo',
   'deja_fait_ailleurs',
+  'erreur_de_saisie',
   'autre',
 ] as const;
 
@@ -1344,6 +1345,8 @@ export interface Occurrence {
   ecart_jours?: number;
   trop_tard?: boolean;
   reportee?: boolean;
+  /** A realisation of this occurrence was withdrawn (`retire`, entered by mistake): it no longer counts. */
+  realisation_retiree?: boolean;
   /** `non_realisee` only: still catchable (farm label « En retard ») or not (« Pas faite »), D-17 P-13. */
   rattrapable?: boolean;
 }
@@ -1523,6 +1526,9 @@ export function generateTasks(
   const ignored: GenerateResult['ignored_entries'] = [];
   const orphans: string[] = [];
   const latest = new Map<string, { at: string; en: Raw }>();
+  const valids = new Map<string, { at: string; en: Raw }[]>();
+  /** Latest valid `retire` instant of each key. */
+  const retired = new Map<string, string>();
   const check = (en: Raw, o: RawOcc): EntryIgnoreReason | null => {
     if (en.state === 'fait') {
       const d = parcoursDay(en.done_date);
@@ -1533,8 +1539,11 @@ export function generateTasks(
       if (da - d > maxBack) return 'antidate';
       return d < b.s ? 'avant_demarrage' : null;
     }
-    if (en.state !== 'annule' && en.state !== 'reporte') return 'etat_invalide';
+    if (en.state !== 'annule' && en.state !== 'reporte' && en.state !== 'retire') return 'etat_invalide';
     if (!(PARCOURS_REASONS as readonly unknown[]).includes(en.reason)) return 'motif_requis';
+    // Withdrawal of a realisation entered by mistake (counter-review v2 point 6): allowed on a critical task, it is NOT a
+    // cancellation: the occurrence is not done again and its status is computed again.
+    if (en.state === 'retire') return null;
     if (en.state === 'annule') return o.critical ? 'critique' : null;
     if (!optional.includes('reportee')) return 'statut_inactif';
     const nd = parcoursDay(en.new_date);
@@ -1555,10 +1564,30 @@ export function generateTasks(
     }
     const reason = check(en, o);
     if (reason) return ignored.push({ index: i, reason });
-    // B4: only a VALID entry counts; on equal instants the greatest id (code unit order) wins, whatever the row order.
-    const prev = latest.get(en.key);
-    if (!prev || at > prev.at || (at === prev.at && en.id > prev.en.id)) latest.set(en.key, { at, en });
+    if (en.state === 'retire') {
+      const r0 = retired.get(en.key);
+      if (r0 === undefined || at > r0) retired.set(en.key, at);
+      return;
+    }
+    const list = valids.get(en.key) ?? [];
+    list.push({ at, en });
+    valids.set(en.key, list);
   });
+  // B4: only a VALID entry counts; on equal instants the greatest id (code unit order) wins, whatever the row order.
+  // Point 6: a `fait` entry earlier than the latest `retire` of its key no longer counts.
+  const voided = new Set<string>();
+  for (const [key, list] of valids) {
+    const rt = retired.get(key);
+    let best: { at: string; en: Raw } | null = null;
+    for (const v of list) {
+      if (rt !== undefined && v.en.state === 'fait' && v.at < rt) {
+        voided.add(key);
+        continue;
+      }
+      if (!best || v.at > best.at || (v.at === best.at && v.en.id > best.en.id)) best = v;
+    }
+    if (best) latest.set(key, best);
+  }
 
   const out = occ.map((o): Occurrence => {
     const r: Occurrence = {
@@ -1578,6 +1607,7 @@ export function generateTasks(
       status: 'a_venir',
     };
     const en = latest.get(o.key)?.en;
+    if (voided.has(o.key)) r.realisation_retiree = true;
     if (en?.state === 'fait') {
       // Status frozen at realisation when the window snapshot is readable (SEC-PARC-39).
       const snap = en.window_snapshot;
@@ -1794,7 +1824,8 @@ export function taskReminders(
     if (esc && o.kind !== 'perso' && (o.critical || !esc.critical_only) && rel < maxRel) cand.push(['escalade', we + esc.after_close_days, 'externe']);
     const seen = new Set<number>();
     for (const [moment, d, cls] of cand) {
-      if (d < t || d > until || seen.has(d)) continue;
+      // Closed batch: nothing after closed_on, and neither a late reminder nor an escalation on that very day (point 5).
+      if (d < t || d > until || seen.has(d) || (d === closed && (moment === 'retard' || moment === 'escalade'))) continue;
       seen.add(d);
       out.push({ key: o.key, moment, send_date: parcoursDate(d), channel_class: cls, critical: o.critical, i });
     }
