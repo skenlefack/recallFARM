@@ -1,6 +1,8 @@
+import '../../features/parcours/parcours_strings.dart';
 // French — source language of the interface (MVP-SCOPE: français, clés prêtes pour l'anglais).
 // ignore_for_file: lines_longer_than_80_chars
 const Map<String, String> kStringsFr = {
+  ...kParcoursStringsFr,  // ME-PARC-01
   // Navigation & common
   'navigation': 'Navigation',
   'nav_home': 'Accueil',
