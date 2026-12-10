@@ -189,10 +189,11 @@
           "avis_veterinaire",
           "meteo",
           "deja_fait_ailleurs",
+          "erreur_de_saisie",
           "autre"
         ]
       },
-      "description": "Motifs proposes pour annuler ou reporter (liste fermee du moteur ; texte court facultatif <= 280 caracteres en plus)."
+      "description": "Motifs proposes pour annuler ou reporter (liste fermee du moteur ; texte court facultatif <= 280 caracteres en plus). erreur_de_saisie sert au retrait d une realisation (etat retire)."
     },
     "override": {
       "type": "object"
