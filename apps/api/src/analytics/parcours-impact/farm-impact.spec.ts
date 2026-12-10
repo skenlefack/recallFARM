@@ -37,6 +37,7 @@ const cycle = (over: Partial<CycleInput> = {}): CycleInput => ({
 
 const farm = (cycles: CycleInput[], over: Partial<FarmInput> = {}): FarmInput => ({
   farm_id: 'f1',
+  owner_id: 'u1',
   organisation_id: 'o1',
   currency: 'XAF',
   utc_offset_minutes: 60,

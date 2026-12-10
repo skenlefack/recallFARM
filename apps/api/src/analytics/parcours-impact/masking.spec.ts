@@ -27,13 +27,19 @@ describe('maskedNodes (SEC-PARC-31, k >= 5 and complementary suppression)', () =
     expect([...maskedNodes([...rows].reverse())].sort()).toEqual(['c1', 'c2']);
   });
 
+  it('masked children hiding 5 owners or more together are enough; empty ones hide nothing', () => {
+    expect([...maskedNodes([n('t', 12), n('c1', 0, 't'), n('c2', 0, 't'), n('c3', 12, 't')])].sort()).toEqual(['c1', 'c2']);
+    expect([...maskedNodes([n('t', 12), n('c1', 4, 't'), n('c2', 1, 't'), n('c3', 7, 't')])].sort()).toEqual(['c1', 'c2']); // 4 + 1 = 5 owners hidden: enough
+    expect([...maskedNodes([n('t', 12), n('c1', 3, 't'), n('c2', 1, 't'), n('c3', 7, 't'), n('c4', 1, 't')])].sort()).toEqual(['c1', 'c2', 'c4']);
+  });
+
   it('two masked children are enough: nothing more is masked', () => {
     const m = maskedNodes([n('t', 20), n('c1', 2, 't'), n('c2', 3, 't'), n('c3', 15, 't')]);
     expect([...m].sort()).toEqual(['c1', 'c2']);
   });
 
-  it('a single child that is masked has no sibling to hide: nothing else changes', () => {
-    expect([...maskedNodes([n('t', 9), n('c1', 2, 't')])]).toEqual(['c1']);
+  it('a single child that is masked leaves no sibling to hide: the total itself is masked', () => {
+    expect([...maskedNodes([n('t', 9), n('c1', 2, 't')])].sort()).toEqual(['c1', 't']);
   });
 
   it('a mask added by complementary suppression is propagated down and up to the next level (fixed point)', () => {

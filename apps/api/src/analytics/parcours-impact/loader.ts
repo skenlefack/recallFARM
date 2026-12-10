@@ -8,6 +8,7 @@ import type { CycleInput, FarmInput, JournalRow, SpeculationCatalog } from './ty
 
 interface FarmRow {
   id: string;
+  owner_id: string;
   organisation_id: string;
   country: string;
   currency: string;
@@ -36,12 +37,14 @@ export function offsetMinutes(date: string, tz: string): number {
 
 /**
  * Farms whose owner shares them with their Structure AT THIS MOMENT (latest consent record granted and not revoked, member still active):
- * the same rule as every other read of the shared data (SEC-PARC-32). Never cached: each run reads it again.
+ * the same rule as every other read of the shared data (SEC-PARC-32), and the owner has not refused the platform's measure
+ * (`analytics_opt_out`, SEC-PARC-33). Never cached: each run reads it again.
  */
 export async function consentingFarms(ds: DataSource): Promise<FarmRow[]> {
   return ds.query(
-    `SELECT f.id, f.organisation_id, f.country, f.currency FROM farms f
+    `SELECT f.id, f.owner_id, f.organisation_id, f.country, f.currency FROM farms f
       WHERE f.deleted_at IS NULL AND f.organisation_id IS NOT NULL AND ${sharedWith('f', "'partage_organisation'")}
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = f.owner_id AND u.analytics_opt_out)
       ORDER BY f.organisation_id, f.id`,
   );
 }
@@ -153,6 +156,7 @@ export async function loadFarmInputs(ds: DataSource, params: ParamsService, farm
     };
     out.push({
       farm_id: farm.id,
+      owner_id: farm.owner_id,
       organisation_id: farm.organisation_id,
       currency: farm.currency,
       utc_offset_minutes: offsetMinutes(today, tz),
