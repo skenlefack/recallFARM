@@ -22,7 +22,7 @@ const G_DEFAULT = { doc: 'mini', enrollment: { start_date: '2026-03-01', start_d
 function generate(spec) {
   const c = { ...G_DEFAULT, ...spec };
   const doc = docOf(c.doc, c.patch);
-  const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day }, c.journal);
+  const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day, first_realisation_at: O.firstRealisationAt(c.entries), utc_offset_minutes: c.ctx?.utc_offset_minutes }, c.journal);
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
   return O.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
 }
@@ -30,7 +30,7 @@ const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ??
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
   assert.equal(V.version, 2);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id'];
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -52,6 +52,7 @@ test('ajustements de la ferme (journal rejoue) : bornes refusees a l identique e
     const r = O.applyFarmAdjustments(docOf(c.doc, c.patch), c.ctx, c.journal);
     subset(r, c.expected ?? {}, c.name);
     if (c.values) subset(r.values, c.values, `${c.name} (values)`);
+    if (c.personal_codes) assert.deepEqual(r.personal_tasks.map((t) => t.code), c.personal_codes, `${c.name} (taches personnelles)`);
   }
 });
 
@@ -172,4 +173,9 @@ test('B4 : l entree valide la plus recente decide, independamment de l ordre des
   const a = generate(V.generation.find((c) => c.name.includes('ordre des lignes 1')));
   const b = generate(V.generation.find((c) => c.name.includes('ordre des lignes 2')));
   assert.deepEqual(a.occurrences, b.occurrences);
+});
+
+test('date metier d un instant (decalage du pays) et premiere realisation', () => {
+  for (const c of V.business_date) { const d = O.businessDate(c.at, c.offset); assert.equal(d === null ? null : O.dateOf(d), c.expected, c.name); }
+  for (const c of V.first_realisation) assert.equal(O.firstRealisationAt(c.entries), c.expected, c.name);
 });

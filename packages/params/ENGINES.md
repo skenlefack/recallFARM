@@ -936,29 +936,52 @@ intrants, objets `kpi`, especes, sources) sont des controles du studio (§9.14),
 - `stamp` = `global:<code>@<v>+org:<code>@<v>`, enregistre sur l'inscription du lot (RG-PAR-03).
 
 ### 9.4 `applyFarmAdjustments(doc, ctx, journal)` -> etat ajuste
-`ctx` : `{ currency, start_date (date choisie a l'ouverture), start_day?, first_realisation_at?, max_personal_tasks?
-(defaut 20, politique de suivi) }`. Journal : liste ordonnee d'entrees `{ id, type, ..., at? }` (table
-`parcours_adjustments`, ajout seul). Un `revert` valide (cible anterieure existante qui n'est pas un `revert`) annule
-sa cible ; sinon `revert_invalide`. Les autres entrees sont rejouees dans l'ordre, chacune acceptee ou refusee ; un
-refus ne change rien.
+`ctx` : `{ currency, start_date (date choisie a l'ouverture), start_day?, first_realisation_at?, utc_offset_minutes?,
+max_personal_tasks? (defaut 20, politique de suivi) }`.
+- `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `at` (normalise a la milliseconde) des entrees `fait`
+  de **toutes** les lignes `parcours_task_logs` du lot (orphelines comprises) dont `id`, `at` et `done_date` sont
+  lisibles ; `null` sinon. Calcule par l'appelant, hors ligne comme au serveur (revue v2 point 7, vecteurs
+  `first_realisation`).
+- Date metier d'une action : `businessDate(at, utc_offset_minutes)` = date de `at + decalage` (decalage fixe du pays a
+  cette date, fourni par l'appelant : le Dart n'a pas de base IANA, Q-PAR-SPEC-04 ; Africa/Douala = 60 ; vecteurs
+  `business_date`). `at` hors de la forme UTC `...Z` : illisible.
+
+Journal : liste ordonnee d'entrees `{ id, type, ..., at }` (table `parcours_adjustments`, ajout seul), rejouee dans l'ordre ;
+chaque entree est acceptee ou refusee (raison) ; un refus ne change rien. Une entree sans `id` texte non vide est refusee
+`id_invalide` (id rendu `#<index>`), **`revert` compris** (point 9). Un type commencant par `_` est reserve (`type_inconnu`).
+
+**Retour arriere** (`revert`, `target`, `at`) : cible = entree **acceptee** anterieure, pas un `revert`, pas deja
+retournee ; sinon `revert_invalide`. Le retour arriere applique l'**inverse** de sa cible (valeur d'avant la cible) **a sa
+propre position et avec son propre `at`**, soumis aux memes refus que le type de la cible (B2 : une date de demarrage
+figee ne se rouvre pas ; un retour sur une fenetre close ne la rouvre pas) ; s'il est refuse, la cible reste appliquee.
+Inverses : `param` -> valeur precedente ; `start_date` -> date precedente ; `task_window` -> fenetre precedente ; `task_add`
+-> retrait ; `task_remove` -> la tache revient a sa place (fenetre et rappel coupe compris) ; `reminder_off`/`on` ->
+etat precedent ; `milestone` -> date precedente ou jalon efface. La cible reste dans `accepted` (elle a ete appliquee).
 
 | type | champs | refus (dans cet ordre) |
 |---|---|---|
 | `param` | `code`, `value` | `inconnu`, `verrouille_structure` ou `non_ajustable`, `type`, `devise`, `hors_bornes` |
-| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`), `type`, `fige` (`at` >= `first_realisation_at`, D-17 P-12), `hors_bornes` |
-| `task_window` | `task`, `before_days`, `after_days` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type`, `hors_bornes` (personnelle : 0..30) |
+| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`) ; `type` (`date` ou `at` illisible) ; `fige` si `at >= first_realisation_at` (D-17 P-12) **ou** si la date metier de `at` est posterieure a la fin de fenetre la plus proche des occurrences du calendrier en vigueur (une fenetre est deja close : B3) ; `hors_bornes` (`date` hors de `[origine - max_days_before, origine + max_days_after]`) ; `jalon` (un jalon deja saisi sortirait de son `max_shift_days`, point 12) |
+| `task_window` | `task`, `before_days`, `after_days`, `at` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type` (dont `at` illisible), `hors_bornes` (personnelle : 0..30). Accepte : evenement `{ date: date metier de at, window }` ajoute a `window_events[task]` |
 | `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
 | `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
 | `reminder_off`, `reminder_on` | `task` | `inconnu` ou `non_ajustable` (critique, sans rappel, `farm_can_disable: false`) |
-| `milestone` | `code`, `date` | `inconnu`, `type`, `hors_bornes` (ecart a la date prevue > `max_shift_days`) |
-| autre | | `type_inconnu` ; entree sans `id` texte : `id_invalide` (id rendu `#<index>`) |
+| `milestone` | `code`, `date` | `inconnu`, `type`, `hors_bornes` (ecart a la date prevue, `day0 + jour du jalon`, > `max_shift_days`) |
+| `revert` | `target`, `at` | `id_invalide`, `revert_invalide`, puis les refus de l'inverse |
+| autre | | `type_inconnu` |
+
+Fin de fenetre la plus proche (B3) : pour chaque source (taches, etapes, taches personnelles), premier jour d'occurrence
+`>= start_day` (recurrence : premier terme de la suite `>= start_day`), fin = `day0 + jour + after_days` (fenetre en
+vigueur) ; minimum de ces fins. Les jalons ne sont pas comptes (calcul prudent).
 
 Sortie : `{ ok, values (tous les parametres ; money = { amount_minor, currency } dans la devise de la ferme, `null` si le
-parcours ne la prevoit pas), start_date, windows, milestones, personal_tasks, reminders_off, accepted (ids, ordre du
-journal), rejected [{ id, reason }], adjusted { params, tasks, start_date } }`. Erreurs : `invalid_parcours`,
-`invalid_currency`, `invalid_date`. Le serveur rejoue le journal **a la reception** avec le document en vigueur (verrous
-de Structure compris, Q-PARC-SEC-13) et la version suivie par le lot (SEC-PARC-27) ; le mobile fait de meme hors ligne
-et ignore une valeur hors bornes deja presente en base locale (SEC-PARC-28).
+parcours ne la prevoit pas), start_date, windows (derniere fenetre par tache, affichage), window_events, milestones,
+personal_tasks, reminders_off, accepted (ids, ordre du journal), rejected [{ id, reason }], adjusted { params (valeur
+differente du defaut, ordre du parcours), tasks (fenetre differente de celle du parcours, ou rappel coupe), start_date
+(differente de l'origine) } }`. Erreurs : `invalid_parcours`, `invalid_currency`, `invalid_date`. Le serveur rejoue le
+journal **a la reception** avec le document en vigueur (verrous de Structure compris, Q-PARC-SEC-13) et la version suivie
+par le lot (SEC-PARC-27) ; le mobile fait de meme hors ligne et ignore une valeur hors bornes deja presente en base
+locale (SEC-PARC-28).
 
 ### 9.5 `phaseOn(doc, enrollment, date)`
 `{ ok, day, day0_date, status: avant | en_cours | termine, phase, phase_index, day_in_phase, days_left_in_phase }` ;
@@ -975,8 +998,10 @@ due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspen
    `offset_days`. **Cle stable** `<code>#<n>` (`n` = rang du jour dans cette liste, calcule avant tout filtre).
 2. Jours `< start_day` non generes (entree en cours de parcours). Au-dela de 10 000 occurrences : `too_many_occurrences`.
 3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
-   prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre = `adj.windows[code]`, sinon `window`,
-   sinon `{0, 0}` : `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
+   prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre : depart = `window` de la source, sinon
+   `{0, 0}` ; puis, dans l'ordre, chaque evenement de `adj.window_events[code]` s'applique **seulement si la fenetre en
+   cours n'est pas close a sa date** (`echeance + after_days >= date`), sinon on s'arrete (B3 : un ajustement ne rouvre
+   jamais une occurrence close) ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
 4. Tri stable par echeance (a egalite : ordre de generation).
 5. Entrees : toutes les entrees de toutes les lignes `parcours_task_logs` du lot, a plat (aucune n est jamais remplacee ni
    supprimee, contrat `x-task-log`, B4). `key` texte (`cle_invalide`) ; `id` texte non vide (`id_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
@@ -1061,7 +1086,9 @@ applicable ; surcharge dont la base n'est plus servie ; texte qui ressemble a un
 ### 9.15 Codes d'erreur et limites
 Erreurs de fonction : `invalid_parcours`, `invalid_date`, `invalid_start_day`, `invalid_currency`, `invalid_count`,
 `invalid_loss`, `invalid_quantity`, `overflow`, `too_many_occurrences`, `not_anchored`, `invalid_required`,
-`invalid_reference`, `too_long`, `invalid_days`. Limites : 60 phases, 1 000 taches, 200 etapes, 50 parametres, 50
+`invalid_reference`, `too_long`, `invalid_days`. Raisons de refus d'ajustement : `inconnu`, `non_ajustable`,
+`verrouille_structure`, `type`, `devise`, `hors_bornes`, `fige`, `jalon`, `doublon`, `limite`, `revert_invalide`, `id_invalide`,
+`type_inconnu`. Limites : 60 phases, 1 000 taches, 200 etapes, 50 parametres, 50
 indicateurs, 50 alertes, 100 lignes de budget, 20 jalons, 3 650 jours (+ 90 de preparation), 10 000 occurrences par
 generation, fenetre d'envoi des rappels de 7 jours. Budget a mesurer par moteurs-parametrage sur l'appareil de reference
 (cible : generation d'un lot de 365 jours a 20 taches en moins de 50 ms en Dart AOT).

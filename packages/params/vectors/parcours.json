@@ -1243,6 +1243,7 @@
    ],
    "expected": {
     "accepted": [
+     "a1",
      "a2",
      "a3"
     ],
@@ -1303,6 +1304,7 @@
    ],
    "expected": {
     "accepted": [
+     "a1",
      "a2",
      "a6"
     ],
@@ -1377,20 +1379,20 @@
    "ctx": {
     "currency": "XAF",
     "start_date": "2026-03-01",
-    "first_realisation_at": "2026-03-02T09:00:00Z"
+    "first_realisation_at": "2026-03-01T09:00:00Z"
    },
    "journal": [
     {
      "id": "a1",
      "type": "start_date",
      "date": "2026-03-02",
-     "at": "2026-03-02T08:59:59.999Z"
+     "at": "2026-03-01T08:59:59.999Z"
     },
     {
      "id": "a2",
      "type": "start_date",
      "date": "2026-03-03",
-     "at": "2026-03-02T09:00:00.000Z"
+     "at": "2026-03-01T09:00:00.000Z"
     }
    ],
    "expected": {
@@ -1447,35 +1449,40 @@
      "type": "task_window",
      "task": "t_j5",
      "before_days": 2,
-     "after_days": 3
+     "after_days": 3,
+     "at": "2026-03-01T08:00:00.000Z"
     },
     {
      "id": "a2",
      "type": "task_window",
      "task": "t_j5",
      "before_days": 3,
-     "after_days": 0
+     "after_days": 0,
+     "at": "2026-03-01T08:00:00.000Z"
     },
     {
      "id": "a3",
      "type": "task_window",
      "task": "t_crit",
      "before_days": 0,
-     "after_days": 2
+     "after_days": 2,
+     "at": "2026-03-01T08:00:00.000Z"
     },
     {
      "id": "a4",
      "type": "task_window",
      "task": "s1",
      "before_days": 0,
-     "after_days": 2
+     "after_days": 2,
+     "at": "2026-03-01T08:00:00.000Z"
     },
     {
      "id": "a5",
      "type": "task_window",
      "task": "t_daily",
      "before_days": 0,
-     "after_days": 1
+     "after_days": 1,
+     "at": "2026-03-01T08:00:00.000Z"
     }
    ],
    "expected": {
@@ -1816,6 +1823,278 @@
      }
     ]
    }
+  },
+  {
+   "name": "B2 : retour arriere d une date de demarrage apres la premiere realisation refuse (fige)",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "first_realisation_at": "2026-03-01T09:00:00Z"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-01T08:00:00Z"
+    },
+    {
+     "id": "a2",
+     "type": "revert",
+     "target": "a1",
+     "at": "2026-03-01T10:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1"
+    ],
+    "rejected": [
+     {
+      "id": "a2",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-03"
+   }
+  },
+  {
+   "name": "B2 : le meme retour arriere avant toute realisation est accepte",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-01T08:00:00Z"
+    },
+    {
+     "id": "a2",
+     "type": "revert",
+     "target": "a1",
+     "at": "2026-03-01T10:00:00Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1",
+     "a2"
+    ],
+    "rejected": [],
+    "start_date": "2026-03-01",
+    "adjusted": {
+     "params": [],
+     "tasks": [],
+     "start_date": false
+    }
+   }
+  },
+  {
+   "name": "B3 : date de demarrage deplacee apres la fermeture d une fenetre, sans realisation : figee",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "start_date",
+     "date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "a1",
+      "reason": "fige"
+     }
+    ],
+    "start_date": "2026-03-01"
+   }
+  },
+  {
+   "name": "B3 : fenetre sans horodatage refusee (type)",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 1,
+     "after_days": 3
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "a1",
+      "reason": "type"
+     }
+    ],
+    "windows": {}
+   }
+  },
+  {
+   "name": "point 8 : date illisible apres la premiere realisation : type avant fige",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "first_realisation_at": "2026-03-01T09:00:00Z"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "start_date",
+     "date": "2026-02-30",
+     "at": "2026-03-01T10:00:00Z"
+    }
+   ],
+   "expected": {
+    "rejected": [
+     {
+      "id": "a1",
+      "reason": "type"
+     }
+    ]
+   }
+  },
+  {
+   "name": "point 9 : retour arriere sans identifiant refuse (id_invalide)",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "param",
+     "code": "p_day",
+     "value": 8
+    },
+    {
+     "type": "revert",
+     "target": "a1"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1"
+    ],
+    "rejected": [
+     {
+      "id": "#1",
+      "reason": "id_invalide"
+     }
+    ]
+   },
+   "values": {
+    "p_day": 8
+   }
+  },
+  {
+   "name": "point 12 : deplacer le demarrage ne fait pas sortir un jalon saisi de sa borne",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "milestone",
+     "code": "m1",
+     "date": "2026-03-09"
+    },
+    {
+     "id": "a2",
+     "type": "start_date",
+     "date": "2026-02-27",
+     "at": "2026-03-01T08:00:00.000Z"
+    },
+    {
+     "id": "a3",
+     "type": "start_date",
+     "date": "2026-03-02",
+     "at": "2026-03-01T08:00:00.000Z"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1",
+     "a3"
+    ],
+    "rejected": [
+     {
+      "id": "a2",
+      "reason": "jalon"
+     }
+    ],
+    "start_date": "2026-03-02"
+   }
+  },
+  {
+   "name": "retour arriere d une tache personnelle retiree : elle revient a sa place",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01"
+   },
+   "journal": [
+    {
+     "id": "a1",
+     "type": "task_add",
+     "task": {
+      "code": "f_a",
+      "label": "A",
+      "day": 1
+     }
+    },
+    {
+     "id": "a2",
+     "type": "task_add",
+     "task": {
+      "code": "f_b",
+      "label": "B",
+      "day": 2
+     }
+    },
+    {
+     "id": "a3",
+     "type": "task_remove",
+     "code": "f_a"
+    },
+    {
+     "id": "a4",
+     "type": "revert",
+     "target": "a3"
+    }
+   ],
+   "expected": {
+    "accepted": [
+     "a1",
+     "a2",
+     "a3",
+     "a4"
+    ],
+    "rejected": []
+   },
+   "personal_codes": [
+    "f_a",
+    "f_b"
+   ]
   }
  ],
  "generation": [
@@ -2639,6 +2918,182 @@
       "phase": "prep",
       "status": "en_cours",
       "day": -2
+     }
+    }
+   }
+  },
+  {
+   "name": "B3 : fenetre elargie apres sa fermeture : ne rouvre pas l occurrence, la realisation reste hors delais",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 1,
+     "after_days": 3,
+     "at": "2026-03-10T08:00:00Z"
+    }
+   ],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_j5#0",
+     "state": "fait",
+     "done_date": "2026-03-09",
+     "at": "2026-03-10T08:05:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-10"
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "window_end": "2026-03-08",
+      "status": "realisee_hors_delais",
+      "ecart_jours": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "B3 : fenetre elargie avant sa fermeture : appliquee",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 1,
+     "after_days": 3,
+     "at": "2026-03-07T08:00:00Z"
+    }
+   ],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_j5#0",
+     "state": "fait",
+     "done_date": "2026-03-09",
+     "at": "2026-03-09T08:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-09"
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "window_end": "2026-03-09",
+      "status": "realisee_dans_les_delais",
+      "ajuste": true
+     }
+    }
+   }
+  },
+  {
+   "name": "B3 Douala : changement a 23 h 30 UTC le 8 = 9 mars a Douala, fenetre deja close",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 1,
+     "after_days": 3,
+     "at": "2026-03-08T23:30:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-09",
+    "utc_offset_minutes": 60
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "window_end": "2026-03-08",
+      "status": "non_realisee"
+     }
+    }
+   }
+  },
+  {
+   "name": "B3 meme instant en UTC (decalage 0) : 8 mars, fenetre encore ouverte, appliquee",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "w",
+     "type": "task_window",
+     "task": "t_j5",
+     "before_days": 1,
+     "after_days": 3,
+     "at": "2026-03-08T23:30:00Z"
+    }
+   ],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-09",
+    "utc_offset_minutes": 0
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "window_end": "2026-03-09",
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
+   "name": "point 7 : premiere realisation calculee des entrees ; date de demarrage deplacee ensuite : figee",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-02",
+     "at": "2026-03-01T08:00:00Z"
+    }
+   ],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_daily#0",
+     "state": "fait",
+     "done_date": "2026-03-01",
+     "at": "2026-03-01T07:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-01"
+   },
+   "expected": {
+    "day0_date": "2026-03-01",
+    "by_key": {
+     "t_daily#0": {
+      "status": "realisee_dans_les_delais"
      }
     }
    }
@@ -4323,6 +4778,93 @@
      }
     ]
    }
+  }
+ ],
+ "business_date": [
+  {
+   "name": "Douala (+60) : 23 h 30 UTC le 3 = 4 mars",
+   "at": "2026-03-03T23:30:00Z",
+   "offset": 60,
+   "expected": "2026-03-04"
+  },
+  {
+   "name": "UTC : meme instant = 3 mars",
+   "at": "2026-03-03T23:30:00Z",
+   "offset": 0,
+   "expected": "2026-03-03"
+  },
+  {
+   "name": "decalage negatif : 00 h 30 UTC le 4 = 3 mars",
+   "at": "2026-03-04T00:30:00.000Z",
+   "offset": -60,
+   "expected": "2026-03-03"
+  },
+  {
+   "name": "fin d annee",
+   "at": "2026-12-31T23:59:59.999Z",
+   "offset": 60,
+   "expected": "2027-01-01"
+  },
+  {
+   "name": "horodatage avec decalage refuse (UTC seulement)",
+   "at": "2026-03-03T23:30:00+01:00",
+   "offset": 60,
+   "expected": null
+  }
+ ],
+ "first_realisation": [
+  {
+   "name": "plus petit at des entrees fait lisibles ; annulations, entrees sans id ou sans date ignorees",
+   "entries": [
+    {
+     "id": "e1",
+     "key": "a#0",
+     "state": "fait",
+     "done_date": "2026-03-02",
+     "at": "2026-03-02T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "a#1",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-01T08:00:00Z"
+    },
+    {
+     "key": "a#2",
+     "state": "fait",
+     "done_date": "2026-03-01",
+     "at": "2026-03-01T07:00:00Z"
+    },
+    {
+     "id": "e4",
+     "key": "a#3",
+     "state": "fait",
+     "at": "2026-03-01T06:00:00Z"
+    },
+    {
+     "id": "e5",
+     "key": "zz#0",
+     "state": "fait",
+     "done_date": "2026-03-01",
+     "at": "2026-03-01T09:00:00.5Z"
+    }
+   ],
+   "expected": "2026-03-01T09:00:00.500Z"
+  },
+  {
+   "name": "aucune realisation",
+   "entries": [
+    {
+     "id": "e1",
+     "key": "a#0",
+     "state": "reporte",
+     "reason": "meteo",
+     "new_date": "2026-03-04",
+     "at": "2026-03-01T08:00:00Z"
+    }
+   ],
+   "expected": null
   }
  ],
  "task_log_id": [
