@@ -6,6 +6,7 @@ import type { Transport } from '../api/client';
 import type { PackContent, PackObject, ProtocolSimulation, ReconciliationReport, Reminder } from '../api/types';
 import { DEMO_PASSWORD } from './demo';
 import { registerAggregatorRoutes } from './aggregators';
+import { registerParcoursRoutes } from './parcours';
 import { registerSignupRoutes, signupLogin } from './signup';
 import { acceptedSpeculations, adoptionShare, defaultDisease, filiereOfAlias, mockFilieres } from './filieres';
 import {
@@ -570,6 +571,7 @@ on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
 /* ------------------------------------------- agregateurs de paiement */
 
 registerAggregatorRoutes(on, HttpError, platformRole);
+registerParcoursRoutes(on, HttpError, platformRole);
 registerSignupRoutes(on, HttpError);
 
 /* ----------------------------------------------------- import / export */

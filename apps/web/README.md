@@ -220,3 +220,13 @@ Typed in `src/api/types.ts` (marked ASSUMPTION) and mirrored by `src/mocks/serve
   version statuses `brouillon → en_revue → teste (approved) → publie`.
 - Protocol steps may carry `label, short_label, type: vaccin|soin, condition (CEL), after_step` and
   `override.offset_days {policy:'bornee', min, max}` (country bounds); protocols may carry `title, validator, end:{label, offset_days}, withdrawal_meat`.
+
+## Parcours : attestations d'expert et vue Structure (WEB-PARC-02, D-17)
+- `/admin/experts` (`src/admin/experts/`) : attestations d'expert, reservees a `platform_admin` (C09). Le numero du justificatif est en
+  ecriture seule : champ masque, jamais relu ni affiche.
+- `/admin/parcours` (`src/org/parcours/`) : vue Structure (C10) : verrous (`param_locks` d'une surcharge, resserrer seulement),
+  apport agrege et ajustements des membres. Une cellule masquee (moins de 5 fermes) ne rend aucun nom ni valeur ; `logic.ts`
+  (`isPublished`, `isAggregatePublished`) refuse aussi une cellule publiee sous le seuil.
+- Contrat : `docs/contracts/parcours.openapi.json` 0.2.0 ; client `src/api/parcoursConsole.ts`, mock `src/mocks/parcours.ts`.
+
+- Navigateurs : le masque du numéro du justificatif (`-webkit-text-security`) n'est pas reconnu par tous les Firefox ; dans ce cas le champ s'affiche en clair pendant la saisie seulement (jamais après l'envoi). Il n'est volontairement pas en `type=password` (gestionnaires de mots de passe).
