@@ -542,7 +542,7 @@
         },
         "from_day": {
           "$ref": "#/$defs/day",
-          "description": "Recurrente : premier jour (defaut : debut de la phase, sinon 0)."
+          "description": "Recurrente : premier jour (defaut : debut de la phase, sinon -lead_days, c est-a-dire 0 sans preparation)."
         },
         "to_day": {
           "$ref": "#/$defs/day",

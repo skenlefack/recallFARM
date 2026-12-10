@@ -1002,7 +1002,9 @@ due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspen
    `{0, 0}` ; puis, dans l'ordre, chaque evenement de `adj.window_events[code]` s'applique **seulement si la fenetre en
    cours n'est pas close a sa date** (`echeance + after_days >= date`), sinon on s'arrete (B3 : un ajustement ne rouvre
    jamais une occurrence close) ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
-4. Tri stable par echeance (a egalite : ordre de generation).
+4. Tri par echeance puis par **rang de generation** (position dans l'ordre de l'etape 1), departage ecrit explicitement
+   dans le comparateur : ne jamais compter sur un tri stable (`List.sort` du Dart ne l'est pas au-dela de 32 elements ;
+   revue v2 B5, vecteur de 60 occurrences a echeances egales).
 5. Entrees : toutes les entrees de toutes les lignes `parcours_task_logs` du lot, a plat (aucune n est jamais remplacee ni
    supprimee, contrat `x-task-log`, B4). `key` texte (`cle_invalide`) ; `id` texte non vide (`id_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
    perdue) ; `fait` : `done_date` lisible (`date_invalide`), pas dans le futur (`date_future`), pas avant `start_date`
@@ -1014,7 +1016,7 @@ due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspen
 6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,
    SEC-PARC-39), sinon fenetre courante ; `ecart_jours` = 0 dans la fenetre, negatif avant, positif apres ;
    `realisee_dans_les_delais` si 0, sinon `realisee_hors_delais`, puis `non_realisee` + `trop_tard: true` si
-   `ecart_jours > late_limit_days`. `annule` -> `annulee` (+ `reason`). `reporte` -> echeance `new_date`, meme largeur de
+   `ecart_jours > late_limit_days` (taches ET etapes sanitaires, revue v2 point 2). `annule` -> `annulee` (+ `reason`). `reporte` -> echeance `new_date`, meme largeur de
    fenetre, `reportee: true`. Sinon, dans l'ordre : lot clos et fin de fenetre `>= closed_on` -> `sans_objet`
    (`lot_cloture`) ; version suspendue et soin dont la fenetre n'est pas ouverte -> `sans_objet` (`version_suspendue`) ;
    avant l'ouverture -> `a_venir` (`reportee` si reportee) ; dans la fenetre -> `en_cours` ; apres -> `non_realisee`.

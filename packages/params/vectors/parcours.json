@@ -3001,6 +3001,179 @@
    }
   },
   {
+   "name": "B5 : 60 occurrences (> 32), 6 taches quotidiennes a echeances egales : ordre complet = echeance puis ordre de declaration",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "patch": {
+    "tasks": [
+     {
+      "code": "z6",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     },
+     {
+      "code": "z5",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     },
+     {
+      "code": "y4",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     },
+     {
+      "code": "b3",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     },
+     {
+      "code": "a2",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     },
+     {
+      "code": "a1",
+      "every_days": 1,
+      "from_day": 0,
+      "to_day": 9,
+      "category": "hygiene"
+     }
+    ],
+    "health_steps": []
+   },
+   "expected": {
+    "count": 60,
+    "order": [
+     "z6#0",
+     "z5#0",
+     "y4#0",
+     "b3#0",
+     "a2#0",
+     "a1#0",
+     "z6#1",
+     "z5#1",
+     "y4#1",
+     "b3#1",
+     "a2#1",
+     "a1#1",
+     "z6#2",
+     "z5#2",
+     "y4#2",
+     "b3#2",
+     "a2#2",
+     "a1#2",
+     "z6#3",
+     "z5#3",
+     "y4#3",
+     "b3#3",
+     "a2#3",
+     "a1#3",
+     "z6#4",
+     "z5#4",
+     "y4#4",
+     "b3#4",
+     "a2#4",
+     "a1#4",
+     "z6#5",
+     "z5#5",
+     "y4#5",
+     "b3#5",
+     "a2#5",
+     "a1#5",
+     "z6#6",
+     "z5#6",
+     "y4#6",
+     "b3#6",
+     "a2#6",
+     "a1#6",
+     "z6#7",
+     "z5#7",
+     "y4#7",
+     "b3#7",
+     "a2#7",
+     "a1#7",
+     "z6#8",
+     "z5#8",
+     "y4#8",
+     "b3#8",
+     "a2#8",
+     "a1#8",
+     "z6#9",
+     "z5#9",
+     "y4#9",
+     "b3#9",
+     "a2#9",
+     "a1#9"
+    ]
+   }
+  },
+  {
+   "name": "point 2 : late_limit_days d une etape sanitaire applique (faite 3 jours apres, limite 1)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "s1#0",
+     "state": "fait",
+     "done_date": "2026-03-09",
+     "at": "2026-03-09T08:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-09"
+   },
+   "patch": {
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "late_limit_days": 1
+     }
+    ]
+   },
+   "expected": {
+    "by_key": {
+     "s1#0": {
+      "status": "non_realisee",
+      "ecart_jours": 3,
+      "trop_tard": true
+     }
+    }
+   }
+  },
+  {
    "name": "B3 Douala : changement a 23 h 30 UTC le 8 = 9 mars a Douala, fenetre deja close",
    "doc": "mini",
    "enrollment": {

@@ -60,7 +60,8 @@ test('generation des taches : statuts, fenetres, cles stables, idempotence', () 
   for (const c of V.generation) {
     const r = generate(c);
     assert.deepEqual(generate(c), r, `${c.name} : deux generations identiques`);
-    const { occurrences, by_key: byKey, count, ...rest } = c.expected;
+    const { occurrences, by_key: byKey, count, order, ...rest } = c.expected;
+    if (order) assert.deepEqual(r.occurrences.map((o) => o.key), order, `${c.name} : ordre complet`);
     subset(r, rest, c.name);
     if (occurrences) {
       assert.equal(r.occurrences.length, occurrences.length, `${c.name} : nombre`);

@@ -660,13 +660,16 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       push(t, 'tache', days, t.window, { late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null, critical, category: t.category, reminder: reminderOf(t, critical),
         ajuste: a.adjusted.tasks.includes(t.code) || a.reminders_off.includes(t.code) || (t.day_param !== undefined && a.adjusted.params.includes(t.day_param)) });
     }
-    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { critical: s.critical !== false, category: 'sante', reminder: 'protocole', ajuste: false });
+    for (const s of doc.health_steps ?? []) push(s, 'soin', [s.offset_days], s.window, { late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null, critical: s.critical !== false, category: 'sante', reminder: 'protocole', ajuste: false });
     for (const t of a.personal_tasks ?? []) {
       const days = isInt(t.day) ? [t.day] : range(t.from_day, t.to_day, t.every_days);
       push(t, 'perso', days, t.window, { critical: false, category: t.category, reminder: a.reminders_off.includes(t.code) ? 'aucun' : 'app', ajuste: true });
     }
   } catch { return { ok: false, error: 'too_many_occurrences' }; }
-  occ.sort((x, y) => x.due - y.due); // tri stable : ordre de generation a echeance egale
+  // B5 : departage EXPLICITE (echeance, puis rang de generation) : jamais un tri suppose stable (List.sort du Dart ne
+  // l'est pas au-dela de 32 elements).
+  occ.forEach((o, i) => { o.g = i; });
+  occ.sort((x, y) => x.due - y.due || x.g - y.g);
 
   const byKey = new Map(occ.map((o) => [o.key, o]));
   const ignored = []; const orphans = []; const latest = new Map();
