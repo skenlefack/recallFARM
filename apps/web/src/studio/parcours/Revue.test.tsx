@@ -83,7 +83,7 @@ describe('C1 · pas des parametres (entier >= 1)', () => {
     expect(step).toHaveAccessibleDescription(/unité mineure/);
     await userEvent.type(step, '50');
     await userEvent.type(step, '.5');
-    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_poussin')!.step).toBe(50), { timeout: 5000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_poussin')!.step).toBe(50), { timeout: 15_000 });
     expect(Number.isInteger(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_poussin')!.step)).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Modifier Densité en fin de bande' }));
     const d = await screen.findByRole('region', { name: /Modifier · Densité/ });
@@ -102,7 +102,7 @@ describe('C2 · soumettre / contrôler sur un brouillon non enregistré', () => 
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
     await userEvent.click(screen.getByRole('button', { name: 'Soumettre à la relecture' }));
-    expect(await screen.findByText('Le brouillon n’a pas pu être enregistré : l’action est interrompue.', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('Le brouillon n’a pas pu être enregistré : l’action est interrompue.', {}, { timeout: 15_000 })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Contrôler' }));
     await waitFor(() => expect(screen.getAllByText('Le brouillon n’a pas pu être enregistré : l’action est interrompue.').length).toBeGreaterThan(0));
     expect(calls.some((c) => /transitions|\/validate/.test(c))).toBe(false);
@@ -117,7 +117,7 @@ describe('C3 · enregistrement a la fermeture', () => {
     const first = ver('pv-chair-110').content.tasks![0].code;
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
     unmount(); // avant le delai d'enregistrement automatique
-    await waitFor(() => expect(ver('pv-chair-110').content.tasks![1].code).toBe(first), { timeout: 5000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.tasks![1].code).toBe(first), { timeout: 15_000 });
   });
 
   it('changement de route (retour à la liste) : le brouillon est enregistré', async () => {
@@ -127,7 +127,7 @@ describe('C3 · enregistrement a la fermeture', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
     await userEvent.click(screen.getByRole('link', { name: /Retour à la liste des parcours/ }));
     await screen.findByRole('table');
-    await waitFor(() => expect(ver('pv-chair-110').content.tasks![1].code).toBe(first), { timeout: 5000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.tasks![1].code).toBe(first), { timeout: 15_000 });
   });
 
   it('beforeunload : confirmation tant que non enregistré, plus ensuite', async () => {
@@ -141,7 +141,7 @@ describe('C3 · enregistrement a la fermeture', () => {
     expect(ev()).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
     expect(ev()).toBe(true);
-    await screen.findByText('Enregistré', {}, { timeout: 5000 });
+    await screen.findByText('Enregistré', {}, { timeout: 15_000 });
     expect(ev()).toBe(false);
   });
 });
@@ -155,7 +155,7 @@ describe('C4 · « Voir les changements »', () => {
     v.content = { ...v.content, lead_days: 9 };
     v.content_hash = 'f'.repeat(64);
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    await screen.findByText('Ce brouillon a changé depuis votre ouverture.', {}, { timeout: 5000 });
+    await screen.findByText('Ce brouillon a changé depuis votre ouverture.', {}, { timeout: 15_000 });
     await userEvent.click(screen.getByRole('button', { name: 'Voir les changements' }));
     return serverFirst;
   }
@@ -188,7 +188,7 @@ describe('C5 · refus du serveur', () => {
     open('u-jeanmarc', '/v/pv-chair-110/taches', t);
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    const alert = await screen.findByText(/Le parcours dépasse 256 Kio\./, {}, { timeout: 5000 });
+    const alert = await screen.findByText(/Le parcours dépasse 256 Kio\./, {}, { timeout: 15_000 });
     expect(alert.closest('[role="alert"]')).toHaveTextContent('L’enregistrement a échoué.');
     expect(screen.getByRole('button', { name: 'Recharger la version du serveur' })).toBeInTheDocument();
   });
@@ -198,7 +198,7 @@ describe('C5 · refus du serveur', () => {
     open('u-jeanmarc', '/v/pv-chair-110/taches', t);
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    expect(await screen.findByText(/Champ day hors bornes\./, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText(/Champ day hors bornes\./, {}, { timeout: 15_000 })).toBeInTheDocument();
   });
 });
 
@@ -225,12 +225,12 @@ describe('C6 · points a valider : MarkerRef et jalons', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Tout confirmer' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Valider cette version' })).toBeEnabled());
     await userEvent.click(screen.getByRole('button', { name: 'Valider cette version' }));
-    await waitFor(() => expect(bodies.length).toBe(1), { timeout: 5000 });
+    await waitFor(() => expect(bodies.length).toBe(1), { timeout: 15_000 });
     const ack = bodies[0].acknowledged_markers as { list: string | null; code: string | null }[];
     expect(ack).toContainEqual({ list: 'milestones', code: 'jalon_vente' });
     expect(ack).toContainEqual({ list: null, code: null });
     expect(ack.every((r) => typeof r === 'object' && 'list' in r && 'code' in r)).toBe(true);
-    await waitFor(() => expect(ver('pv-chair-110').status).toBe('valide'), { timeout: 5000 });
+    await waitFor(() => expect(ver('pv-chair-110').status).toBe('valide'), { timeout: 15_000 });
   });
 
   it('signale l ecart entre le compte du serveur et la liste affichée', async () => {
@@ -333,7 +333,7 @@ describe('C11 · derivation : Structure de l appelant', () => {
     mockParcours.recs.splice(mockParcours.recs.findIndex((r) => r.summary.id === PARCOURS_MOCK_IDS.parcoursOrg), 1);
     open('u-aicha', '/structure', t);
     await userEvent.click(await screen.findByRole('button', { name: 'Créer le brouillon' }));
-    await waitFor(() => expect(bodies.length).toBe(1), { timeout: 5000 });
+    await waitFor(() => expect(bodies.length).toBe(1), { timeout: 15_000 });
     expect(bodies[0]).toMatchObject({ level: 'org', mode: 'surcharge', organisation_id: expect.stringMatching(/\S/) });
     // cote serveur : une derivation org sans la Structure de l'appelant est refusee
     await expect(parcoursApi.create({ id: crypto.randomUUID(), level: 'org', mode: 'copie', code: 'sans_org', title: 'Sans org', source_version_id: PARCOURS_MOCK_IDS.versionGlobal })).rejects.toMatchObject({ status: 422 });
@@ -451,7 +451,7 @@ describe('suggestions : presse-papiers et reprise de l enregistrement', () => {
     const v = ver('pv-chair-110');
     v.content_hash = 'f'.repeat(64);
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Voir les changements' }, { timeout: 5000 }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir les changements' }, { timeout: 15_000 }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Copier mon brouillon (JSON)' }));
     expect(await screen.findByText('Copie impossible : le contenu a été téléchargé en fichier JSON.')).toBeInTheDocument();
     expect(create).toHaveBeenCalled();

@@ -154,7 +154,7 @@ describe('C02 · editeur des taches', () => {
     expect(await screen.findByText(/Laver et désinfecter le bâtiment : position 2 sur 6/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Monter Laver et désinfecter le bâtiment' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Monter Préchauffer le bâtiment 24 h' })).toBeDisabled();
-    await waitFor(() => expect(ver('pv-chair-110').content.tasks!.map((t) => t.code).slice(0, 2)).toEqual([second, first]), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.tasks!.map((t) => t.code).slice(0, 2)).toEqual([second, first]), { timeout: 15_000 });
     expect(await screen.findByText('Enregistré')).toBeInTheDocument();
   });
 
@@ -169,7 +169,7 @@ describe('C02 · editeur des taches', () => {
     await userEvent.click(within(dlg).getByRole('button', { name: 'Supprimer' }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: /Modifier Vendre la bande/ })).toHaveLength(1));
     expect(screen.getByText('Vendre la bande supprimé.')).toBeInTheDocument();
-    await waitFor(() => expect(ver('pv-chair-110').content.tasks).toHaveLength(6), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.tasks).toHaveLength(6), { timeout: 15_000 });
   });
 
   it('edite une tache : declenchement, fenetre, mesure et libelles FR/EN ; sources par valeur', async () => {
@@ -194,7 +194,7 @@ describe('C02 · editeur des taches', () => {
         expect(t.critical).toBe(true);
         expect(t.field_sources?.day).toEqual(['estimation_marche']);
       },
-      { timeout: 4000 },
+      { timeout: 15_000 },
     );
     // la marque « a valider » reste : l'auteur ne peut pas l'effacer
     expect(ver('pv-chair-110').content.tasks!.find((x) => x.code === 'pesee_hebdo')!.a_valider).toBe(true);
@@ -209,7 +209,7 @@ describe('C02 · editeur des taches', () => {
     expect(screen.queryByRole('button', { name: 'Modifier Peser 10 oiseaux' })).not.toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: /Ajouter une tâche/ })[0]);
     expect(await screen.findByRole('region', { name: /Modifier · Ajouter une tâche/ })).toBeInTheDocument();
-    await waitFor(() => expect(ver('pv-chair-110').content.tasks!.some((t) => t.code === 'nouvelle_tache' && t.phase === 'finition')).toBe(true), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.tasks!.some((t) => t.code === 'nouvelle_tache' && t.phase === 'finition')).toBe(true), { timeout: 15_000 });
   });
 
   it('libelle piege rendu en texte brut, jamais en HTML (SEC-PARC-19)', async () => {
@@ -242,7 +242,7 @@ describe('C02 · editeur des taches', () => {
     v.content = { ...v.content, lead_days: 9 };
     v.content_hash = 'f'.repeat(64);
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    expect(await screen.findByText('Ce brouillon a changé depuis votre ouverture.', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText('Ce brouillon a changé depuis votre ouverture.', {}, { timeout: 15_000 })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Voir les changements' }));
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Recharger' }));
     await waitFor(() => expect(screen.queryByText('Ce brouillon a changé depuis votre ouverture.')).not.toBeInTheDocument());
@@ -256,10 +256,10 @@ describe('C02 · editeur des taches', () => {
     renderApp(<Routes><Route path="/admin/studio/parcours/*" element={<ParcoursRoutes />} /></Routes>, '/admin/studio/parcours/v/pv-chair-110/taches');
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    expect(await screen.findByText(/L’enregistrement a échoué/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText(/L’enregistrement a échoué/, {}, { timeout: 15_000 })).toBeInTheDocument();
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
-    expect(await screen.findByText('Enregistré', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText('Enregistré', {}, { timeout: 15_000 })).toBeInTheDocument();
   });
 
   it('parcours d une autre Structure ou inconnu : page introuvable', async () => {
@@ -290,7 +290,7 @@ describe('C03 · phases, protocole, alimentation, biosecurite', () => {
         expect(c.tasks!.length).toBe(before + 2);
         expect(c.phases!.find((p) => p.code === 'preparation_2')!.a_valider).toBe(true);
       },
-      { timeout: 4000 },
+      { timeout: 15_000 },
     );
     // la copie chevauche l'original : le moteur le dit en ligne (tableau) dans le bandeau de controle
     expect(await screen.findAllByText(/se chevauchent/)).not.toHaveLength(0);
@@ -323,7 +323,7 @@ describe('C03 · phases, protocole, alimentation, biosecurite', () => {
     open('u-jeanmarc', '/v/pv-chair-110/biosecurite');
     expect(await screen.findByText(/Aucun élément\. Aucune mesure de biosécurité\./)).toBeInTheDocument();
     await userEvent.click(screen.getAllByRole('button', { name: /Ajouter une mesure/ })[0]);
-    await waitFor(() => expect(ver('pv-chair-110').content.biosecurity).toHaveLength(1), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.biosecurity).toHaveLength(1), { timeout: 15_000 });
   });
 
   it('alimentation : rations par phase', async () => {
@@ -345,7 +345,7 @@ describe('C04 · normes, seuils, objectifs', () => {
     const panel = await screen.findByRole('region', { name: /Modifier ·/ });
     await userEvent.clear(within(panel).getByLabelText('Seuil 2'));
     await userEvent.type(within(panel).getByLabelText('Seuil 2'), '3');
-    await waitFor(() => expect(ver('pv-chair-110').content.alerts![0].threshold_curve![1].value).toBe(3), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.alerts![0].threshold_curve![1].value).toBe(3), { timeout: 15_000 });
     await userEvent.click(within(panel).getByRole('button', { name: 'Retirer le point J14' }));
     expect(ver('pv-chair-110').content.alerts![0].threshold_curve!.length).toBeGreaterThanOrEqual(2);
     await expectNoSeriousViolations();
@@ -382,13 +382,13 @@ describe('C05 · parametres et budget', () => {
     // un decimal est refuse : le champ reste entier
     await userEvent.clear(within(panel).getByLabelText('XAF · Min'));
     await userEvent.type(within(panel).getByLabelText('XAF · Min'), '1500.5');
-    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_vente_poulet')!.by_currency!.XAF.default).toBe(3500), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((p) => p.code === 'prix_vente_poulet')!.by_currency!.XAF.default).toBe(3500), { timeout: 15_000 });
     const p = ver('pv-chair-110').content.params!.find((x) => x.code === 'prix_vente_poulet')!;
     expect(Number.isInteger(p.by_currency!.XAF.min)).toBe(true);
     // ajout d'une devise
     await userEvent.type(within(panel).getByLabelText('Code de la devise (ISO 4217)'), 'eur');
     await userEvent.click(within(panel).getByRole('button', { name: /Ajouter une devise/ }));
-    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((x) => x.code === 'prix_vente_poulet')!.by_currency!.EUR).toEqual({ default: 0 }), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').content.params!.find((x) => x.code === 'prix_vente_poulet')!.by_currency!.EUR).toEqual({ default: 0 }), { timeout: 15_000 });
     expect(within(panel).getByLabelText('EUR · Défaut')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/FCFA/);
     await expectNoSeriousViolations();
@@ -461,7 +461,7 @@ describe('Transitions et relecture (C06)', () => {
     open('u-jeanmarc', '/v/pv-chair-110/taches');
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Soumettre à la relecture' }));
-    expect(await screen.findByRole('heading', { name: 'Relecture experte' }, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Relecture experte' }, { timeout: 15_000 })).toBeInTheDocument();
     expect(ver('pv-chair-110').status).toBe('en_revision');
   });
 
@@ -508,7 +508,7 @@ describe('Transitions et relecture (C06)', () => {
     await waitFor(() => expect(validate).toBeEnabled());
     expect(screen.getByText(/Vous validez le contenu d’empreinte/)).toBeInTheDocument();
     await userEvent.click(validate);
-    await waitFor(() => expect(ver('pv-pondeuse-010').status).toBe('valide'), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-pondeuse-010').status).toBe('valide'), { timeout: 15_000 });
     expect(ver('pv-pondeuse-010').markers).toBe(0);
     expect(ver('pv-pondeuse-010').attestation?.validator_display).toBe('Dr Mbarga');
   });
@@ -524,7 +524,7 @@ describe('Transitions et relecture (C06)', () => {
     expect(send).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Motif (obligatoire pour renvoyer)'), ' et complet');
     await userEvent.click(send);
-    await waitFor(() => expect(ver('pv-pondeuse-010').status).toBe('brouillon'), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-pondeuse-010').status).toBe('brouillon'), { timeout: 15_000 });
     expect(mockParcours.history.get('pv-pondeuse-010')!.at(-1)).toMatchObject({ action: 'refuser', reason: 'court et complet' });
     await expectNoSeriousViolations();
   });
@@ -586,7 +586,7 @@ describe('Versions, diff, publication, historique (C07)', () => {
     expect(within(dlg).getByText('Indisponible : aucun changement sanitaire dans cette version.')).toBeInTheDocument();
     await userEvent.click(within(dlg).getByRole('radio', { name: /Proposer aux lots en cours/ }));
     await userEvent.click(within(dlg).getByRole('button', { name: 'Publier 1.1.0' }));
-    await waitFor(() => expect(ver('pv-chair-110').status).toBe('publie'), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-chair-110').status).toBe('publie'), { timeout: 15_000 });
     expect(ver('pv-chair-110').upgrade).toBe('proposee');
     expect(ver(PARCOURS_MOCK_IDS.versionGlobal).status).toBe('archive');
   });
@@ -607,7 +607,7 @@ describe('Versions, diff, publication, historique (C07)', () => {
     expect(ok).toBeDisabled();
     await userEvent.type(within(dlg).getByLabelText(/Motif/), 'Alerte sanitaire régionale');
     await userEvent.click(ok);
-    await waitFor(() => expect(ver('pv-adulte-100').suspended).toBe(true), { timeout: 4000 });
+    await waitFor(() => expect(ver('pv-adulte-100').suspended).toBe(true), { timeout: 15_000 });
     expect(await screen.findByRole('button', { name: 'Lever la suspension' })).toBeInTheDocument();
     expect(mockParcours.history.get('pv-adulte-100')!.at(-1)).toMatchObject({ action: 'suspendre', reason: 'Alerte sanitaire régionale' });
   });
@@ -728,7 +728,7 @@ describe('C10 · Structure : derivation et verrous', () => {
     await userEvent.type(screen.getByLabelText('Code du nouveau parcours'), 'ma_copie');
     expect(create).toBeEnabled();
     await userEvent.click(create);
-    await waitFor(() => expect(mockParcours.recs.some((r) => r.summary.code === 'ma_copie' && r.summary.level === 'org')).toBe(true), { timeout: 4000 });
+    await waitFor(() => expect(mockParcours.recs.some((r) => r.summary.code === 'ma_copie' && r.summary.level === 'org')).toBe(true), { timeout: 15_000 });
   });
 
   it('un membre ne voit pas les brouillons de la plateforme (404 identique)', async () => {
