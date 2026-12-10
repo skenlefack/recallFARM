@@ -1,5 +1,76 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P2-parcours, MP-PARC-05 (branche feat/P2-parcours-MP05)
+
+### Corrige (studio des packs, modele de menace Parcours C-01 a C-05)
+- **C-01** (SEC-PARC-07) : une approbation ne compte comme celle d'un referent sanitaire (RG-PAR-05) qu'avec le role `referent_sanitaire`
+  detenu explicitement (jamais par `platform_admin`) ET une attestation d'expert `active`, non expiree, verifiee par une autre personne, de
+  portee plateforme ou de la Structure du pack (`expert_attestations`). La ligne `referent_review` garde l'attestation et l'empreinte
+  approuvee ; les lignes anterieures sans attestation ne comptent plus. Un retrait d'attestation apres l'approbation n'efface pas la preuve.
+- **C-02** (SEC-PARC-12) : un pack `org` qui ajoute, modifie ou retire un contenu sanitaire (protocole, maladie ou acte, produit
+  medicamenteux, delai d'attente, antimicrobien...) exige un referent atteste, meme sans `review_required` ; `force_entities` ne leve pas
+  cette erreur (422 RG-PAR-05).
+- **C-03** (SEC-PARC-05) : `PATCH` et soumission reverifient role et portee pour l'auteur aussi.
+- **Q-PARC-SEC-12** (SEC-PARC-02) : toute route du studio sur le pack `org` d'une autre Structure repond 404, identique a une ressource
+  inexistante, avant tout autre controle et sans rien ecrire (au lieu de 403).
+- **C-04** (SEC-PARC-16) : chaque action du studio (creation, edition, soumission, relecture, publication, retour arriere) ecrit une ligne
+  `audit_log` (`entity = param_pack_version` : roles a l'instant, Structure, empreintes ; diff RFC 6902 borne a 64 Kio pour une edition) ;
+  la ligne `edit` de `param_publications` garde les deux empreintes.
+- **C-05** (SEC-PARC-18, cote serveur) : `scope_ref` pose par le serveur dans le contenu des brouillons et signe a la publication.
+- Tests : `src/studio/studio-guards.spec.ts`, `src/studio/studio.service.spec.ts`, `test/studio-securite-parcours.e2e-spec.ts` ; alignes :
+  `test/studio-security.e2e-spec.ts` (403 -> 404 entre Structures), `test/sec-droits.e2e-spec.ts` et `test/params-upgrade.e2e-spec.ts`
+  (referent avec attestation active).
+### Corrige (revue de securite de MP-PARC-05)
+- **E-1, E-2** : une approbation de referent ne vaut que pour le tour en cours (apres la derniere soumission, edition ou refus),
+  pour l'empreinte exacte du contenu publie, et si son auteur ne l'a pas refusee ensuite.
+- **E-3** (Q-PARC-SEC-04) : `referent_sanitaire` n'ouvre le studio hors d'une Structure qu'avec une attestation de portee plateforme ;
+  expert de Structure = adhesion active + attestation de portee organisation (expert de A : 404 sur B, 403 sur `pays.CM`).
+- **M-1** : contenu sanitaire d'un pack org en liste fermee inversee (`NON_HEALTH_KINDS` : unit, currency, payment_method, plan,
+  plan_price, trial, entitlement_policy) ; `kpi` (seuil de mortalite), workflows, messages, regles d'alerte, `i18n`... exigent le referent.
+- **M-2, F-4** : retour arriere org vers une version sanitaire, ou qui modifie ou retire le contenu sanitaire servi, refuse (422 RG-PAR-05)
+  sans referent atteste a la meme empreinte.
+- **F-5** : `GET /studio/packs` ne liste a un expert de Structure que les packs de sa Structure (les packs de base aux administrateurs).
+- **M-3** : `NEVER_INHERITED` (`referent_sanitaire`, `expert_elevage`) dans `hasPlatformRole` et le garde `@PlatformRoles`
+  (`src/common/auth.ts`, exception de perimetre accordee) ; spec `src/common/auth.spec.ts`.
+- e2e : les 4 preuves de concept de la revue et le retour arriere dans `test/studio-securite-parcours.e2e-spec.ts` (17 cas).
+
+## Non publie — P2 Parcours, MP-PARC-01 (branche feat/P2-parcours-MP01)
+
+### Ajoute
+- **Moteur des parcours d'elevage** `src/params/engine/parcours.ts` (ENGINES.md §9, D-17 P-1 a P-13, ADR-023, contrats v2 :
+  B1 a B5, points 1 a 16, etat `retire`) : fonctions pures sans espece ni pays, jumelles du moteur Dart (RG-PAR-02).
+  Tests : `parcours.spec.ts` (tous les groupes de `vectors/parcours.json` v2), `parcours.branches.spec.ts` (100 % des
+  branches), `test/parcours/differential.test.mjs` (moteur = oracle de l'architecte sur 3 x 2 000 documents mutes).
+  `loadVectors` accepte `parcours`. Documentation : `src/params/README.md`.
+### Corrige (revue de MP-PARC-01)
+- Generation defensive : une serie illisible d'un etat ajuste forge (pas hors 1..365, bornes non entieres) ne boucle
+  plus et ne produit aucune occurrence ; une valeur de jour ajustee non entiere reprend le defaut du parametre ; les
+  series sont bornees au parcours sans changer les cles (rang dans la serie entiere).
+- Tests ajoutes : rappel coupe sur une tache critique (refus du journal et rappel `app` garde a la generation), retrait
+  apres deux realisations (la seconde est ecartee). `remapEntries` documente le sort des entrees orphelines.
+### Modifie (spec corrigee, main 3df98c6c)
+- Date de demarrage figee sur la fenetre EFFECTIVE de chaque occurrence (B1 : generation elle-meme, jalons et taches
+  personnelles retirees compris) ; instant d'effet `max(at, received_at)` et refus `antidate` (A6) ; ordre ecrit de
+  `adjusted.tasks` (A1) ; `quantity: null` = absent (A2) ; limite controlee au retour d'un retrait (A5) ; surcharge sans
+  desserrement temporel d'un element protege (S6) ; lecture defensive de l'etat ajuste et de la politique de suivi
+  (cle absente = moment ignore, `grave: null`) ; `remapEntries` rend `orphan_entries`. Nouveau test
+  `parcours.corpus.spec.ts` : les 600 cas de `vectors/parcours-corpus.json` rejoues contre `result`.
+### Modifie (D-17 P-14, main 80385f08)
+- Date de demarrage modifiable tant qu'aucune realisation : les deplacements sont des evenements dates
+  (`max(at, received_at)`, `start_events`, `start_origin`) appliques dans l'ordre avec les changements de fenetre, seulement
+  aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
+  (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
+  closed_steps)` ecarte les etapes closes (`close`).
+### Modifie (revue J1 et complements, spec feat/P2-parcours-contrats-v2 489aa98d a d86ab81f)
+- Un jalon est un evenement date (`at` obligatoire, refus `type`, `antidate`, `date_future`, `milestone_events`) applique
+  seulement aux occurrences ouvertes a sa date d'effet ; decalage calcule avec le jour 0 de l'occurrence et ses seuls
+  jalons appliques ; boucle d'evenements par tache a trois types (date de demarrage, jalon, fenetre a rang egal).
+  `firstRealisationAt` = min(at, received_at) ; `previewStartDate` accepte le candidat `{ revert: id }` ; corpus de 601 cas.
+### Modifie (`day_param_offset`, main 7c0a03f0)
+- Jour d'une tache ou d'une etape sanitaire = valeur d'un parametre ajustable + `day_param_offset` (une etape porte soit
+  `offset_days`, soit `day_param` + ecart) ; codes `step_day_param_invalid` et `task_day_param_invalid` etendu ; la
+  surcharge ne modifie pas l'ecart d'un element protege ; `healthProtocol(doc, diseases, closed_steps, values)`.
+
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
 ### Ajoute

@@ -70,7 +70,13 @@ test('generation des taches : statuts, fenetres, cles stables, idempotence', () 
       occurrences.forEach((o, i) => subset(r.occurrences[i], o, `${c.name} [${i}]`));
     }
     if (count !== undefined) assert.equal(r.occurrences.length, count, `${c.name} : nombre`);
-    for (const [k, o] of Object.entries(byKey ?? {})) subset(r.occurrences.find((x) => x.key === k), o, `${c.name} ${k}`);
+    for (const [k, o] of Object.entries(byKey ?? {})) {
+      const { _absent: absent, ...rest2 } = o;
+      const occ = r.occurrences.find((x) => x.key === k);
+      subset(occ, rest2, `${c.name} ${k}`);
+      // _absent : champs qui ne doivent PAS figurer sur l occurrence (ex. start_frozen).
+      for (const f of absent ?? []) assert.equal(Object.prototype.hasOwnProperty.call(occ, f), false, `${c.name} ${k} : ${f} absent`);
+    }
     if (r.ok) {
       const keys = r.occurrences.map((o) => o.key);
       assert.equal(new Set(keys).size, keys.length, `${c.name} : cles uniques`);
