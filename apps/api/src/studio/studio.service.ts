@@ -22,16 +22,23 @@ import { MetricsService } from '../metrics/metrics.service';
 import { protocolsToRecomputeFrom } from '../params/engine/recompute-scope';
 import { ParamsService, RecomputeOutcome } from '../params/params.service';
 import { draftCountries, draftStack } from './draft-stack';
-import { boundedPatch, contentHash, holdsRoleExplicitly, touchesHealthContent } from './studio-guards';
+import { boundedPatch, contentHash, hasHealthContent, holdsRoleExplicitly, touchesHealthContent } from './studio-guards';
 import { countryPhoneIssues, countryTimezoneIssues, diffPacks, rollbackPhoneError, rollbackTimezoneError, resolvableDoc, validatePack, ValidationIssue } from './pack-validation';
 
 const HIGH_LEVELS = ['global', 'filiere', 'pays'];
 /** A rollback publishes a version already published once: its protocols were validated then. */
 const retiredRollback = (v: ParamPackVersion): boolean => v.status === 'retire';
+/**
+ * Platform studio roles. `referent_sanitaire` opens the studio beyond a Structure only with an active attestation of
+ * PLATFORM scope (revue securite E-3, Q-PARC-SEC-04): see platformStudio(). An expert of a Structure is recognised by
+ * his membership of that Structure and an attestation of organisation scope, never by a platform role.
+ */
 const AUTHOR_ROLES = ['param_author', 'param_publisher', 'referent_sanitaire'];
+const REVIEWER_ROLES = ['param_reviewer', 'referent_sanitaire', 'param_publisher'];
+/** Same UUID, whatever the case (scope_ref is text, organisation ids are uuid). */
+const sameId = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 /** Expert attestation read at review time (expert_attestations, SEC-PARC-07). */
 type Attestation = { id: string; quality: string; scope: string; organisation_id: string | null; expires_on: string };
-const REVIEWER_ROLES = ['param_reviewer', 'referent_sanitaire', 'param_publisher'];
 
 function diseasesAct(resolved: ReturnType<typeof resolvePacks>, code: string): boolean {
   return !!(resolved.objects[`disease:${code}`] as { act?: boolean } | undefined)?.act;
@@ -89,13 +96,57 @@ export class StudioService {
   }
 
   /**
+   * Active expert attestations of [user] today (C-01, SEC-PARC-07, 08): status `active`, not expired, verified by another
+   * person. Never deduced from a platform role.
+   */
+  private async attestations(user: AuthUser): Promise<Attestation[]> {
+    return this.ds.query(
+      `SELECT id, quality, scope, organisation_id::text AS organisation_id, expires_on::text AS expires_on FROM expert_attestations
+        WHERE user_id = $1 AND status = 'active' AND verified_by <> user_id AND expires_on >= $2::date
+        ORDER BY (scope = 'plateforme') DESC, expires_on DESC`,
+      [user.id, todayIn()],
+    );
+  }
+
+  /**
+   * Platform studio access with one of [roles] (revue securite E-3, Q-PARC-SEC-04): a platform role, `platform_admin`
+   * included for the param_* roles; `referent_sanitaire` counts only with an active attestation of PLATFORM scope (an
+   * expert of a Structure never reaches the base packs or another Structure through this role).
+   */
+  private async platformStudio(user: AuthUser, roles: string[]): Promise<boolean> {
+    const plain = roles.filter((r) => r !== 'referent_sanitaire');
+    if (plain.length && hasPlatformRole(user, ...plain)) return true;
+    if (!roles.includes('referent_sanitaire') || !holdsRoleExplicitly(user, 'referent_sanitaire')) return false;
+    return (await this.attestations(user)).some((a) => a.scope === 'plateforme');
+  }
+
+  /** Expert of the Structure [orgId] (Q-PARC-SEC-04): active member of it AND active attestation of organisation scope for it. */
+  private async structureExpert(user: AuthUser, orgId: string): Promise<Attestation | null> {
+    const att = (await this.attestations(user)).find((a) => a.scope === 'organisation' && sameId(a.organisation_id, orgId)) ?? null;
+    if (!att || !(await this.access.membership(user, orgId))) return null;
+    return att;
+  }
+
+  /**
+   * Attestation that makes [user] a referent for [pack] at this instant (RG-PAR-05, C-01): the role `referent_sanitaire`
+   * held explicitly with a platform attestation, or (org pack) the expert of that Structure. Null otherwise.
+   */
+  private async referentAttestation(user: AuthUser, pack: ParamPack): Promise<Attestation | null> {
+    if (holdsRoleExplicitly(user, 'referent_sanitaire')) {
+      const platform = (await this.attestations(user)).find((a) => a.scope === 'plateforme');
+      if (platform) return platform;
+    }
+    return pack.level === 'org' && pack.scope_ref ? this.structureExpert(user, pack.scope_ref) : null;
+  }
+
+  /**
    * Isolation between Structures (Q-PARC-SEC-12, SEC-PARC-02): the pack of an organisation exists only for the platform
    * studio roles and the active members of that organisation. Anyone else gets the 404 of a missing [what] (same answer
    * as an unknown id: no enumeration), before any other check and without writing anything. Base packs are not concerned.
    */
   private async assertVisible(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
     if (pack.level !== 'org' || !pack.scope_ref) return;
-    if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
+    if (await this.platformStudio(user, [...AUTHOR_ROLES, ...REVIEWER_ROLES])) return;
     if (!(await this.access.membership(user, pack.scope_ref))) throw Errors.notFound(what);
   }
 
@@ -105,7 +156,7 @@ export class StudioService {
    */
   private async assertCanAuthor(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
     await this.assertVisible(user, pack, what);
-    if (hasPlatformRole(user, ...AUTHOR_ROLES)) return;
+    if (await this.platformStudio(user, AUTHOR_ROLES)) return;
     if (pack.level === 'org' && pack.scope_ref) {
       await this.access.assertOrgAdmin(user, pack.scope_ref);
       return;
@@ -115,13 +166,14 @@ export class StudioService {
 
   /**
    * Reading and running the studio on [pack] (revue securite v5 M5): a platform studio role (author, reviewer, publisher),
-   * or the admin of the organisation: its own organisation's packs and the packs of the base (as GET /studio/packs lists them),
-   * never the pack of another organisation.
+   * the admin or the expert of the organisation: its own organisation's packs, and for the admin the packs of the base (as
+   * GET /studio/packs lists them), never the pack of another organisation.
    */
   private async assertCanRead(user: AuthUser, pack: ParamPack, what: 'Pack' | 'Version'): Promise<void> {
     await this.assertVisible(user, pack, what);
-    if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return;
+    if (await this.platformStudio(user, [...AUTHOR_ROLES, ...REVIEWER_ROLES])) return;
     if (pack.level === 'org' && pack.scope_ref) {
+      if (await this.structureExpert(user, pack.scope_ref)) return;
       await this.access.assertOrgAdmin(user, pack.scope_ref);
       return;
     }
@@ -166,21 +218,6 @@ export class StudioService {
     );
   }
 
-  /**
-   * Active expert attestation of [user] covering [pack] today (C-01, SEC-PARC-07, 08): status `active`, not expired,
-   * verified by another person, platform scope or the Structure of an org pack. Never deduced from a platform role.
-   */
-  private async attestation(user: AuthUser, pack: ParamPack): Promise<Attestation | null> {
-    const rows: Attestation[] = await this.ds.query(
-      `SELECT id, quality, scope, organisation_id, expires_on::text AS expires_on FROM expert_attestations
-        WHERE user_id = $1 AND status = 'active' AND verified_by <> user_id AND expires_on >= $2::date
-          AND (scope = 'plateforme' OR (scope = 'organisation' AND $3::text IS NOT NULL AND organisation_id::text = $3::text))
-        ORDER BY (scope = 'plateforme') DESC, expires_on DESC LIMIT 1`,
-      [user.id, todayIn(), pack.level === 'org' ? pack.scope_ref : null],
-    );
-    return rows[0] ?? null;
-  }
-
   /** Content as stored and signed: identity set by the server, `scope_ref` (Structure) included (C-05, SEC-PARC-18). */
   private identity(content: Record<string, unknown>, pack: ParamPack, version: string): Record<string, unknown> {
     return { ...content, pack: pack.code, version, level: pack.level, scope_ref: pack.scope_ref ?? null };
@@ -215,10 +252,13 @@ export class StudioService {
          FROM param_packs p ORDER BY CASE p.level WHEN 'global' THEN 0 WHEN 'filiere' THEN 1 WHEN 'pays' THEN 2 ELSE 3 END, p.code`,
       [JSON.stringify(await this.effectiveAliases())],
     );
-    if (hasPlatformRole(user, ...AUTHOR_ROLES, ...REVIEWER_ROLES)) return rows;
-    const orgs: Array<{ organisation_id: string }> = await this.ds.query(`SELECT organisation_id FROM memberships WHERE user_id = $1 AND status = 'actif' AND role = 'admin'`, [user.id]);
+    if (await this.platformStudio(user, [...AUTHOR_ROLES, ...REVIEWER_ROLES])) return rows;
+    // Admin of a Structure, or expert of a Structure (membership + attestation of that Structure, Q-PARC-SEC-04).
+    const memberships: Array<{ organisation_id: string; role: string }> = await this.ds.query(`SELECT organisation_id::text AS organisation_id, role FROM memberships WHERE user_id = $1 AND status = 'actif'`, [user.id]);
+    const attested = (await this.attestations(user)).filter((x) => x.scope === 'organisation');
+    const orgs = memberships.filter((m) => m.role === 'admin' || attested.some((x) => sameId(x.organisation_id, m.organisation_id))).map((m) => m.organisation_id);
     if (!orgs.length) throw Errors.forbidden('Accès au studio réservé');
-    return rows.filter((r) => r.level !== 'org' || orgs.some((o) => o.organisation_id === r.scope_ref));
+    return rows.filter((r) => r.level !== 'org' || orgs.some((o) => sameId(o, r.scope_ref as string | null)));
   }
 
   /** Effective aliases of each served filiere pack (ENGINES.md §4.1): adoption counted without any coded list. */
@@ -585,11 +625,16 @@ export class StudioService {
       // RG-PAR-04: whoever wrote the version (author or any edit) never reviews it, whatever the level.
       throw Errors.business('RG-PAR-04', 'Un auteur ou un éditeur de la version ne peut pas la relire (règle des quatre yeux)');
     }
-    if (pack.level === 'org' && pack.scope_ref && !hasPlatformRole(user, ...REVIEWER_ROLES)) await this.access.assertOrgAdmin(user, pack.scope_ref);
-    else if (pack.level !== 'org' && !hasPlatformRole(user, ...REVIEWER_ROLES)) throw Errors.forbidden('Rôle param_reviewer requis');
-    // RG-PAR-05 (C-01): an approval counts as the referent's only with the role `referent_sanitaire` held EXPLICITLY (never
-    // through platform_admin) AND an active expert attestation covering the pack, both read at this instant.
-    const referent = body.decision === 'approuve' && holdsRoleExplicitly(user, 'referent_sanitaire') ? await this.attestation(user, pack) : null;
+    // Reviewers: platform studio roles (referent only with a platform attestation, E-3); for an org pack also its admin and
+    // the expert of that Structure (membership + attestation of organisation scope, Q-PARC-SEC-04).
+    if (!(await this.platformStudio(user, REVIEWER_ROLES))) {
+      if (pack.level === 'org' && pack.scope_ref) {
+        if (!(await this.structureExpert(user, pack.scope_ref))) await this.access.assertOrgAdmin(user, pack.scope_ref);
+      } else throw Errors.forbidden('Rôle param_reviewer requis');
+    }
+    // RG-PAR-05 (C-01): an approval counts as the referent's only with an attestation read at this instant: platform
+    // referent (explicit role, never through platform_admin) or expert of the Structure of the pack.
+    const referent = body.decision === 'approuve' ? await this.referentAttestation(user, pack) : null;
     const hash = contentHash(v.content);
     const r = await this.ds.transaction(async (m) => {
       const saved = await m.getRepository(ParamReview).save({ version_id: v.id, reviewer_id: user.id, decision: body.decision, comments: body.comments ?? null });
@@ -659,22 +704,34 @@ export class StudioService {
   }
 
   /**
-   * Approval of the current round by a referent who wrote nothing of [v] (RG-PAR-05, C-01): only the `referent_review`
-   * lines written with an attestation count (the role and the attestation held when approving, not today's).
+   * `referent_review` lines of [versionId] written with an attestation for one of the content [hashes] (E-1: an approval
+   * is worth for the content it saw, never for another), after [since] when given. Unreadable lines never count.
    */
-  private async referentApproved(v: ParamPackVersion, editors: Set<string>): Promise<boolean> {
-    const approvals = await this.currentApprovals(v);
-    const rows = await this.ds.getRepository(ParamPublication).find({ where: { version_id: v.id, action: 'referent_review' } });
-    const attested = (reason: string | null): boolean => {
+  private async attestedReferentLines(versionId: string, hashes: string[], since: Date | null): Promise<ParamPublication[]> {
+    const rows = await this.ds.getRepository(ParamPublication).find({ where: { version_id: versionId, action: 'referent_review' } });
+    return rows.filter((p) => {
+      if (since && !(p.at > since)) return false;
       try {
-        return typeof (JSON.parse(reason ?? 'null') as { attestation_id?: unknown } | null)?.attestation_id === 'string';
+        const r = JSON.parse(p.reason ?? 'null') as { attestation_id?: unknown; content_hash?: unknown } | null;
+        return typeof r?.attestation_id === 'string' && typeof r.content_hash === 'string' && hashes.includes(r.content_hash);
       } catch (e) {
-        this.logger.warn(`referent_review illisible (version ${v.id}) : ${(e as Error).message}`);
+        this.logger.warn(`referent_review illisible (version ${versionId}) : ${(e as Error).message}`);
         return false;
       }
-    };
-    const referentIds = new Set(rows.filter((p) => attested(p.reason)).map((p) => p.actor_id));
-    return approvals.some((a) => a.decision === 'approuve' && !editors.has(a.reviewer_id) && referentIds.has(a.reviewer_id));
+    });
+  }
+
+  /**
+   * Approval of the CURRENT round by an attested referent who wrote nothing of [v] (RG-PAR-05, C-01, revue E-1, E-2): the
+   * referent line is of this round (after the last submission, edit or refusal), for the exact content about to be published,
+   * and its approval was not withdrawn by a later refusal of the same reviewer.
+   */
+  private async referentApproved(v: ParamPackVersion, editors: Set<string>): Promise<boolean> {
+    const since = await this.roundStart(v);
+    const approvals = await this.currentApprovals(v);
+    const lines = await this.attestedReferentLines(v.id, [contentHash(v.content)], since);
+    const referentIds = new Set(lines.map((p) => p.actor_id));
+    return approvals.some((a) => !editors.has(a.reviewer_id) && referentIds.has(a.reviewer_id));
   }
 
   async publish(user: AuthUser, id: string, body: { rollout_pct?: number; force_entities?: { reason: string } }) {
@@ -815,6 +872,18 @@ export class StudioService {
       const lost = rollbackPhoneError(target.content as unknown as PackDoc, servedCountry) ?? rollbackTimezoneError(target.content as unknown as PackDoc, servedCountry);
       if (lost) throw Errors.validation({ to_version: lost });
     }
+    // M-2: an org version that carries health content is restored only if an attested referent approved that exact content
+    // (its hash, or the hash before the server added scope_ref at publication). No forcing.
+    if (pack.level === 'org' && hasHealthContent(target.content as unknown as PackDoc)) {
+      const { scope_ref: _scope, ...withoutScope } = target.content as Record<string, unknown>;
+      void _scope;
+      const lines = await this.attestedReferentLines(target.id, [contentHash(target.content), contentHash(withoutScope)], null);
+      if (!lines.length) {
+        throw Errors.business('RG-PAR-05', 'Cette version de Structure porte un contenu sanitaire qu’aucun référent sanitaire attesté n’a validé : elle ne peut pas être rétablie', {
+          to_version: body.to_version,
+        });
+      }
+    }
     // Filiere metadata of the restored version against what is served (ENGINES.md §4.5, corrections en avant).
     const filiere = await this.params.filiereCheck(target.content as unknown as PackDoc, { isNew: false });
     const force = await this.forceEntities(
@@ -900,16 +969,27 @@ export class StudioService {
     return { reason: parsed.reason ?? '', subjects: parsed.subjects ?? {}, requested_by: row.actor_id, at: row.at };
   }
 
-  /** Start of the current review round of [v]: its last submission, else its creation (source proposed at startup). */
+  /**
+   * Start of the current review round of [v] (revue v11 M1, revue securite E-1): the latest of its last submission, last
+   * edit and last refusal, else its creation (source proposed at startup). An org draft edited after an approval (then
+   * published directly, review not required) starts a new round: the earlier approval never covers the new content.
+   */
   private async roundStart(v: ParamPackVersion): Promise<Date> {
-    const last = await this.ds.getRepository(ParamPublication).findOne({ where: { version_id: v.id, action: 'submit' }, order: { at: 'DESC' } });
-    return last && last.at > v.created_at ? last.at : v.created_at;
+    const last = await this.ds.getRepository(ParamPublication).findOne({ where: { version_id: v.id, action: In(['submit', 'edit']) }, order: { at: 'DESC' } });
+    const refused = await this.ds.getRepository(ParamReview).findOne({ where: { version_id: v.id, decision: 'refuse' }, order: { reviewed_at: 'DESC' } });
+    return [last?.at, refused?.reviewed_at].reduce<Date>((max, d) => (d && d > max ? d : max), v.created_at);
   }
 
-  /** Approvals of the current review round (revue v11 M1): an approval of an earlier content never counts. */
+  /**
+   * Approvals of the current review round: an approval of an earlier content never counts, nor one its reviewer
+   * withdrew by a later refusal.
+   */
   private async currentApprovals(v: ParamPackVersion): Promise<ParamReview[]> {
     const since = await this.roundStart(v);
-    return (await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id, decision: 'approuve' } })).filter((a) => a.reviewed_at > since);
+    const all = await this.ds.getRepository(ParamReview).find({ where: { version_id: v.id } });
+    return all.filter(
+      (a) => a.decision === 'approuve' && a.reviewed_at > since && !all.some((r) => r.reviewer_id === a.reviewer_id && r.decision === 'refuse' && r.reviewed_at > a.reviewed_at),
+    );
   }
 
   async diff(user: AuthUser, id: string) {

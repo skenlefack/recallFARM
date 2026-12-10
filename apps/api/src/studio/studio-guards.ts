@@ -19,59 +19,75 @@ export function contentHash(content: unknown): string {
 }
 
 /**
- * Health kinds (C-02): protocols (vaccination, treatment, deworming: one kind, ENGINES.md §2) and diseases or health acts
- * (`act`, `notifiable`). Any other kind is a health object only when it carries a health field (HEALTH_FIELD).
+ * CLOSED list of the object kinds that are NOT health content in an org pack (C-02 reversed, revue securite M-1): every
+ * other kind, known or unknown, needs the approval of an attested referent. Justification, kind by kind:
+ *  - `unit`, `currency`: units of measure and money, no effect on any act on an animal;
+ *  - `payment_method`, `plan`, `plan_price`, `trial`, `entitlement_policy`: billing and rights of the platform (ADR-018);
+ *  - `kpi`: computed indicator shown to the farm (read only, no alert, no reminder, no blocking).
+ * Health on purpose (not listed): `vaccination_protocol`, `disease`, `stock_item` (a feed may carry a medicine),
+ * `workflow` (guards on subject.*_status, e.g. rabies before boarding), `message_template` (health advice and reminders),
+ * `alert_rule` (disease signals), `task_template` (hygiene, biosecurity), `form` (health events), `sensor_profile`
+ * (alert thresholds), `species_profile`, `production_type`, `reminder_plan`, `ussd_menu`.
  */
-export const HEALTH_KINDS: readonly string[] = ['vaccination_protocol', 'disease'];
+export const NON_HEALTH_KINDS: readonly string[] = ['unit', 'currency', 'payment_method', 'plan', 'plan_price', 'trial', 'entitlement_policy', 'kpi'];
 
 /**
- * Field names that make any object health content (C-02): withdrawal periods (`withdrawal_*`, degree-days included),
- * antimicrobials, molecules and active substances, doses, health steps and biosecurity of a journey, treatments.
+ * Field names that make an object of a non health kind health content anyway: withdrawal periods (`withdrawal_*`,
+ * degree-days included), antimicrobials, molecules and active substances, doses, health steps, biosecurity, treatments.
  */
 export const HEALTH_FIELD = /^(withdrawal|antimicrobial|antibiotic|molecule|active_substance|dose|health_step|biosecurity|treatment)/;
 
-/** Stock categories of medicinal products (pack vocabulary of `stock_item.category`, global.core): a change is health content. */
-export const HEALTH_STOCK_CATEGORIES: readonly string[] = ['medicament', 'vaccin'];
+/** Depth beyond which an object is not read any further and counts as health content (no way around the check). */
+export const HEALTH_SCAN_MAX_DEPTH = 16;
 
 function hasHealthField(v: unknown, depth = 0): boolean {
-  if (depth > 16 || v === null || typeof v !== 'object') return false;
+  if (v === null || typeof v !== 'object') return false;
+  if (depth > HEALTH_SCAN_MAX_DEPTH) return true;
   if (Array.isArray(v)) return v.some((x) => hasHealthField(x, depth + 1));
   return Object.entries(v as Record<string, unknown>).some(([k, x]) => HEALTH_FIELD.test(k) || hasHealthField(x, depth + 1));
 }
 
-/** Is [o] health content (protocol, disease, medicinal stock item, or any object with a health field)? */
+/** Is [o] health content? Everything is, except an object of a NON_HEALTH_KINDS kind without any health field. */
 export function isHealthObject(o: unknown): boolean {
-  if (o === null || typeof o !== 'object' || Array.isArray(o)) return false;
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return true; // malformed: never assumed harmless
   const obj = o as Record<string, unknown>;
-  if (HEALTH_KINDS.includes(String(obj.kind))) return true;
-  if (obj.kind === 'stock_item' && HEALTH_STOCK_CATEGORIES.includes(String(obj.category))) return true;
-  return hasHealthField(obj);
+  return !NON_HEALTH_KINDS.includes(String(obj.kind)) || hasHealthField(obj);
 }
 
 /**
- * Does [after] add, change or remove a health object compared to [before] (the served version of the same pack, or
- * nothing)? Objects are matched by `kind:code` (+ `lang` for a localised object); a malformed entry counts as a change
- * when it is health content on either side.
+ * Does [after] add, change or remove health content compared to [before] (the served version of the same pack, or
+ * nothing)? Objects are matched by `kind:code` (+ `lang` for a localised object); a change of the first level `i18n`
+ * (texts shown with health advice) or of `objects` that is not a list counts as health content.
  */
 export function touchesHealthContent(before: PackDoc | null, after: PackDoc): boolean {
+  if (!isDeepStrictEqual(before?.i18n ?? {}, after.i18n ?? {})) return true;
+  const list = (d: PackDoc | null): unknown[] | null => (d === null || d.objects === undefined ? [] : Array.isArray(d.objects) ? d.objects : null);
+  const la = list(before);
+  const lb = list(after);
+  if (la === null || lb === null) return !isDeepStrictEqual(before?.objects, after.objects);
   const key = (o: unknown) => {
     const r = (o ?? {}) as Record<string, unknown>;
     return `${String(r.kind)}:${String(r.code)}${r.lang !== undefined ? `:${String(r.lang)}` : ''}`;
   };
-  const index = (d: PackDoc | null) => {
+  const index = (l: unknown[]) => {
     const m = new Map<string, unknown[]>();
-    for (const o of (Array.isArray(d?.objects) ? d!.objects : []) as unknown[]) m.set(key(o), [...(m.get(key(o)) ?? []), o]);
+    for (const o of l) m.set(key(o), [...(m.get(key(o)) ?? []), o]);
     return m;
   };
-  const a = index(before);
-  const b = index(after);
+  const a = index(la);
+  const b = index(lb);
   for (const k of new Set([...a.keys(), ...b.keys()])) {
     const x = a.get(k) ?? [];
     const y = b.get(k) ?? [];
-    if (![...x, ...y].some(isHealthObject)) continue;
-    if (!isDeepStrictEqual(x, y)) return true;
+    if (isDeepStrictEqual(x, y)) continue;
+    if ([...x, ...y].some(isHealthObject)) return true;
   }
   return false;
+}
+
+/** Does [doc] carry any health content at all (rollback of an org pack, M-2)? */
+export function hasHealthContent(doc: PackDoc): boolean {
+  return touchesHealthContent({ ...doc, objects: [], i18n: {} } as PackDoc, doc);
 }
 
 /** One operation of a JSON Patch (RFC 6902): only add, remove and replace are produced. */

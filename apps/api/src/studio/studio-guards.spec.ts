@@ -4,7 +4,7 @@
  */
 import { AuthUser } from '../common/auth';
 import { PackDoc, ParamObject } from '../params/engine/types';
-import { applyJsonPatch, boundedPatch, contentHash, holdsRoleExplicitly, isHealthObject, jsonPatch, touchesHealthContent } from './studio-guards';
+import { applyJsonPatch, boundedPatch, contentHash, hasHealthContent, holdsRoleExplicitly, isHealthObject, jsonPatch, touchesHealthContent } from './studio-guards';
 
 const user = (roles: string[]): AuthUser => ({ id: 'u', phone: '+237690000000', platform_roles: roles });
 const doc = (objects: unknown[]): PackDoc => ({ pack: 'org.a', version: '1.0.0', level: 'org', objects: objects as ParamObject[] });
@@ -18,39 +18,59 @@ describe('holdsRoleExplicitly (C-01)', () => {
   });
 });
 
-describe('isHealthObject (C-02)', () => {
+describe('isHealthObject (C-02 reversed, M-1: closed list of non health kinds)', () => {
+  const deep = (n: number): unknown => (n === 0 ? 'x' : { a: deep(n - 1) });
   it.each([
     [{ kind: 'vaccination_protocol', code: 'p' }, true],
     [{ kind: 'disease', code: 'd' }, true],
-    [{ kind: 'stock_item', code: 's', category: 'medicament' }, true],
-    [{ kind: 'stock_item', code: 's', category: 'vaccin' }, true],
-    [{ kind: 'stock_item', code: 's', category: 'aliment' }, false],
-    [{ kind: 'task_template', code: 't', steps: [{ withdrawal_meat_days: 3 }] }, true],
-    [{ kind: 'task_template', code: 't', antimicrobial: 'x' }, true],
-    [{ kind: 'task_template', code: 't', meta: { health_steps: [] } }, true],
-    [{ kind: 'message_template', code: 'm', text: 'dose' }, false],
-    [null, false],
-    [[1], false],
-    ['x', false],
+    [{ kind: 'stock_item', code: 's', category: 'aliment' }, true],
+    [{ kind: 'workflow', code: 'boarding_admission' }, true],
+    [{ kind: 'message_template', code: 'm', text: 'Bonjour' }, true],
+    [{ kind: 'alert_rule', code: 'disease_signal' }, true],
+    [{ kind: 'task_template', code: 'hygiene' }, true],
+    [{ kind: 'kind_inconnu', code: 'x' }, true],
+    [{ kind: 'unit', code: 'kg' }, false],
+    [{ kind: 'kpi', code: 'ic' }, false],
+    [{ kind: 'plan', code: 'pro' }, false],
+    [{ kind: 'currency', code: 'XAF' }, false],
+    [{ kind: 'kpi', code: 'k', steps: [{ withdrawal_meat_days: 3 }] }, true],
+    [{ kind: 'plan', code: 'p', antimicrobial: 'x' }, true],
+    [{ kind: 'unit', code: 'u', meta: { health_steps: [] } }, true],
+    [{ kind: 'kpi', code: 'trop_profond', v: deep(17) }, true],
+    [{ kind: 'kpi', code: 'profond', v: deep(15) }, false],
+    [null, true],
+    [[1], true],
+    ['x', true],
   ])('%j -> %s', (o, expected) => expect(isHealthObject(o)).toBe(expected));
 });
 
-describe('touchesHealthContent (C-02)', () => {
+describe('touchesHealthContent (C-02, M-1)', () => {
   const proto = { kind: 'vaccination_protocol', code: 'p', steps: [{ code: 's1', offset_days: 7 }] };
   const sms = { kind: 'message_template', code: 'm', lang: 'fr', text: 'Bonjour' };
+  const unit = { kind: 'unit', code: 'kg', label: 'kg' };
   it('adding, changing or removing a health object touches health content', () => {
     expect(touchesHealthContent(null, doc([proto]))).toBe(true);
     expect(touchesHealthContent(doc([proto]), doc([{ ...proto, steps: [{ code: 's1', offset_days: 8 }] }]))).toBe(true);
-    expect(touchesHealthContent(doc([proto, sms]), doc([sms]))).toBe(true);
+    expect(touchesHealthContent(doc([proto, unit]), doc([unit]))).toBe(true);
+    expect(touchesHealthContent(doc([sms]), doc([{ ...sms, text: 'Salut' }]))).toBe(true);
   });
-  it('a pack whose health objects are unchanged does not', () => {
-    expect(touchesHealthContent(doc([proto, sms]), doc([proto, { ...sms, text: 'Salut' }]))).toBe(false);
-    expect(touchesHealthContent(null, doc([sms]))).toBe(false);
+  it('the first level i18n counts as health content', () => {
+    expect(touchesHealthContent(doc([]), { ...doc([]), i18n: { fr: { rage: 'Rage' } } })).toBe(true);
+  });
+  it('a pack that only changes non health objects does not', () => {
+    expect(touchesHealthContent(doc([proto, unit]), doc([proto, { ...unit, label: 'kilogramme' }]))).toBe(false);
+    expect(touchesHealthContent(null, doc([unit]))).toBe(false);
     expect(touchesHealthContent(doc([proto]), doc([proto]))).toBe(false);
+    expect(touchesHealthContent(null, { ...doc([]), objects: undefined as unknown as ParamObject[] })).toBe(false);
   });
-  it('a malformed draft (objects not an array, null entries) never throws', () => {
+  it('a malformed draft (objects not an array, null entries) never throws and counts as health content', () => {
     expect(touchesHealthContent(doc([proto]), { ...doc([]), objects: 'x' as unknown as ParamObject[] })).toBe(true);
-    expect(touchesHealthContent(null, doc([null]))).toBe(false);
+    expect(touchesHealthContent(null, doc([null]))).toBe(true);
+  });
+  it('hasHealthContent: any health object or i18n', () => {
+    expect(hasHealthContent(doc([unit]))).toBe(false);
+    expect(hasHealthContent(doc([unit, proto]))).toBe(true);
+    expect(hasHealthContent({ ...doc([]), i18n: { fr: { a: 'b' } } })).toBe(true);
   });
 });
 

@@ -15,6 +15,7 @@ import { MetricsService } from '../metrics/metrics.service';
 import { loadVectors } from '../params/engine/packs-loader';
 import { PackDoc, ParamObject } from '../params/engine/types';
 import { ParamsService } from '../params/params.service';
+import { contentHash } from './studio-guards';
 import { StudioService } from './studio.service';
 
 const v = loadVectors('workflows');
@@ -36,6 +37,8 @@ interface DoubleOpts {
   /** Rows of param_publications and param_reviews returned by find(). */
   publications?: unknown[];
   reviews?: unknown[];
+  /** KeysService.signPack throws this message (a publication that reaches the signature). */
+  signError?: string;
 }
 
 function service(opts: DoubleOpts) {
@@ -72,7 +75,8 @@ function service(opts: DoubleOpts) {
     },
   } as unknown as AccessService;
   const audit = { record: async (entry: AuditEntry) => void audits.push({ entry }) } as unknown as AuditService;
-  const svc = new StudioService(ds, params, {} as KeysService, access, {} as RemindersService, {} as MetricsService, audit);
+  const keys = { signPack: () => { throw new Error(opts.signError ?? 'signPack non prevu'); } } as unknown as KeysService;
+  const svc = new StudioService(ds, params, keys, access, {} as RemindersService, {} as MetricsService, audit);
   return { svc, saved, version, audits, queries };
 }
 
@@ -110,7 +114,20 @@ describe('StudioService on a draft whose objects contain null (M1)', () => {
   });
 
   it('publish: refused with RG-PAR-01 and the issues, never a 500', async () => {
-    await expect(make().svc.publish(author, 'v1', {})).rejects.toMatchObject(refusal);
+    // The draft holds health content for an org pack (null, workflow: M-1): an attested referent approved it, so the
+    // publication reaches the validation, which refuses it.
+    const { svc } = service({
+      pack: { code: 'org.coop', level: 'org' },
+      content,
+      status: 'teste',
+      reviews: [{ reviewer_id: 'ref', decision: 'approuve', reviewed_at: new Date(1000) }],
+      publications: [{ action: 'referent_review', actor_id: 'ref', at: new Date(1000), reason: JSON.stringify({ attestation_id: 'a', content_hash: contentHash(content) }) }],
+    });
+    await expect(svc.publish(author, 'v1', {})).rejects.toMatchObject(refusal);
+  });
+
+  it('publish without that approval: refused with RG-PAR-05 before the validation, never a 500', async () => {
+    await expect(make().svc.publish(author, 'v1', {})).rejects.toMatchObject({ status: 422, response: { error: { details: { rule: 'RG-PAR-05' } } } });
   });
 });
 
@@ -166,8 +183,10 @@ describe('C-01 (SEC-PARC-07): the referent approval comes from an explicit role 
     expect(queries.some((q) => /expert_attestations/.test(q))).toBe(false);
   });
 
-  it('referent_sanitaire without an active attestation: an ordinary approval, not a referent one', async () => {
-    const { saved, audits } = await reviewOf(user('ref', ['referent_sanitaire']), []);
+  it('referent_sanitaire without a platform attestation reviews no base pack (403, E-3); with param_reviewer an ordinary approval', async () => {
+    await expect(reviewOf(user('ref', ['referent_sanitaire']), [])).rejects.toMatchObject({ status: 403 });
+    await expect(reviewOf(user('ref', ['referent_sanitaire']), [{ ...attestation, scope: 'organisation', organisation_id: 'org-1' }])).rejects.toMatchObject({ status: 403 });
+    const { saved, audits } = await reviewOf(user('ref', ['referent_sanitaire', 'param_reviewer']), []);
     expect(referentRows(saved)).toEqual([]);
     expect(saved.some((s) => s.entity === ParamReview.name)).toBe(true);
     expect(audits[0].entry.diff).toMatchObject({ studio_action: 'review', decision: 'approuve', attestation: null });
@@ -205,9 +224,17 @@ describe('C-02 (SEC-PARC-12): an org pack that touches health content needs an a
     await expect(svc.publish(admin, 'v1', { force_entities: { reason: 'forcer le passage' } })).rejects.toMatchObject(rule('RG-PAR-05'));
   });
 
-  it('an org draft without health content keeps the existing path (next check: validation)', async () => {
-    const { svc } = service({ pack: orgPack, content: orgDoc([null, sms]), membership: { role: 'admin' } });
-    await expect(svc.publish(admin, 'v1', {})).rejects.toMatchObject(refusal);
+  it('an org draft without health content keeps the existing path (published alone, next check: validation)', async () => {
+    const { svc } = service({ pack: orgPack, content: orgDoc([{ kind: 'kpi', code: 'ic_coop' }]), membership: { role: 'admin' }, signError: 'signature atteinte' });
+    // Past RG-PAR-05: the next check (validation of this bare kpi) answers.
+    await expect(svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-01'));
+  });
+
+  it('M-1: a workflow, a message template, an alert rule or an i18n text of an org pack need the referent', async () => {
+    for (const content of [orgDoc([{ kind: 'workflow', code: 'boarding_admission' }]), orgDoc([sms]), orgDoc([{ kind: 'alert_rule', code: 'disease_signal' }]), { ...orgDoc([]), i18n: { fr: { rage: 'Rage' } } }]) {
+      const { svc } = service({ pack: orgPack, content, membership: { role: 'admin' } });
+      await expect(svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
+    }
   });
 
   it('an approval logged before the fix (referent_review without attestation) does not count; an attested one does', async () => {
@@ -217,7 +244,18 @@ describe('C-02 (SEC-PARC-12): an org pack that touches health content needs an a
     await expect(legacy.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
     const unreadable = service({ ...base, content: orgDoc([protocol]), publications: [{ action: 'referent_review', actor_id: 'ref', reason: '{' }] });
     await expect(unreadable.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
-    const attested = service({ ...base, content: orgDoc([null, protocol]), publications: [{ action: 'referent_review', actor_id: 'ref', reason: JSON.stringify({ attestation_id: 'att-1' }) }] });
+    const content = orgDoc([null, protocol]);
+    const line = (hash: string, at = new Date(1000)) => [{ action: 'referent_review', actor_id: 'ref', at, reason: JSON.stringify({ attestation_id: 'att-1', content_hash: hash }) }];
+    // E-1: an approval of another content does not count.
+    const otherHash = service({ ...base, content, publications: line(contentHash(orgDoc([protocol]))) });
+    await expect(otherHash.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
+    // E-1: withdrawn by a later refusal of the same reviewer.
+    const refused = service({ ...base, content, publications: line(contentHash(content)), reviews: [...reviews, { reviewer_id: 'ref', decision: 'refuse', reviewed_at: new Date(2000) }] });
+    await expect(refused.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
+    // E-2: a referent line of an earlier round (before the version was created here) does not count.
+    const earlier = service({ ...base, content, publications: line(contentHash(content), new Date(-1000)) });
+    await expect(earlier.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-05'));
+    const attested = service({ ...base, content, publications: line(contentHash(content)) });
     await expect(attested.svc.publish(admin, 'v1', {})).rejects.toMatchObject(rule('RG-PAR-01')); // past RG-PAR-05, stopped by the validation
   });
 });
