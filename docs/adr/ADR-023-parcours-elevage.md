@@ -63,7 +63,7 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    etapes sanitaires, taches personnelles) avec une **cle stable** `<code>#<n>` (n = rang de l'occurrence), une echeance
    (date metier du pays : jour 0 + jour de l'occurrence) et une fenetre `[echeance - avant, echeance + apres]`. Rien
    n'est materialise : la generation est recalculee a chaque lecture (memes entrees, memes cles) ; changer la date de
-   demarrage (seulement avant la premiere realisation et avant la fermeture d une premiere fenetre, -30/+90 jours au plus, D-17 P-12, revue v2 B3) ou un parametre (`day_param`)
+   demarrage (tant qu aucune tache n est realisee, -30/+90 jours au plus, D-17 P-12 et P-14 ; le deplacement ne touche que les occurrences encore ouvertes) ou un parametre (`day_param`)
    deplace les echeances sans changer les cles. Statuts fermes : `a_venir`, `en_cours`,
    `realisee_dans_les_delais`, `realisee_hors_delais`, `non_realisee`, `annulee`, `sans_objet`, et `reportee`
    (optionnel, active par la politique de suivi). Une realisation garde la fenetre **capturee au moment de la saisie**
