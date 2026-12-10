@@ -29,6 +29,11 @@ Lot P2-parcours, D-17 P-8 et P-10, ADR-023 section 13, SEC-PARC-31 et 32. Tables
      sinon le plus petit frere publie est masque a son tour, et a defaut le total ;
    - valeurs : mediane robuste = moyenne des 3 valeurs centrales (une valeur par proprietaire, n >= 5), jamais la valeur d'une ferme ;
      chaque valeur (`now`, `before`, `target`) a son propre seuil de 5 ; `contributors` d'un indicateur nul sous 5 ;
+   - comptes publies (cellule de classe, `on_time_contributors`, `contributors` de chaque indicateur, `*_contributors` d'execution) arrondis au
+     multiple de 5 inferieur, jamais sous 5 ; `critical_missed_bp`, `grave_bp`, `grave_contributors` des 20 proprietaires de leur base ;
+   - **periodes closes figees** (`parcours_impact_freezes`) : une ferme qui entre n'est jamais ajoutee au passe ; si une ferme qui y a contribue
+     n'est plus consentante (retrait, refus de mesure, ferme detachee), toute la periode est masquee, definitivement ;
+   - suppression complementaire sur l'UNION des proprietaires distincts des enfants masques ;
    - **aucune somme absolue** dans `parcours_execution_stats` : seulement des taux en points de base au pas de 500 et des medianes, chacun
      avec son nombre de proprietaires (`on_time_contributors`, `share_contributors`, `late_contributors`), nuls sous 5.
 5. **Ecriture** : identifiants deterministes (UUID v5 de la cle), `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE ... IS DISTINCT FROM` :

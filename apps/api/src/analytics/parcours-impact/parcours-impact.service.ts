@@ -25,6 +25,13 @@ export interface RunSummary {
   failed_organisations: number;
 }
 
+interface Plan {
+  recompute: Set<string>;
+  withdraw: string[];
+  freeze: Array<{ period: string; farm_ids: string[] }>;
+  window: string[];
+}
+
 type ConsentingFarm = Awaited<ReturnType<typeof consentingFarms>>[number];
 
 const impactKey = (r: ImpactRow): string => ['impact', r.organisation_id, r.period, r.speculation, r.parcours ?? '', r.observance_class ?? ''].join('/');
@@ -47,8 +54,7 @@ export class ParcoursImpactService {
     @Optional() private readonly metrics?: MetricsService,
   ) {}
 
-  private async cellsOf(farms: ConsentingFarm[], now: Date): Promise<FarmCell[]> {
-    if (farms.length === 0) return [];
+  private async cellsOf(farms: ConsentingFarm[], now: Date): Promise<{ cells: FarmCell[]; periods: string[]; today: string }> {
     const zones = new Map<string, { today: string; tz: string }>();
     const todayOf = async (country: string) => {
       let z = zones.get(country);
@@ -59,14 +65,41 @@ export class ParcoursImpactService {
       }
       return z;
     };
-    const periods = lastQuarters((await todayOf(farms[0].country)).today, SNAPSHOT_QUARTERS);
+    const today = (await todayOf(farms[0].country)).today;
+    const periods = lastQuarters(today, SNAPSHOT_QUARTERS);
     const inputs = await loadFarmInputs(this.ds, this.params, farms, { from: yearBefore(quarterBounds(periods[0]).start), todayOf });
-    return inputs.flatMap((f) => computeFarmCells(f, periods));
+    return { cells: inputs.flatMap((f) => computeFarmCells(f, periods)), periods, today };
+  }
+
+  /**
+   * What to do with each period of the window (x-impact.org_frozen_periods): the current period is recomputed every night; a CLOSED period is
+   * computed once and then frozen (a farm that enters is never added to the past); when a farm that contributed to a frozen period is no longer
+   * consenting (withdrawal, farm detached or deleted, refusal of the measure), the whole period is masked, without recomputing on the owners left.
+   */
+  private async planOf(orgId: string, farms: ConsentingFarm[], cells: FarmCell[], periods: string[], today: string): Promise<Plan> {
+    const freezes: Array<{ period: string; farm_ids: string[]; withdrawn: boolean }> = await this.ds.query(
+      `SELECT period, farm_ids, withdrawn FROM parcours_impact_freezes WHERE organisation_id = $1`,
+      [orgId],
+    );
+    const known = new Map(freezes.map((f) => [f.period, f]));
+    const consenting = new Set(farms.map((f) => f.id));
+    const plan: Plan = { recompute: new Set(), withdraw: [], freeze: [], window: periods };
+    for (const p of periods) {
+      const frozen = known.get(p);
+      const closed = quarterBounds(p).end < today;
+      if (closed && frozen) {
+        if (frozen.withdrawn || frozen.farm_ids.some((id) => !consenting.has(id))) plan.withdraw.push(p);
+        continue;
+      }
+      plan.recompute.add(p);
+      if (closed) plan.freeze.push({ period: p, farm_ids: [...new Set(cells.filter((c) => c.period === p).map((c) => c.farm_id))].sort() });
+    }
+    return plan;
   }
 
   /** One full run for every Structure. Idempotent. A Structure that fails loses its rows (an old state could keep a withdrawn consent). */
   async run(now: Date = new Date()): Promise<RunSummary> {
-    const passAt = new Date();
+    const passAt: Date = (await this.ds.query(`SELECT clock_timestamp() AS t`))[0].t; // the database clock, not the process one
     const all = await consentingFarms(this.ds); // read now: the consent of the moment is the one that counts
     const byOrg = new Map<string, ConsentingFarm[]>();
     for (const f of all) byOrg.set(f.organisation_id, [...(byOrg.get(f.organisation_id) ?? []), f]);
@@ -75,10 +108,12 @@ export class ParcoursImpactService {
     await this.purgeOthers([...byOrg.keys()]);
     for (const [orgId, farms] of byOrg) {
       try {
-        const cells = await this.cellsOf(farms, now);
-        const impact = impactRows(cells);
-        const exec = executionRows(cells);
-        await this.persist(orgId, impact, exec, passAt);
+        const { cells, periods, today } = await this.cellsOf(farms, now);
+        const plan = await this.planOf(orgId, farms, cells, periods, today);
+        const computed = cells.filter((c) => plan.recompute.has(c.period));
+        const impact = impactRows(computed);
+        const exec = executionRows(computed);
+        await this.persist(orgId, impact, exec, plan, passAt);
         summary.impact_rows += impact.length;
         summary.execution_rows += exec.length;
         summary.masked_impact_rows += impact.filter((r) => r.masked).length;
@@ -97,17 +132,18 @@ export class ParcoursImpactService {
     for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats']) {
       await this.ds.query(`DELETE FROM ${t} WHERE organisation_id <> ALL($1::uuid[])`, [orgIds]);
     }
+    await this.ds.query(`DELETE FROM parcours_impact_freezes WHERE organisation_id <> ALL($1::uuid[])`, [orgIds]);
   }
 
   private async purgeOrg(orgId: string): Promise<void> {
-    for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats']) await this.ds.query(`DELETE FROM ${t} WHERE organisation_id = $1`, [orgId]);
+    for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats', 'parcours_impact_freezes']) await this.ds.query(`DELETE FROM ${t} WHERE organisation_id = $1`, [orgId]);
   }
 
   /**
    * Writes the state of one Structure. Serialised per Structure (advisory lock); a pass that started BEFORE the last change of these rows does not
    * overwrite it (its view of the consents is older than the one already written).
    */
-  private async persist(orgId: string, impact: ImpactRow[], exec: ExecutionRow[], passAt: Date): Promise<void> {
+  private async persist(orgId: string, impact: ImpactRow[], exec: ExecutionRow[], plan: Plan, passAt: Date): Promise<void> {
     await this.ds.transaction(async (m) => {
       await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`parcours-impact:${orgId}`]);
       const newer: Array<{ n: number }> = await m.query(
@@ -120,7 +156,8 @@ export class ParcoursImpactService {
         return;
       }
       const iIds = impact.map((r) => uuidV5(SNAPSHOT_NAMESPACE, impactKey(r)));
-      await m.query(`DELETE FROM parcours_impact_snapshots WHERE organisation_id = $1 AND id <> ALL($2::uuid[])`, [orgId, iIds]);
+      const recompute = [...plan.recompute];
+      await m.query(`DELETE FROM parcours_impact_snapshots WHERE organisation_id = $1 AND ((period = ANY($3::text[]) AND id <> ALL($2::uuid[])) OR period <> ALL($4::text[]))`, [orgId, iIds, recompute, plan.window]);
       for (const [i, r] of impact.entries()) {
         await m.query(
           `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, parcours, observance_class, masked, contributors, indicators, on_time_bp, on_time_contributors)
@@ -133,7 +170,7 @@ export class ParcoursImpactService {
         );
       }
       const eIds = exec.map((r) => uuidV5(SNAPSHOT_NAMESPACE, execKey(r)));
-      await m.query(`DELETE FROM parcours_execution_stats WHERE organisation_id = $1 AND id <> ALL($2::uuid[])`, [orgId, eIds]);
+      await m.query(`DELETE FROM parcours_execution_stats WHERE organisation_id = $1 AND ((period = ANY($3::text[]) AND id <> ALL($2::uuid[])) OR period <> ALL($4::text[]))`, [orgId, eIds, recompute, plan.window]);
       for (const [i, r] of exec.entries()) {
         await m.query(
           `INSERT INTO parcours_execution_stats (id, organisation_id, period, speculation, parcours, masked, contributors, stats)
@@ -144,6 +181,20 @@ export class ParcoursImpactService {
           [eIds[i], r.organisation_id, r.period, r.speculation, r.parcours, r.masked, r.contributors, r.stats === null ? null : JSON.stringify(r.stats)],
         );
       }
+      // A frozen period whose contributors are no longer all consenting: every cell and row of the period is emptied (masked), for good.
+      for (const p of plan.withdraw) {
+        await m.query(
+          `UPDATE parcours_impact_snapshots SET masked = true, contributors = NULL, indicators = NULL, on_time_bp = NULL, on_time_contributors = NULL, computed_at = now()
+            WHERE organisation_id = $1 AND period = $2 AND NOT masked`,
+          [orgId, p],
+        );
+        await m.query(`UPDATE parcours_execution_stats SET masked = true, contributors = NULL, stats = NULL, computed_at = now() WHERE organisation_id = $1 AND period = $2 AND NOT masked`, [orgId, p]);
+        await m.query(`UPDATE parcours_impact_freezes SET withdrawn = true WHERE organisation_id = $1 AND period = $2`, [orgId, p]);
+      }
+      for (const f of plan.freeze) {
+        await m.query(`INSERT INTO parcours_impact_freezes (organisation_id, period, farm_ids) VALUES ($1, $2, $3::uuid[]) ON CONFLICT (organisation_id, period) DO NOTHING`, [orgId, f.period, f.farm_ids]);
+      }
+      await m.query(`DELETE FROM parcours_impact_freezes WHERE organisation_id = $1 AND period <> ALL($2::text[])`, [orgId, plan.window]);
     });
   }
 }

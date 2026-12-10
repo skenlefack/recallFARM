@@ -3,6 +3,10 @@ import { K_MIN, maskedNodes, type MaskNode } from './masking';
 import { centralMean, mean, roundDivSigned, toStep } from './stats';
 
 const RATE_STEP_BP = 500;
+/** Rates that are shares of OWNERS (critical task missed, serious delay) are published only from this many owners: a share of few owners names them. */
+export const OWNER_SHARE_MIN = 20;
+/** Counts published next to a value or a class are rounded down to a multiple of 5 (never under 5): two nights then differ by a farm only at a step. */
+export const floor5 = (n: number): number => Math.floor(n / 5) * 5;
 import type { FarmCell, FarmIndicator } from './types';
 
 export const OBSERVANCE_CLASSES = ['faible', 'moyenne', 'forte'] as const;
@@ -52,10 +56,12 @@ export interface ExecutionStats {
   late_contributors: number | null;
   /** Distinct owners behind the shares below (at least 5). */
   share_contributors: number | null;
-  /** Share of owners with at least one critical task not done, bp in steps of 500. */
+  /** Share of owners with at least one critical task not done, bp in steps of 500 (null under OWNER_SHARE_MIN owners). */
   critical_missed_bp: number | null;
-  /** Share of owners with at least one serious delay (null when fewer than 5 owners have a valid policy). */
+  /** Share of owners with at least one serious delay (null under OWNER_SHARE_MIN owners with a valid policy). */
   grave_bp: number | null;
+  /** Owners whose tracking policy is valid (the base of grave_bp), rounded down to a multiple of 5; null under OWNER_SHARE_MIN. */
+  grave_contributors: number | null;
   /** Share of the occurrences adjusted by the farms, bp in steps of 500. */
   adjusted_bp: number | null;
   /** Share of each status among the occurrences, bp in steps of 500. */
@@ -158,7 +164,7 @@ export function aggregateIndicators(farms: readonly FarmCell[]): OutIndicator[] 
     const tol = head.tolerance_pct;
     out.push({
       ...base,
-      contributors: nowVals.length,
+      contributors: floor5(nowVals.length), // x-impact.org_counts: never the exact count of a value
       before: asValue(head.kind, before, currency),
       now: asValue(head.kind, now, currency),
       target: asValue(head.kind, target, currency),
@@ -178,7 +184,7 @@ function onTimeOf(farms: readonly FarmCell[]): { bp: number | null; contributors
   const ex = farms.map((f) => f.exec).filter((e): e is ExecutionMetrics => e !== null && denOf(e) > 0);
   if (ex.length < K_MIN) return { bp: null, contributors: null };
   const bp = share(ex.reduce((a, e) => a + e.by_status.realisee_dans_les_delais, 0), ex.reduce((a, e) => a + denOf(e), 0));
-  return { bp, contributors: ex.length };
+  return { bp, contributors: floor5(ex.length) };
 }
 
 /** `farms` are distinct owners (one cell each). Rates and medians only, each with its own number of contributing owners. */
@@ -196,10 +202,11 @@ export function aggregateExecution(farms: readonly FarmCell[]): ExecutionStats {
     on_time_bp: rate.bp,
     on_time_contributors: rate.contributors,
     late_mean_tenths: lateM,
-    late_contributors: lateM === null ? null : late.length,
-    share_contributors: shares ? ex.length : null,
-    critical_missed_bp: shares ? share(ex.filter((e) => e.critical_missed > 0).length, ex.length) : null,
-    grave_bp: graves.length >= K_MIN ? share(graves.filter((g) => g > 0).length, graves.length) : null,
+    late_contributors: lateM === null ? null : floor5(late.length),
+    share_contributors: shares ? floor5(ex.length) : null,
+    critical_missed_bp: shares && ex.length >= OWNER_SHARE_MIN ? share(ex.filter((e) => e.critical_missed > 0).length, ex.length) : null,
+    grave_bp: graves.length >= OWNER_SHARE_MIN ? share(graves.filter((g) => g > 0).length, graves.length) : null,
+    grave_contributors: graves.length >= OWNER_SHARE_MIN ? floor5(graves.length) : null,
     adjusted_bp: shares ? share(ex.reduce((a, e) => a + e.adjusted, 0), total) : null,
     by_status_bp: shares ? Object.fromEntries(Object.entries(by).map(([k, v]) => [k, share(v, total)])) : {},
   };
@@ -263,7 +270,7 @@ function groups(cells: readonly FarmCell[], withClasses: boolean): Group[] {
 }
 
 function maskOf(gs: readonly Group[]): Set<string> {
-  const nodes: MaskNode[] = gs.map((g) => ({ id: idOf(g), parent: g.parent, farms: g.farms.length }));
+  const nodes: MaskNode[] = gs.map((g) => ({ id: idOf(g), parent: g.parent, owners: new Set(g.farms.map((f) => f.owner_id)) }));
   return maskedNodes(nodes);
 }
 
@@ -278,7 +285,7 @@ export function impactRows(cells: readonly FarmCell[]): ImpactRow[] {
     const base = { organisation_id: g.organisation_id, period: g.period, speculation: g.speculation, parcours: g.parcours, observance_class: g.cls };
     if (masked.has(idOf(g))) return { ...base, masked: true, contributors: null, indicators: null, on_time_bp: null, on_time_contributors: null };
     const t = onTimeOf(g.farms);
-    return { ...base, masked: false, contributors: g.farms.length, indicators: aggregateIndicators(g.farms), on_time_bp: t.bp, on_time_contributors: t.bp === null ? null : t.contributors };
+    return { ...base, masked: false, contributors: g.cls === null ? g.farms.length : floor5(g.farms.length), indicators: aggregateIndicators(g.farms), on_time_bp: t.bp, on_time_contributors: t.bp === null ? null : t.contributors };
   });
 }
 

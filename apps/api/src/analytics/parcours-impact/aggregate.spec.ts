@@ -79,7 +79,7 @@ describe('F6 : each value is backed by its own contributors', () => {
     expect(r.masked).toBe(false);
     const rare = r.indicators!.find((i) => i.kpi === 'rare')!;
     expect(rare).toEqual({ kpi: 'rare', kind: 'nombre', direction: 'max', contributors: null, before: null, now: null, target: null, evolution: 'inconnu' });
-    expect(r.indicators!.find((i) => i.kpi === 'mortalite')!.contributors).toBe(6);
+    expect(r.indicators!.find((i) => i.kpi === 'mortalite')!.contributors).toBe(5); // 6 owners, published rounded down to a multiple of 5
   });
 
   it('the margin of a single farm is masked (Money kind)', () => {
@@ -149,7 +149,7 @@ describe('observance classes (P-10) and complementary suppression', () => {
     const cells = [...many(5, { exec: exec(9000) }), ...many(6, { exec: exec(6000) })];
     const rows = impactRows(cells);
     expect(row(rows, 'p1', 'forte')).toMatchObject({ masked: false, contributors: 5 });
-    expect(row(rows, 'p1', 'moyenne')).toMatchObject({ masked: false, contributors: 6 });
+    expect(row(rows, 'p1', 'moyenne')).toMatchObject({ masked: false, contributors: 5 }); // 6 owners, rounded down to 5
     expect(row(rows, 'p1', 'faible')).toMatchObject({ masked: true, contributors: null }); // an empty class is a masked row, never a missing one
     expect(row(rows, 'p1')).toMatchObject({ contributors: 11 });
   });
@@ -213,13 +213,13 @@ describe('execution stats (P-10) : rates and medians only', () => {
     expect(executionRows(many(4)).find((r) => r.parcours === 'p1')).toMatchObject({ masked: true, contributors: null, stats: null });
     const r = executionRows(many(5)).find((r) => r.parcours === 'p1')!;
     expect(r).toMatchObject({ masked: false, contributors: 5 });
-    expect(r.stats).toMatchObject({ on_time_bp: 9000, on_time_contributors: 5, share_contributors: 5, adjusted_bp: 0, critical_missed_bp: 0 });
+    expect(r.stats).toMatchObject({ on_time_bp: 9000, on_time_contributors: 5, share_contributors: 5, adjusted_bp: 0, critical_missed_bp: null });
     for (const k of ['total', 'by_status', 'critical_missed', 'grave', 'adjusted']) expect(Object.keys(r.stats!)).not.toContain(k);
     expect(r.stats!.by_status_bp.realisee_dans_les_delais).toBe(9000);
   });
 
   it('every rate is a multiple of 500 basis points', () => {
-    const cells = many(7, (i) => ({ exec: exec(1000 + i * 1300, { critical_missed: i % 3, adjusted: i * 3, grave: i % 2 }) }));
+    const cells = many(23, (i) => ({ exec: exec(1000 + i * 300, { critical_missed: i % 3, adjusted: i * 3, grave: i % 2 }) }));
     const s = aggregateExecution(cells);
     for (const v of [s.on_time_bp, s.critical_missed_bp, s.grave_bp, s.adjusted_bp, ...Object.values(s.by_status_bp)]) expect(v! % 500).toBe(0);
   });
@@ -231,7 +231,9 @@ describe('execution stats (P-10) : rates and medians only', () => {
 
   it('each statistic has its own threshold of 5 owners', () => {
     const cells = many(5, { exec: exec(9000, { late_mean_tenths: 15, adjusted: 10, critical_missed: 2, grave: 3 }) });
-    expect(aggregateExecution(cells)).toMatchObject({ late_mean_tenths: 15, late_contributors: 5, critical_missed_bp: 10000, grave_bp: 10000 });
+    expect(aggregateExecution(cells)).toMatchObject({ late_mean_tenths: 15, late_contributors: 5, critical_missed_bp: null, grave_bp: null, grave_contributors: null });
+    const twenty = aggregateExecution(many(20, { exec: exec(9000, { critical_missed: 2, grave: 3 }) }));
+    expect(twenty).toMatchObject({ critical_missed_bp: 10000, grave_bp: 10000, grave_contributors: 20, share_contributors: 20 });
     const few = aggregateExecution(cells.slice(0, 4));
     expect([few.late_mean_tenths, few.on_time_bp, few.on_time_contributors, few.critical_missed_bp, few.adjusted_bp, few.share_contributors]).toEqual([null, null, null, null, null, null]);
     expect(few.by_status_bp).toEqual({});
@@ -317,6 +319,61 @@ describe('grave delays without a policy', () => {
     expect(aggregateExecution(many(5, { exec: exec(9000, { grave: null }) })).grave_bp).toBeNull();
     expect(aggregateExecution([...many(4, { exec: exec(9000, { grave: null }) }), farm({ exec: exec(9000, { grave: 2 }) })]).grave_bp).toBeNull();
     expect(mergeFarmCells([farm({ exec: exec(9000, { grave: null }) }), farm({ exec: exec(9000, { grave: 3 }) })]).exec!.grave).toBe(3);
+  });
+});
+
+describe('2nd security review : N1, N2, R3 and the counts', () => {
+  it('N1 : the count of a class changes only by steps of 5 from one night to the next (6 then 7 owners publish 5 both nights)', () => {
+    const publish = (n: number) => row(impactRows([...many(n, { exec: exec(9000) }), ...many(5, { exec: exec(6000) })]), 'p1', 'forte')!;
+    expect(publish(6).contributors).toBe(5);
+    expect(publish(7).contributors).toBe(5);
+    expect(publish(9).contributors).toBe(5);
+    expect(publish(10).contributors).toBe(10);
+    for (const n of [5, 6, 7, 11, 14, 15, 23]) expect(publish(n).contributors! % 5).toBe(0);
+  });
+
+  it('N1 : the on-time contributors and the contributors of each indicator follow the same rule, and are never under 5', () => {
+    const r = row(impactRows(many(8, { exec: exec(9000) })), 'p1')!;
+    expect(r.contributors).toBe(8); // the enclosing row keeps its exact count (never served to a Structure)
+    expect(r.on_time_contributors).toBe(5);
+    expect(r.indicators![0].contributors).toBe(5);
+    expect(row(impactRows(many(8, { exec: exec(9000) })), 'p1', 'forte')!.on_time_contributors).toBe(5);
+  });
+
+  it('N2 : whichever class a new owner joins, the three class rows are always there (a masked pattern is the only difference)', () => {
+    const base = [...many(5, { exec: exec(9000) }), ...many(5, { exec: exec(6000) })];
+    for (const bp of [9000, 6000, 1000]) {
+      const rows = impactRows([...base, farm({ exec: exec(bp) })]);
+      expect(rows.filter((r) => r.parcours === 'p1' && r.observance_class !== null)).toHaveLength(3);
+    }
+  });
+
+  it('R3 : critical_missed_bp and grave_bp need 20 owners of their own base, grave_contributors too', () => {
+    const cells = (n: number, grave: number | null) => many(n, { exec: exec(9000, { critical_missed: 1, grave }) });
+    for (const n of [5, 12, 19]) {
+      const s = aggregateExecution(cells(n, 2));
+      expect([s.critical_missed_bp, s.grave_bp, s.grave_contributors]).toEqual([null, null, null]);
+      expect(s.share_contributors).toBe(Math.floor(n / 5) * 5);
+    }
+    expect(aggregateExecution(cells(20, 2))).toMatchObject({ critical_missed_bp: 10000, grave_bp: 10000, grave_contributors: 20 });
+    // 25 owners but only 12 with a valid policy: grave_bp has its own base
+    const mixed = aggregateExecution([...cells(12, 2), ...cells(13, null)]);
+    expect(mixed.critical_missed_bp).toBe(10000);
+    expect([mixed.grave_bp, mixed.grave_contributors]).toEqual([null, null]);
+  });
+
+  it('R3 : late_contributors is a multiple of 5', () => {
+    const s = aggregateExecution(many(8, { exec: exec(9000, { late_mean_tenths: 15 }) }));
+    expect(s.late_contributors).toBe(5);
+  });
+
+  it('owners shared by several parcours: the union, not the sum, is what the masked cells hide', () => {
+    // the same 3 owners follow p1 and p2 (each masked, 3 owners), p3 has 6 other owners: hiding p1 and p2 hides 3 owners, not 6
+    const shared = many(3);
+    const cells = [...shared.map((c) => ({ ...c, parcours: 'p1' })), ...shared.map((c) => ({ ...c, parcours: 'p2' })), ...many(6, { parcours: 'p3' })];
+    const rows = impactRows(cells);
+    expect(row(rows, null)).toMatchObject({ masked: false, contributors: 9 });
+    for (const p of ['p1', 'p2', 'p3']) expect(row(rows, p)!.masked).toBe(true); // p3 is masked too: 3 distinct owners hidden is under 5
   });
 });
 

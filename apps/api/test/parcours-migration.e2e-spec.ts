@@ -614,7 +614,8 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     const versionRows = await count('parcours_versions');
     const adjRows = await count('parcours_adjustments');
 
-    await ds.undoLastMigration({ transaction: 'each' }); // ParcoursImpactContributors (035, DI-PARC-02) first
+    await ds.undoLastMigration({ transaction: 'each' }); // ParcoursImpactFreezes (036) and ParcoursImpactContributors (035, DI-PARC-02) first
+    await ds.undoLastMigration({ transaction: 'each' });
     await ds.undoLastMigration({ transaction: 'each' });
     const last = (await ds.query(`SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1`))[0].name;
     expect(last).toBe('RetentionIndexes1761500000033');
@@ -630,7 +631,7 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     expect(await count(`${M.PARCOURS_BACKUP_SCHEMA}.parcours_adjustments`)).toBe(adjRows);
 
     const redone = await ds.runMigrations({ transaction: 'each' });
-    expect(redone.map((m: { name: string }) => m.name)).toEqual(['Parcours1761500000034', 'ParcoursImpactContributors1761500000035']);
+    expect(redone.map((m: { name: string }) => m.name)).toEqual(['Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursImpactFreezes1761500000036']);
     for (const t of M.PARCOURS_TABLES) expect(await exists('public', t)).toBe(true);
     expect((await one(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = $1`, [M.PARCOURS_BACKUP_SCHEMA])).n).toBe(0);
     expect(await count('parcours')).toBe(parcoursRows);
@@ -640,7 +641,8 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     // guards are back after the up
     await refused(`UPDATE parcours_versions SET content = '{"x":1}' WHERE id = $1`, [v], /immuable/);
     await refused(`DELETE FROM parcours_adjustments WHERE id = $1`, [adj], /ajout seul/);
-    // second cycle: a down that finds an older backup refuses and changes nothing (035 is undone first, it holds no backup)
+    // second cycle: a down that finds an older backup refuses and changes nothing (036 and 035 are undone first, they hold no 034 backup)
+    await ds.undoLastMigration({ transaction: 'each' });
     await ds.undoLastMigration({ transaction: 'each' });
     await db.query(`CREATE SCHEMA ${M.PARCOURS_BACKUP_SCHEMA}`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
