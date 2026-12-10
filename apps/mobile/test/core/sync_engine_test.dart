@@ -350,6 +350,30 @@ void main() {
     expect(api.count('GET', '/sync/pull'), 2);
   });
 
+  test('start(syncNow: false): resume, network regain and timer stay inert until startDeferred (cold start)', () async {
+    await setUpEngine(ok, online: false);
+    await engine.start(syncNow: false);
+    expect(engine.deferred, isTrue);
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 0, reason: 'no sync at start');
+    engine.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    conn.set(true); // network comes back while the loading screen is shown
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 0, reason: 'neither resume nor network regain syncs before the app is shown');
+    conn.set(false);
+    expect(engine.phase, SyncPhase.offline, reason: 'the offline phase is still tracked');
+    conn.set(true);
+
+    engine.startDeferred();
+    expect(engine.deferred, isFalse);
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 1, reason: 'the first cycle runs once the app is shown');
+    conn.set(false);
+    conn.set(true);
+    await engine.idle();
+    expect(api.count('GET', '/sync/pull'), 2, reason: 'then network regain syncs again as usual');
+  });
+
   test('disposed engine: sync is a no-op', () async {
     await setUpEngine(ok);
     engine.dispose();

@@ -131,9 +131,11 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   int _cyclePushed = 0;
   int _cyclePulled = 0;
 
-  /// Loads the sync state and starts listening. [syncNow] false: the first network cycle is left to the caller (the
-  /// app starts it once its first screen is shown, so that no network work competes with the cold start).
+  /// Loads the sync state and starts listening. [syncNow] false: the first network cycle is left to [startDeferred]
+  /// (called once the first screen of the app is shown, so that no network work competes with the cold start); until
+  /// then a return to the foreground, a network coming back or the periodic timer start no sync.
   Future<void> start({bool syncNow = true}) async {
+    _deferred = !syncNow;
     await versionGate.load(db); // before the first sync and the first frame of the app
     final last = await db.getKv(_kLastSync);
     if (last != null) lastSyncAt = DateTime.tryParse(last);
@@ -149,6 +151,17 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (syncNow) unawaited(sync());
   }
 
+  /// True between `start(syncNow: false)` and [startDeferred].
+  bool get deferred => _deferred;
+  bool _deferred = false;
+
+  /// Ends the startup deferral and runs the first cycle.
+  void startDeferred() {
+    if (_disposed) return;
+    _deferred = false;
+    unawaited(sync());
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -162,7 +175,9 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(AppConfig.syncPeriod, (_) => unawaited(sync()));
+    _timer = Timer.periodic(AppConfig.syncPeriod, (_) {
+      if (!_deferred) unawaited(sync());
+    });
   }
 
   @override
@@ -173,7 +188,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         usage.trackLater(AnalyticsEvent.appOpened, {'cold': false});
       }
       _startTimer();
-      unawaited(sync());
+      if (!_deferred) unawaited(sync());
     } else if (state == AppLifecycleState.paused) {
       _timer?.cancel();
       if (!_backgrounded) {
@@ -185,7 +200,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   void _onConnectivity() {
     final now = connectivity.osOnline;
-    if (now && !_wasOnline) unawaited(sync());
+    if (now && !_wasOnline && !_deferred) unawaited(sync());
     if (!now) {
       // MS-05: the update is still needed offline (shown by the pill and the banner).
       phase = versionGate.required ? SyncPhase.upgradeRequired : SyncPhase.offline;
