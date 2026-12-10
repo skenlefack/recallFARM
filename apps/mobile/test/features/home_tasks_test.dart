@@ -140,7 +140,7 @@ void main() {
         final router = await pumpRouted(
             t,
             Builder(builder: (c) => Scaffold(body: Center(child: TextButton(onPressed: () => showQuickEntrySheet(c), child: const Text('OPEN'))))),
-            Rig(),
+            Rig(speculations: const ['volaille', 'chien']),
             size: const Size(400, 1000));
         await t.tap(find.text('OPEN'));
         await t.pumpAndSettle();

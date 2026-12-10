@@ -80,7 +80,15 @@ class LivestockScreen extends ConsumerWidget {
           value: subjects,
           builder: (list) {
             if (list.isEmpty) {
-              return EmptyState(message: context.tr('livestock_empty'));
+              return EmptyState(
+                message: context.tr(hasBatch && hasDog
+                    ? 'livestock_empty'
+                    : hasBatch
+                        ? 'livestock_empty_batch'
+                        : hasDog
+                            ? 'livestock_empty_dog'
+                            : 'livestock_empty_none'),
+              );
             }
             final batches = list.whereType<Batch>().toList();
             final dogs = list.whereType<Dog>().toList();
