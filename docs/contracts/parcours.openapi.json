@@ -3489,15 +3489,40 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "required": [
-         "date"
-        ],
         "additionalProperties": false,
+        "oneOf": [
+         {
+          "required": [
+           "date"
+          ],
+          "not": {
+           "required": [
+            "revert"
+           ]
+          }
+         },
+         {
+          "required": [
+           "revert"
+          ],
+          "not": {
+           "required": [
+            "date"
+           ]
+          }
+         }
+        ],
         "properties": {
          "date": {
           "type": "string",
           "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+         },
+         "revert": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Id d une entree start_date du journal : apercu de son retour arriere (qui peut aussi fermer des fenetres)."
          },
          "at": {
           "type": "string",

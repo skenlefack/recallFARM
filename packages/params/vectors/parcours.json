@@ -7780,6 +7780,65 @@
    }
   },
   {
+   "name": "apercu d un retour arriere de la date (revert) : il ferme aussi des fenetres",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [
+    {
+     "id": "s",
+     "type": "start_date",
+     "date": "2026-03-03",
+     "at": "2026-03-01T08:00:00Z"
+    }
+   ],
+   "candidate": {
+    "revert": "s",
+    "at": "2026-03-04T08:00:00Z"
+   },
+   "expected": {
+    "ok": true,
+    "accepted": true,
+    "closing": [
+     {
+      "key": "t_daily#1",
+      "due_date_before": "2026-03-04",
+      "due_date_after": "2026-03-02",
+      "critical": false
+     },
+     {
+      "key": "t_daily#2",
+      "due_date_before": "2026-03-05",
+      "due_date_after": "2026-03-03",
+      "critical": false
+     }
+    ]
+   }
+  },
+  {
+   "name": "apercu d un retour arriere d une entree inconnue : refus revert_invalide",
+   "doc": "mini",
+   "ctx": {
+    "currency": "XAF",
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "candidate": {
+    "revert": "zz",
+    "at": "2026-03-04T08:00:00Z"
+   },
+   "expected": {
+    "ok": true,
+    "accepted": false,
+    "reason": "revert_invalide",
+    "closing": []
+   }
+  },
+  {
    "name": "P-14 apercu : apres une realisation, refus fige annonce",
    "doc": "mini",
    "ctx": {
