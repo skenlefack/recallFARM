@@ -5232,6 +5232,17 @@
       "type": "string",
       "description": "global:<code>@<v>[+org:<code>@<v>]"
      },
+     "resolution": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/OverlayResolution"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "SURCHARGE org seulement (null sinon), calculee a la lecture, jamais stockee ni editable."
+     },
      "upgrade": {
       "enum": [
        "nouveaux_lots",
@@ -5875,6 +5886,72 @@
      "has_attestation": {
       "type": "boolean",
       "description": "Une attestation active existe deja."
+     }
+    }
+   },
+   "OverlayResolution": {
+    "type": "object",
+    "required": [
+     "base_version_id",
+     "base_stamp",
+     "base_incompatible",
+     "content",
+     "stamp",
+     "rejected"
+    ],
+    "additionalProperties": false,
+    "description": "Decision de l'architecte (question de WEB-PARC-02) : le document STOCKE d'une surcharge ne contient QUE la surcharge (`base`, `param_locks`, elements ajoutes ou modifies) ; jamais une copie des parametres du parent (sinon le parent ne pourrait plus evoluer sous elle). Les bornes, defauts et elements du parent se LISENT ici : resolution du document global publie servi (le plus haut dans `base.version_range`) avec la surcharge (ENGINES.md §9.3), recalculee a chaque lecture et a chaque validation. L'editeur affiche `content` et montre les verrous `param_locks` contre les bornes du parent ; il n'ecrit que dans la surcharge.",
+    "properties": {
+     "base_version_id": {
+      "oneOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "base_stamp": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "base_incompatible": {
+      "type": "boolean"
+     },
+     "content": {
+      "$ref": "#/components/schemas/ParcoursDocument"
+     },
+     "stamp": {
+      "type": "string"
+     },
+     "rejected": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "property",
+        "reason"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "property": {
+         "type": "string"
+        },
+        "reason": {
+         "enum": [
+          "verrouillee",
+          "bornee",
+          "ajout_seulement",
+          "desserrement",
+          "inconnu"
+         ]
+        }
+       }
+      }
      }
     }
    },

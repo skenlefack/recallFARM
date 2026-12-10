@@ -232,3 +232,10 @@ test('R-WEB02-04 : libelles resolus dans les reponses, aucun libelle sur une cel
   const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
   assert.ok(V.errors(agg({ farms: null, masked: true, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
 });
+
+test('surcharge org : document stocke = surcharge seule, resolution calculee a la lecture', () => {
+  const r = F.components.schemas.OverlayResolution;
+  assert.match(r.description, /ne contient QUE la surcharge/);
+  assert.deepEqual(r.required, ['base_version_id', 'base_stamp', 'base_incompatible', 'content', 'stamp', 'rejected']);
+  assert.ok(F.components.schemas.ParcoursVersionView.properties.resolution);
+});

@@ -49,6 +49,7 @@ const schemas = {
     content: ref('ParcoursDocument'), content_hash: hash, author_id: { oneOf: [uuid, { type: 'null' }] }, editors: { type: 'array', items: uuid, description: 'Toute personne ayant ecrit cette version (import compris, SEC-PARC-10).' },
     markers: { type: 'integer', minimum: 0, description: 'Nombre de marques a_valider restantes.' },
     attestation: { oneOf: [ref('Attestation'), { type: 'null' }] }, stamp: { type: 'string', description: 'global:<code>@<v>[+org:<code>@<v>]' },
+    resolution: { oneOf: [ref('OverlayResolution'), { type: 'null' }], description: 'SURCHARGE org seulement (null sinon), calculee a la lecture, jamais stockee ni editable.' },
     upgrade: { enum: ['nouveaux_lots', 'proposee', 'imposee_sanitaire'] }, changelog: { type: ['string', 'null'], maxLength: 2000 },
     published_at: { oneOf: [instant, { type: 'null' }] }, archived_at: { oneOf: [instant, { type: 'null' }] }, created_at: instant,
     allowed_actions: { type: 'array', items: { enum: ACTIONS }, description: "Actions permises a l'appelant maintenant (aide a l'ecran ; le serveur revalide toujours)." } } },
@@ -91,6 +92,10 @@ const schemas = {
   AccountHit: { type: 'object', required: ['id', 'display_name', 'phone_masked', 'country'], additionalProperties: false, description: 'Resultat minimal de recherche de compte (R-WEB02-03).', properties: {
     id: uuid, display_name: { type: 'string', maxLength: 120 }, phone_masked: { type: ['string', 'null'], pattern: '^\\+\\d{1,3} [0-9•][ •]*•[ •]*\\d{2}$', description: 'Indicatif et deux derniers chiffres seulement (ex. +237 6•• •• •• 01).' }, country: { type: ['string', 'null'], pattern: '^[A-Z]{2}$' },
     has_attestation: { type: 'boolean', description: 'Une attestation active existe deja.' } } },
+  OverlayResolution: { type: 'object', required: ['base_version_id', 'base_stamp', 'base_incompatible', 'content', 'stamp', 'rejected'], additionalProperties: false,
+    description: "Decision de l'architecte (question de WEB-PARC-02) : le document STOCKE d'une surcharge ne contient QUE la surcharge (`base`, `param_locks`, elements ajoutes ou modifies) ; jamais une copie des parametres du parent (sinon le parent ne pourrait plus evoluer sous elle). Les bornes, defauts et elements du parent se LISENT ici : resolution du document global publie servi (le plus haut dans `base.version_range`) avec la surcharge (ENGINES.md §9.3), recalculee a chaque lecture et a chaque validation. L'editeur affiche `content` et montre les verrous `param_locks` contre les bornes du parent ; il n'ecrit que dans la surcharge.",
+    properties: { base_version_id: { oneOf: [uuid, { type: 'null' }] }, base_stamp: { type: ['string', 'null'] }, base_incompatible: { type: 'boolean' }, content: ref('ParcoursDocument'), stamp: { type: 'string' },
+      rejected: { type: 'array', items: { type: 'object', required: ['property', 'reason'], additionalProperties: false, properties: { property: { type: 'string' }, reason: { enum: ['verrouillee', 'bornee', 'ajout_seulement', 'desserrement', 'inconnu'] } } } } } },
   RevokeEffects: { type: 'object', required: ['fraud', 'versions_suspended', 'enrollments_affected', 'farms_affected', 'versions'], additionalProperties: false,
     description: 'Effets d un retrait (R-WEB02-02). Sans fraude : aucune version suspendue (les validations passees restent valables, SEC-PARC-07), compteurs a 0. Avec fraude : toutes les versions publiees ou archivees validees par cet expert sont suspendues et refusees au retour arriere (D-17 P-12) ; lots en cours qui les suivent.',
     properties: { fraud: { type: 'boolean' }, versions_suspended: { type: 'integer', minimum: 0 }, enrollments_affected: { type: 'integer', minimum: 0 }, farms_affected: { type: 'integer', minimum: 0 },
