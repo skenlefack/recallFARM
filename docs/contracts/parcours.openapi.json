@@ -7659,7 +7659,7 @@
        "string",
        "null"
       ],
-      "description": "Raison du moteur (ENGINES.md §9.4 : inconnu, non_ajustable, verrouille_structure, type, devise, hors_bornes, fige, jalon, doublon, limite, revert_invalide, id_invalide, type_inconnu)."
+      "description": "Raison du moteur (ENGINES.md §9.4 : inconnu, non_ajustable, verrouille_structure, type, devise, hors_bornes, fige, jalon, antidate, date_future, doublon, limite, revert_invalide, id_invalide, type_inconnu)."
      },
      "version_hash": {
       "type": "string",

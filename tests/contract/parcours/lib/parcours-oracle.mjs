@@ -448,7 +448,12 @@ export function firstRealisationAt(entries) {
   let best = null;
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!isObj(e) || e.state !== 'fait' || !isStr(e.id) || e.id.length === 0 || dayNumber(e.done_date) === null) continue;
-    const k = instantKey(e.at); if (k !== null && (best === null || k < best)) best = k;
+    // Contre-relecture du moteur Dart (2) : min(at, received_at) ; received_at est pose par le serveur (non forgeable) : une
+    // realisation datee dans le futur par le client ne retarde pas le figement de la date de demarrage.
+    const at = instantKey(e.at); if (at === null) continue;
+    const rc = instantKey(e.received_at);
+    const k = rc !== null && rc < at ? rc : at;
+    if (best === null || k < best) best = k;
   }
   return best;
 }
