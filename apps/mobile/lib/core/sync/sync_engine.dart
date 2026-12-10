@@ -131,8 +131,10 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   int _cyclePushed = 0;
   int _cyclePulled = 0;
 
-  Future<void> start() async {
-    await versionGate.load(db); // before the first sync and the first frame
+  /// Loads the sync state and starts listening. [syncNow] false: the first network cycle is left to the caller (the
+  /// app starts it once its first screen is shown, so that no network work competes with the cold start).
+  Future<void> start({bool syncNow = true}) async {
+    await versionGate.load(db); // before the first sync and the first frame of the app
     final last = await db.getKv(_kLastSync);
     if (last != null) lastSyncAt = DateTime.tryParse(last);
     pending = await db.pendingCount();
@@ -144,7 +146,7 @@ class SyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _dbSub = db.changes.where((t) => t == 'outbox').listen((_) => _refreshPending());
     usage.trackLater(AnalyticsEvent.appOpened, {'cold': true});
     _startTimer();
-    unawaited(sync());
+    if (syncNow) unawaited(sync());
   }
 
   @override

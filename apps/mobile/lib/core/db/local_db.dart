@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
+import '../startup/startup_trace.dart';
 import '../util/dates.dart';
 import '../util/temp_files.dart';
 import '../util/ids.dart';
@@ -163,9 +164,19 @@ class LocalDb {
   /// raw key on a fresh connection. Every open uses `singleInstance: false`:
   /// sqflite would otherwise hand back an already-open connection without
   /// checking the key.
-  static Future<LocalDb> open({FlutterSecureStorage? storage, String? path}) async {
+  ///
+  /// [secrets]: keystore snapshot read once at startup (`readSecureSnapshot`, one keystore round trip instead of one per
+  /// key). A key absent from it is still read directly before anything is concluded from its absence: a new database key
+  /// is only ever generated when the keystore itself says there is none.
+  static Future<LocalDb> open({FlutterSecureStorage? storage, String? path, Map<String, String>? secrets}) async {
     final secure = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
-    var key = await secure.read(key: _keyName);
+    Future<String?> readSecret(String name) async {
+      final snapshot = secrets;
+      if (snapshot != null && snapshot.containsKey(name)) return snapshot[name];
+      return StartupTrace.step('db_secure_read', () => secure.read(key: name));
+    }
+
+    var key = await readSecret(_keyName);
     if (key == null) {
       final rnd = Random.secure();
       key = base64Url.encode(List<int>.generate(32, (_) => rnd.nextInt(256)));
@@ -183,8 +194,8 @@ class LocalDb {
       return LocalDb._(db);
     }
 
-    if (await secure.read(key: marker) == 'raw') {
-      final db = await _openVerified(dbPath, raw);
+    if (await readSecret(marker) == 'raw') {
+      final db = await StartupTrace.step('db_sqlcipher_open', () => _openVerified(dbPath, raw));
       if (db != null) return LocalDb._(db);
       // Marker without a successful rekey (should not happen): treat as legacy.
       await secure.delete(key: marker);

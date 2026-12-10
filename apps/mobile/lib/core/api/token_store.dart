@@ -21,6 +21,14 @@ class TokenStore {
     _loaded = true;
   }
 
+  /// Takes the tokens from a keystore snapshot read once at startup (`readSecureSnapshot`): no further keystore read.
+  void preload(Map<String, String> secrets) {
+    if (_loaded) return;
+    _access = secrets[_kAccess];
+    _refresh = secrets[_kRefresh];
+    _loaded = true;
+  }
+
   String? get accessToken => _access;
   String? get refreshToken => _refresh;
   bool get hasSession => _refresh != null;
