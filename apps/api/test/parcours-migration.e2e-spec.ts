@@ -235,6 +235,20 @@ describe('MP04 requests: renvoyer, erasing markers, logical deletion, attestatio
     await refused(`UPDATE parcours_versions SET content = '{}' WHERE id = $1`, [all], /contenu .* immuable/);
     expect((await one(`SELECT rf_parcours_count_markers($1::jsonb) AS n, rf_parcours_strip_markers($1::jsonb) AS s`, [JSON.stringify(doc(true))])).n).toBe(2);
   });
+  it('M1: the signed envelope and the base stamp are written once at publication, then frozen; cleared on return to brouillon', async () => {
+    const v = await newVersion(await newParcours('org'), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET status = 'publie', signature = 's', published_at = now(), envelope = '{"code":"c","version":"1.0.0"}', base_stamp = 'global:x@2.0.0' WHERE id = $1`, [v]);
+    await refused(`UPDATE parcours_versions SET envelope = '{"code":"c","version":"9.9.9"}' WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await refused(`UPDATE parcours_versions SET base_stamp = 'global:x@3.0.0' WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await refused(`UPDATE parcours_versions SET envelope = NULL WHERE id = $1`, [v], /empreinte, signature et attestation/);
+    await db.query(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [v]);
+    expect((await one(`SELECT base_stamp FROM parcours_versions WHERE id = $1`, [v])).base_stamp).toBe('global:x@2.0.0');
+    await refused(`UPDATE parcours_versions SET envelope = '[]' WHERE id = $1`, [await newVersion(await newParcours(), '1.0.0')], /envelope/);
+    const w = await newVersion(await newParcours(), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET envelope = '{"a":1}', base_stamp = 'b' WHERE id = $1`, [w]);
+    await db.query(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [w]);
+    expect(await one(`SELECT envelope, base_stamp FROM parcours_versions WHERE id = $1`, [w])).toEqual({ envelope: null, base_stamp: null });
+  });
   it('R-MP04-03: attestation columns (display_consent, revoked_fraud, revoked_at, revoked_by) and the fraud CHECK', async () => {
     const ins = `INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on, status, revoked_reason, revoked_fraud, revoked_at, revoked_by, display_consent)
       VALUES ($1, $2, 'veterinaire', 'CM', 'plateforme', 'r', $3, now(), '2028-12-10', $4, $5, $6, $7, $8, true)`;

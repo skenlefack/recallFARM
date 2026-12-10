@@ -72,7 +72,7 @@ const SYNCED = `
  *  - Synchronised (03 section 0.1, client UUID v4, trigger rf_bump_sync_version): `parcours_enrollments`, `parcours_adjustments`,
  *    `parcours_task_logs`, `farm_baselines`.
  * Guards in the database (they hold for the application role too, which owns nothing and cannot disable a trigger):
- *  - SEC-PARC-13: a version that left `brouillon` keeps its content, identity, authorship; hash, signature and attestation are written
+ *  - SEC-PARC-13: a version that left `brouillon` keeps its content, identity, authorship; hash, signature, attestation, signed envelope and base_stamp are written
  *    once (NULL -> value) and never changed; the statuses follow the fixed machine of ADR-023 section 3; only a draft can be deleted.
  *  - SEC-PARC-29: `parcours_adjustments` and `parcours_transitions` refuse UPDATE, DELETE and TRUNCATE; the only erasure is
  *    rf_purge_parcours_adjustments(farm) (SECURITY DEFINER, farm already deleted: EF-CON-04), the application role has no DELETE right.
@@ -167,7 +167,7 @@ export class Parcours1761500000034 implements MigrationInterface {
         END IF;
         IF NEW.status = 'brouillon' THEN
           -- refuser / renvoyer (R-MP04-01): the draft is editable again, the marks of the review are cleared by the guard itself
-          NEW.content_hash := NULL; NEW.signature := NULL; NEW.attestation := NULL;
+          NEW.content_hash := NULL; NEW.signature := NULL; NEW.attestation := NULL; NEW.envelope := NULL; NEW.base_stamp := NULL;
           RETURN NEW;
         END IF;
         IF NEW.content IS DISTINCT FROM OLD.content
@@ -178,7 +178,9 @@ export class Parcours1761500000034 implements MigrationInterface {
         END IF;
         IF (OLD.content_hash IS NOT NULL AND NEW.content_hash IS DISTINCT FROM OLD.content_hash)
            OR (OLD.signature IS NOT NULL AND NEW.signature IS DISTINCT FROM OLD.signature)
-           OR (OLD.attestation IS NOT NULL AND NEW.attestation IS DISTINCT FROM OLD.attestation) THEN
+           OR (OLD.attestation IS NOT NULL AND NEW.attestation IS DISTINCT FROM OLD.attestation)
+           OR (OLD.envelope IS NOT NULL AND NEW.envelope IS DISTINCT FROM OLD.envelope)
+           OR (OLD.base_stamp IS NOT NULL AND NEW.base_stamp IS DISTINCT FROM OLD.base_stamp) THEN
           RAISE EXCEPTION 'parcours_versions : empreinte, signature et attestation d''une version % immuables', OLD.status USING ERRCODE = 'insufficient_privilege';
         END IF;
         RETURN NEW;
@@ -267,6 +269,8 @@ export class Parcours1761500000034 implements MigrationInterface {
       content_hash text CHECK (content_hash ~ '${HASH}'),
       signature text,
       attestation jsonb,
+      envelope jsonb CHECK (envelope IS NULL OR jsonb_typeof(envelope) = 'object'),
+      base_stamp text,
       upgrade text NOT NULL DEFAULT 'nouveaux_lots' CHECK (upgrade IN (${list(PARCOURS_UPGRADES)})),
       changelog text CHECK (char_length(changelog) <= 2000),
       source_version_id uuid REFERENCES parcours_versions(id),

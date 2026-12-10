@@ -52,6 +52,10 @@ export class ParcoursVersion {
   @Column('text', { nullable: true }) content_hash: string | null;
   @Column('text', { nullable: true }) signature: string | null;
   @Column('jsonb', { nullable: true }) attestation: Record<string, unknown> | null;
+  /** Complete signed envelope served to the farms, written once at publication (M1: a surcharge depends on the base resolved at that moment). */
+  @Column('jsonb', { nullable: true }) envelope: Record<string, unknown> | null;
+  /** Stamp of the base (global) version an org surcharge was resolved against at publication; written once. */
+  @Column('text', { nullable: true }) base_stamp: string | null;
   @Column('text', { default: 'nouveaux_lots' }) upgrade: ParcoursUpgrade;
   @Column('text', { nullable: true }) changelog: string | null;
   @Column('uuid', { nullable: true }) source_version_id: string | null;
