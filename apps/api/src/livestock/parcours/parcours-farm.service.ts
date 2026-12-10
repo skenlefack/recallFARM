@@ -332,7 +332,7 @@ export class ParcoursFarmService {
         utc_offset_minutes: offset,
         max_personal_tasks: policy.max_personal_tasks,
         max_backdate_days: MAX_BACKDATE_DAYS,
-      } as AdjustContext,
+      },
       journal,
     );
     if (!adj.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${adj.error})`);
@@ -358,7 +358,7 @@ export class ParcoursFarmService {
       const r = remapEntries(old.doc, d.doc, { start_date: enr.start_date, start_day: enr.start_day }, null, null, entries, iso(enr.switched_at as Date)!);
       if (!r.ok) return { entries, orphans: [] };
       // Contract update (main 3df98c6c): orphans are returned apart in `orphan_entries`; the rows keep them (append only).
-      const apart = (r as { orphan_entries?: unknown }).orphan_entries;
+      const apart = r.orphan_entries;
       const kept = (r.entries as Row[]).filter((e) => !Array.isArray(apart) || !apart.includes(e));
       return { entries: kept, orphans: r.orphans };
     } catch (e) {
@@ -496,7 +496,7 @@ export class ParcoursFarmService {
     const next = siblings.find((v) => v.id === versionId)!;
     const keepOverlay = st.overlay && resolvedDoc(next.content, st.overlay.content)?.base_incompatible === false ? st.overlay.id : null;
     const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
-    const replay = applyFarmAdjustments(target.doc, { currency: farm.currency, start_date: enr.start_date as string, start_day: enr.start_day as number, first_realisation_at: firstRealisationAt(st.entries), utc_offset_minutes: utcOffsetMinutes(st.tz, new Date()), max_personal_tasks: st.policy.max_personal_tasks, max_backdate_days: MAX_BACKDATE_DAYS } as AdjustContext, st.journal);
+    const replay = applyFarmAdjustments(target.doc, { currency: farm.currency, start_date: enr.start_date as string, start_day: enr.start_day as number, first_realisation_at: firstRealisationAt(st.entries), utc_offset_minutes: utcOffsetMinutes(st.tz, new Date()), max_personal_tasks: st.policy.max_personal_tasks, max_backdate_days: MAX_BACKDATE_DAYS }, st.journal);
     const rejected = replay.ok ? replay.rejected : [{ id: '*', reason: replay.error }];
     const sw = await this.hasSwitchColumns();
     await this.db.query(
@@ -569,7 +569,7 @@ export class ParcoursFarmService {
         max_personal_tasks: before.policy.max_personal_tasks,
         received_at: receivedAt.toISOString(),
         max_backdate_days: MAX_BACKDATE_DAYS,
-      } as AdjustContext,
+      },
       journal,
     );
     if (!after.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${after.error})`);
