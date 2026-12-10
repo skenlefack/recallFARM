@@ -1015,7 +1015,12 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    `start_date` (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
    `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible (`date_invalide`) et dans
    `[date metier de at, day0 + duration_days - 1]` (`report_hors_bornes`, point 10), et pour une critique dans sa fenetre
-   (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
+   (`critique`) ; `retire` (retrait d'une realisation erronee,
+   contre-relecture v2 point 6) : motif de la liste fermee (`motif_requis`), permis sur une critique ; toute entree `fait`
+   de la cle anterieure au dernier `retire` valide est ecartee (`realisation_retiree: true` sur l'occurrence) ; ce n'est
+   pas une annulation : l'occurrence redevient non faite et son statut est recalcule ; une realisation posterieure au
+   retrait compte. `first_realisation_at` compte encore une realisation retiree (prudence : la date reste figee).
+   Autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
    celle dont l'`id` est le plus grand (ordre des unites de code) : le resultat ne depend pas de l'ordre des lignes ni de
    la liste. Une entree invalide ne masque jamais une entree valide anterieure.
 6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,

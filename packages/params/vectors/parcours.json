@@ -3794,6 +3794,99 @@
    }
   },
   {
+   "name": "point 6 : realisation erronee d une tache critique retiree (motif) : redevient en cours, ce n est pas une annulation",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_crit#0",
+     "state": "retire",
+     "reason": "erreur_de_saisie",
+     "at": "2026-03-04T09:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [],
+    "by_key": {
+     "t_crit#0": {
+      "status": "en_cours",
+      "critical": true,
+      "realisation_retiree": true
+     }
+    }
+   }
+  },
+  {
+   "name": "point 6 : retrait sans motif ignore ; une realisation posterieure au retrait compte",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_crit#0",
+     "state": "retire",
+     "at": "2026-03-04T08:30:00Z"
+    },
+    {
+     "id": "e3",
+     "key": "t_crit#0",
+     "state": "retire",
+     "reason": "erreur_de_saisie",
+     "at": "2026-03-04T09:00:00Z"
+    },
+    {
+     "id": "e4",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T10:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [
+     {
+      "index": 1,
+      "reason": "motif_requis"
+     }
+    ],
+    "by_key": {
+     "t_crit#0": {
+      "status": "realisee_dans_les_delais",
+      "realisation_retiree": true
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {

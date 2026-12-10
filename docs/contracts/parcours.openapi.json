@@ -2929,6 +2929,7 @@
            "avis_veterinaire",
            "meteo",
            "deja_fait_ailleurs",
+           "erreur_de_saisie",
            "autre"
           ]
          }
@@ -6082,6 +6083,7 @@
          "avis_veterinaire",
          "meteo",
          "deja_fait_ailleurs",
+         "erreur_de_saisie",
          "autre"
         ]
        },
@@ -6359,8 +6361,10 @@
       "enum": [
        "fait",
        "annule",
-       "reporte"
-      ]
+       "reporte",
+       "retire"
+      ],
+      "description": "retire : retrait d une realisation erronee (motif obligatoire, ex. erreur_de_saisie), permis sur une tache critique, journalise ; ce n est pas une annulation : l occurrence redevient non faite (ENGINES.md §9.6, contre-relecture v2 point 6)."
      },
      "at": {
       "type": "string",
@@ -6387,6 +6391,7 @@
        "avis_veterinaire",
        "meteo",
        "deja_fait_ailleurs",
+       "erreur_de_saisie",
        "autre"
       ]
      },
@@ -6614,6 +6619,10 @@
      },
      "reportee": {
       "type": "boolean"
+     },
+     "realisation_retiree": {
+      "type": "boolean",
+      "description": "Une realisation anterieure a ete retiree (etat retire)."
      },
      "rattrapable": {
       "type": "boolean",

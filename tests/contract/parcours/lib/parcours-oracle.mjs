@@ -9,7 +9,7 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/;
 const MAX_SAFE = 9007199254740991;
 const STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', 'sans_objet'];
-const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre'];
+const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre'];
 const MAX_OCCURRENCES = 10000;
 
 // ---- Identifiant deterministe d'une ligne parcours_task_logs (x-task-log du contrat, B4) : UUID v5 RFC 4122 --------------
@@ -677,7 +677,7 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   occ.sort((x, y) => x.due - y.due || x.g - y.g);
 
   const byKey = new Map(occ.map((o) => [o.key, o]));
-  const ignored = []; const orphans = []; const latest = new Map();
+  const ignored = []; const orphans = []; const latest = new Map(); const valids = new Map(); const retired = new Map();
   (Array.isArray(entries) ? entries : []).forEach((en, i) => {
     const ig = (reason) => ignored.push({ index: i, reason });
     if (!isObj(en) || !isStr(en.key)) return ig('cle_invalide');
@@ -693,6 +693,13 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       if (d > da) return ig('date_future');
       if (da - d > maxBack) return ig('antidate');
       if (d < b.s) return ig('avant_demarrage');
+    } else if (en.state === 'retire') {
+      // Contre-relecture v2 point 6 : retrait d'une realisation erronee (motif obligatoire), permis sur une critique ; ne
+      // vaut PAS annulation : l'occurrence redevient « non faite » et son statut est recalcule.
+      if (!REASONS.includes(en.reason)) return ig('motif_requis');
+      const r0 = retired.get(en.key);
+      if (r0 === undefined || at > r0) retired.set(en.key, at);
+      return;
     } else if (en.state === 'annule' || en.state === 'reporte') {
       if (!REASONS.includes(en.reason)) return ig('motif_requis');
       if (en.state === 'annule' && o.critical) return ig('critique');
@@ -704,16 +711,27 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
         if (o.critical && (nd < o.ws || nd > o.we)) return ig('critique');
       }
     } else return ig('etat_invalide');
-    const prev = latest.get(en.key);
-    // B4 : seule une entree VALIDE compte ; a egalite de at, le plus grand id (ordre des unites de code) : independant
-    // de l'ordre des lignes parcours_task_logs.
-    if (!prev || at > prev.at || (at === prev.at && en.id > prev.en.id)) latest.set(en.key, { at, en });
+    if (!valids.has(en.key)) valids.set(en.key, []);
+    valids.get(en.key).push({ at, en });
   });
+  // B4 : seule une entree VALIDE compte ; a egalite de at, le plus grand id (ordre des unites de code) : independant de
+  // l'ordre des lignes. Point 6 : une realisation `fait` anterieure au dernier `retire` de la cle ne compte plus.
+  const voided = new Set();
+  for (const [key, list] of valids) {
+    const rt = retired.get(key);
+    let best = null;
+    for (const v of list) {
+      if (rt !== undefined && v.en.state === 'fait' && v.at < rt) { voided.add(key); continue; }
+      if (!best || v.at > best.at || (v.at === best.at && v.en.id > best.en.id)) best = v;
+    }
+    if (best) latest.set(key, best);
+  }
 
   const out = occ.map((o) => {
     const r = { key: o.key, code: o.code, n: o.n, kind: o.kind, day: o.day, due_date: dateOf(o.due), window_start: dateOf(o.ws), window_end: dateOf(o.we),
       phase: o.phase, critical: o.critical, category: o.category, reminder: o.reminder, ajuste: o.ajuste };
     const en = latest.get(o.key)?.en;
+    if (voided.has(o.key)) r.realisation_retiree = true;
     if (en?.state === 'fait') {
       const snap = isObj(en.window_snapshot) && dayNumber(en.window_snapshot.start) !== null && dayNumber(en.window_snapshot.end) !== null ? en.window_snapshot : null;
       const ws = snap ? dayNumber(snap.start) : o.ws; const we = snap ? dayNumber(snap.end) : o.we; const d = dayNumber(en.done_date);

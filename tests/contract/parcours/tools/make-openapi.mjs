@@ -27,7 +27,7 @@ const op = (id, summary, o) => ({ operationId: id, summary, security: [{ bearer:
 const STATUSES = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 const ACTIONS = ['soumettre', 'valider', 'refuser', 'renvoyer', 'publier', 'archiver', 'suspendre', 'lever_suspension', 'retour_arriere'];
 const TASK_STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', 'sans_objet'];
-const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre'];
+const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre'];
 
 const schemas = {
   Error: { type: 'object', required: ['error'], properties: { error: { type: 'object', required: ['code', 'message'], additionalProperties: false, properties: {
@@ -122,7 +122,7 @@ const schemas = {
     version_hash: hash, sync_version: { type: 'integer' } } },
   TaskEntryDto: { type: 'object', required: ['id', 'key', 'state', 'at'], additionalProperties: false, description: 'Realisation, annulation ou report d une occurrence (cle stable). Entree IMMUABLE identifiee par `id` (UUID v4 du client) : POST idempotent sur id ; un meme id au contenu different -> 409 PARC-ENTREE-CONFLIT. Le serveur la range dans la ligne parcours_task_logs du jour `log_date` (x-task-log) ; aucune entree n est jamais remplacee ni supprimee : le moteur choisit l entree VALIDE au plus grand `at` (ENGINES.md §9.6 regle 5), donc une saisie invalide posterieure n efface jamais une realisation (B4).', properties: {
     id: { ...uuid, description: 'Identifiant de l entree, cree par le client.' },
-    key: { type: 'string', pattern: '^[a-z0-9_]{1,50}#[0-9]{1,5}$' }, state: { enum: ['fait', 'annule', 'reporte'] }, at: instant, done_date: date, new_date: date,
+    key: { type: 'string', pattern: '^[a-z0-9_]{1,50}#[0-9]{1,5}$' }, state: { enum: ['fait', 'annule', 'reporte', 'retire'], description: 'retire : retrait d une realisation erronee (motif obligatoire, ex. erreur_de_saisie), permis sur une tache critique, journalise ; ce n est pas une annulation : l occurrence redevient non faite (ENGINES.md §9.6, contre-relecture v2 point 6).' }, at: instant, done_date: date, new_date: date,
     reason: { enum: REASONS }, note: { type: 'string', maxLength: 280, description: 'Texte brut, jamais montre a une Structure (SEC-PARC-43).' },
     value: { oneOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string', maxLength: 280 }] }, link: { type: 'object', required: ['kind', 'id'], additionalProperties: false, properties: { kind: { enum: ['daily_log', 'health_event', 'weighing', 'stock_movement'] }, id: uuid } },
     proof_ref: { type: 'string', maxLength: 200, description: 'Reference d une photo de preuve (facultative) : compressee a 300 Ko au plus sur le telephone, envoyee au retour du reseau (jamais bloquante pour la saisie), conservee 2 ans puis purgee (D-17 P-13 ; x-media).' },
@@ -135,7 +135,7 @@ const schemas = {
   TaskOccurrence: { type: 'object', required: ['key', 'code', 'kind', 'day', 'due_date', 'window_start', 'window_end', 'status', 'critical', 'ajuste'], properties: {
     key: { type: 'string' }, code: { type: 'string' }, n: { type: 'integer' }, kind: { enum: ['tache', 'soin', 'perso'] }, day: { type: 'integer' }, due_date: date, window_start: date, window_end: date,
     phase: { type: ['string', 'null'] }, critical: { type: 'boolean' }, category: { type: 'string' }, reminder: { enum: ['aucun', 'app', 'externe', 'protocole'] }, ajuste: { type: 'boolean' },
-    status: { enum: TASK_STATUSES }, reason: { type: 'string' }, done_date: date, ecart_jours: { type: 'integer' }, trop_tard: { type: 'boolean' }, reportee: { type: 'boolean' }, rattrapable: { type: 'boolean', description: 'non_realisee seulement : vrai tant que today <= fin de fenetre + late_limit_days (sans limite : fin du parcours) (ENGINES.md §9.6, D-17 P-13).' } } },
+    status: { enum: TASK_STATUSES }, reason: { type: 'string' }, done_date: date, ecart_jours: { type: 'integer' }, trop_tard: { type: 'boolean' }, reportee: { type: 'boolean' }, realisation_retiree: { type: 'boolean', description: 'Une realisation anterieure a ete retiree (etat retire).' }, rattrapable: { type: 'boolean', description: 'non_realisee seulement : vrai tant que today <= fin de fenetre + late_limit_days (sans limite : fin du parcours) (ENGINES.md §9.6, D-17 P-13).' } } },
   TasksView: { type: 'object', required: ['day0_date', 'occurrences', 'ignored_entries', 'orphans'], additionalProperties: false, properties: { day0_date: date, occurrences: { type: 'array', items: ref('TaskOccurrence') }, ignored_entries: { type: 'array', items: { type: 'object' } }, orphans: { type: 'array', items: { type: 'string' } } } },
   ExecutionReport: { type: 'object', required: ['total', 'by_status', 'on_time_bp', 'late_mean_tenths', 'critical_missed', 'grave', 'adjusted'], properties: {
     total: { type: 'integer' }, by_status: { type: 'object', required: TASK_STATUSES, additionalProperties: false, properties: Object.fromEntries(TASK_STATUSES.map((s) => [s, { type: 'integer' }])) },
