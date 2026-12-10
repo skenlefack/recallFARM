@@ -268,3 +268,14 @@ test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si
   assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: 3, on_time_bp: null }), S('OrgImpactView')), []);
   assert.match(F['x-labels'].contributors, /F6/);
 });
+
+test('ME-PARC-02 : pas des parametres ajustables (step entier, unite mineure pour un montant, defaut 1)', () => {
+  const st = PS.$defs.param.properties.step;
+  assert.equal(st.type, 'integer');
+  assert.equal(st.minimum, 1);
+  assert.equal(st.default, 1);
+  assert.match(F['x-display'].param_step, /unite mineure/);
+  const ex = readJson('packages/params/examples/parcours.poulet_chair_45j.json');
+  assert.equal(ex.params.find((p) => p.code === 'prix_aliment_kg').step, 25);
+  assert.equal(ex.params.find((p) => p.code === 'poids_vente_cible_kg').step, 100, 'decimal : 0,1 kg = 100 milliemes');
+});
