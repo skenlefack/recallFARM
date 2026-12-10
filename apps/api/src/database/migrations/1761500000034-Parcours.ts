@@ -112,6 +112,8 @@ export class Parcours1761500000034 implements MigrationInterface {
     await q.query(`DROP FUNCTION IF EXISTS rf_purge_parcours_adjustments(uuid)`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_journal_guard()`);
     await q.query(`DROP FUNCTION IF EXISTS rf_parcours_version_guard()`);
+    await q.query(`DROP FUNCTION IF EXISTS rf_parcours_strip_markers(jsonb)`);
+    await q.query(`DROP FUNCTION IF EXISTS rf_parcours_count_markers(jsonb)`);
     await q.query(`DROP SCHEMA IF EXISTS ${PARCOURS_BACKUP_SCHEMA} CASCADE`); // a stale copy of an earlier cycle (the live tables are the truth)
     await q.query(`CREATE SCHEMA ${PARCOURS_BACKUP_SCHEMA}`);
     for (const [t, name] of OUTSIDE_FKS) await q.query(`ALTER TABLE ${t} DROP CONSTRAINT IF EXISTS ${name}`);
@@ -119,6 +121,20 @@ export class Parcours1761500000034 implements MigrationInterface {
   }
 
   private async functions(q: QueryRunner): Promise<void> {
+    // R-MP04-02: the markers `a_valider` (provenance flags set by the server, SEC-PARC-23) are the only thing an expert may erase while validating.
+    // strip = the document without any `a_valider` key (at any depth, inside lists too); count = how many there are.
+    await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_strip_markers(j jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+      SELECT CASE jsonb_typeof(j)
+        WHEN 'object' THEN COALESCE((SELECT jsonb_object_agg(e.key, rf_parcours_strip_markers(e.value)) FROM jsonb_each(j) e WHERE e.key <> 'a_valider'), '{}'::jsonb)
+        WHEN 'array' THEN COALESCE((SELECT jsonb_agg(rf_parcours_strip_markers(e.value) ORDER BY e.ord) FROM jsonb_array_elements(j) WITH ORDINALITY e(value, ord)), '[]'::jsonb)
+        ELSE j END
+      $$`);
+    await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_count_markers(j jsonb) RETURNS integer LANGUAGE sql IMMUTABLE AS $$
+      SELECT CASE jsonb_typeof(j)
+        WHEN 'object' THEN (SELECT COALESCE(sum((CASE WHEN e.key = 'a_valider' THEN 1 ELSE 0 END) + rf_parcours_count_markers(e.value)), 0)::int FROM jsonb_each(j) e)
+        WHEN 'array' THEN (SELECT COALESCE(sum(rf_parcours_count_markers(e)), 0)::int FROM jsonb_array_elements(j) e)
+        ELSE 0 END
+      $$`);
     // SEC-PARC-13. SQLSTATE 42501 (insufficient_privilege) like audit_log: the services map it, a test reads the message.
     await q.query(`CREATE OR REPLACE FUNCTION rf_parcours_version_guard() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN
@@ -128,6 +144,9 @@ export class Parcours1761500000034 implements MigrationInterface {
           END IF;
           RETURN OLD;
         END IF;
+        IF OLD.deleted_at IS NOT NULL AND (NEW.deleted_at IS NULL OR NEW.status IS DISTINCT FROM OLD.status) THEN
+          RAISE EXCEPTION 'parcours_versions : un brouillon supprime ne revient pas' USING ERRCODE = 'insufficient_privilege';
+        END IF;
         IF OLD.status = 'brouillon' THEN
           IF NEW.status NOT IN ('brouillon', 'en_revision') THEN
             RAISE EXCEPTION 'parcours_versions : transition % -> % refusee', OLD.status, NEW.status USING ERRCODE = 'insufficient_privilege';
@@ -136,19 +155,25 @@ export class Parcours1761500000034 implements MigrationInterface {
         END IF;
         IF NOT ((OLD.status = NEW.status)
              OR (OLD.status = 'en_revision' AND NEW.status IN ('valide', 'brouillon'))
+             OR (OLD.status = 'valide' AND NEW.status = 'brouillon')
              OR (OLD.status = 'valide' AND NEW.status = 'publie')
              OR (OLD.status = 'publie' AND NEW.status = 'archive')
              OR (OLD.status = 'archive' AND NEW.status = 'publie')) THEN
           RAISE EXCEPTION 'parcours_versions : transition % -> % refusee', OLD.status, NEW.status USING ERRCODE = 'insufficient_privilege';
         END IF;
         IF NEW.id IS DISTINCT FROM OLD.id OR NEW.parcours_id IS DISTINCT FROM OLD.parcours_id OR NEW.version IS DISTINCT FROM OLD.version
-           OR NEW.author_id IS DISTINCT FROM OLD.author_id OR NEW.editors IS DISTINCT FROM OLD.editors THEN
+           OR NEW.author_id IS DISTINCT FROM OLD.author_id OR NEW.editors IS DISTINCT FROM OLD.editors OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
           RAISE EXCEPTION 'parcours_versions : identite et auteurs d''une version % immuables', OLD.status USING ERRCODE = 'insufficient_privilege';
         END IF;
-        IF OLD.status = 'en_revision' AND NEW.status = 'brouillon' THEN
-          RETURN NEW; -- refuser / renvoyer : the draft is editable again, the marks of the review (hash, signature, attestation) may be cleared
+        IF NEW.status = 'brouillon' THEN
+          -- refuser / renvoyer (R-MP04-01): the draft is editable again, the marks of the review are cleared by the guard itself
+          NEW.content_hash := NULL; NEW.signature := NULL; NEW.attestation := NULL;
+          RETURN NEW;
         END IF;
-        IF NEW.content IS DISTINCT FROM OLD.content THEN
+        IF NEW.content IS DISTINCT FROM OLD.content
+           AND NOT (OLD.status = 'en_revision' AND NEW.status = 'valide'
+                    AND rf_parcours_strip_markers(NEW.content) = rf_parcours_strip_markers(OLD.content)
+                    AND rf_parcours_count_markers(NEW.content) <= rf_parcours_count_markers(OLD.content)) THEN
           RAISE EXCEPTION 'parcours_versions : contenu d''une version % immuable', OLD.status USING ERRCODE = 'insufficient_privilege';
         END IF;
         IF (OLD.content_hash IS NOT NULL AND NEW.content_hash IS DISTINCT FROM OLD.content_hash)
@@ -250,14 +275,17 @@ export class Parcours1761500000034 implements MigrationInterface {
       published_at timestamptz,
       published_by uuid,
       archived_at timestamptz,
+      deleted_at timestamptz,
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT parcours_versions_deleted_chk CHECK (deleted_at IS NULL OR status = 'brouillon'),
       CONSTRAINT parcours_versions_unique_version UNIQUE (parcours_id, version),
       CONSTRAINT parcours_versions_signed_chk CHECK (status NOT IN ('publie', 'archive') OR (content_hash IS NOT NULL AND attestation IS NOT NULL)),
       CONSTRAINT parcours_versions_published_chk CHECK (status <> 'publie' OR published_at IS NOT NULL)
     )`);
     await q.query(`CREATE UNIQUE INDEX parcours_versions_one_published_uq ON parcours_versions (parcours_id) WHERE status = 'publie'`);
     await q.query(`CREATE INDEX parcours_versions_status_idx ON parcours_versions (status, parcours_id) WHERE status IN ('en_revision', 'valide')`);
+    await q.query(`CREATE INDEX parcours_versions_live_idx ON parcours_versions (parcours_id, status) WHERE deleted_at IS NULL`);
     await q.query(`CREATE INDEX parcours_versions_source_idx ON parcours_versions (source_version_id) WHERE source_version_id IS NOT NULL`);
 
     await q.query(`CREATE TABLE parcours_transitions (
@@ -293,11 +321,16 @@ export class Parcours1761500000034 implements MigrationInterface {
       expires_on date NOT NULL,
       status text NOT NULL DEFAULT 'active' CHECK (status IN (${list(ATTESTATION_STATUSES)})),
       revoked_reason text,
+      display_consent boolean NOT NULL DEFAULT false,
+      revoked_fraud boolean NOT NULL DEFAULT false,
+      revoked_at timestamptz,
+      revoked_by uuid,
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now(),
       CONSTRAINT expert_attestations_other_verifier_chk CHECK (verified_by <> user_id),
       CONSTRAINT expert_attestations_scope_chk CHECK ((scope = 'plateforme' AND organisation_id IS NULL) OR (scope = 'organisation' AND organisation_id IS NOT NULL)),
-      CONSTRAINT expert_attestations_revoked_chk CHECK (status <> 'retiree' OR revoked_reason IS NOT NULL)
+      CONSTRAINT expert_attestations_revoked_chk CHECK (status <> 'retiree' OR revoked_reason IS NOT NULL),
+      CONSTRAINT expert_attestations_fraud_chk CHECK (NOT revoked_fraud OR (status = 'retiree' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL))
     )`);
     await q.query(`CREATE INDEX expert_attestations_user_idx ON expert_attestations (user_id, status)`);
     await q.query(`CREATE INDEX expert_attestations_expiry_idx ON expert_attestations (expires_on) WHERE status = 'active'`);
@@ -365,6 +398,10 @@ export class Parcours1761500000034 implements MigrationInterface {
       parent_enrollment_id uuid REFERENCES parcours_enrollments(id),
       upgrade_offer jsonb,
       first_realisation_at timestamptz,
+      switched_from_version_id uuid REFERENCES parcours_versions(id),
+      switched_from_org_version_id uuid REFERENCES parcours_versions(id),
+      switched_at timestamptz,
+      kpi_finals jsonb CHECK (kpi_finals IS NULL OR jsonb_typeof(kpi_finals) = 'object'),
       CONSTRAINT parcours_enrollments_closed_chk CHECK (status = 'en_cours' OR closed_on IS NOT NULL)
     )`);
     await q.query(`CREATE INDEX parcours_enrollments_farm_sync_idx ON parcours_enrollments (farm_id, sync_version)`);

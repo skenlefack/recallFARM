@@ -60,6 +60,8 @@ export class ParcoursVersion {
   @Column('timestamptz', { nullable: true }) published_at: Date | null;
   @Column('uuid', { nullable: true }) published_by: string | null;
   @Column('timestamptz', { nullable: true }) archived_at: Date | null;
+  /** Logical deletion of a draft only (trigger: never reset, never on a version that left `brouillon`). */
+  @Column('timestamptz', { nullable: true }) deleted_at: Date | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
 }
@@ -112,6 +114,11 @@ export class ExpertAttestation {
   @Column('date') expires_on: string;
   @Column('text', { default: 'active' }) status: AttestationStatus;
   @Column('text', { nullable: true }) revoked_reason: string | null;
+  /** The expert agrees that the name and quality are shown to farms. */
+  @Column('boolean', { default: false }) display_consent: boolean;
+  @Column('boolean', { default: false }) revoked_fraud: boolean;
+  @Column('timestamptz', { nullable: true }) revoked_at: Date | null;
+  @Column('uuid', { nullable: true }) revoked_by: string | null;
   @CreateDateColumn({ type: 'timestamptz' }) created_at: Date;
   @UpdateDateColumn({ type: 'timestamptz' }) updated_at: Date;
 }
@@ -163,6 +170,11 @@ export class ParcoursEnrollment extends SyncedEntity {
   @Column('uuid', { nullable: true }) parent_enrollment_id: string | null;
   @Column('jsonb', { nullable: true }) upgrade_offer: Record<string, unknown> | null;
   @Column('timestamptz', { nullable: true }) first_realisation_at: Date | null;
+  @Column('uuid', { nullable: true }) switched_from_version_id: string | null;
+  @Column('uuid', { nullable: true }) switched_from_org_version_id: string | null;
+  @Column('timestamptz', { nullable: true }) switched_at: Date | null;
+  /** Final value of each indicator, written at closure (code -> value). */
+  @Column('jsonb', { nullable: true }) kpi_finals: Record<string, number | null> | null;
 }
 
 /** Append-only journal of the changes a farm makes to its plan (SEC-PARC-29): UPDATE, DELETE and TRUNCATE are refused by trigger. */
@@ -181,7 +193,7 @@ export class ParcoursAdjustment extends SyncedEntity {
   @Column('text', { nullable: true }) version_hash: string | null;
 }
 
-/** One row per enrollment and business day; `entries` is keyed by the stable key of the occurrence (merged by key at synchronisation). */
+/** One row per enrollment and business day; `entries` is `{entry id (UUID v4 of the client): entry}`; entries are immutable and merged by UNION of ids at synchronisation (B4, trigger). */
 @Entity('parcours_task_logs')
 export class ParcoursTaskLog extends SyncedEntity {
   @Column('uuid') farm_id: string;

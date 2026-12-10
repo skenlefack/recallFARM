@@ -201,6 +201,72 @@ describe('SEC-PARC-13: immutability of a version, in the database', () => {
   });
 });
 
+describe('MP04 requests: renvoyer, erasing markers, logical deletion, attestation and switch columns', () => {
+  const doc = (marks: boolean) => ({
+    ...(marks ? { a_valider: true } : {}), tasks: [{ code: 'x', ...(marks ? { a_valider: true } : {}), title: 'T' }, { code: 'y', title: 'U' }],
+  });
+  it('R-MP04-01: renvoyer (valide -> brouillon) is allowed and clears hash, signature and attestation; publie stays closed', async () => {
+    const v = await newVersion(await newParcours(), '1.0.0', 'valide');
+    await db.query(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [v]);
+    const r = await one(`SELECT status, content_hash, signature, attestation FROM parcours_versions WHERE id = $1`, [v]);
+    expect(r).toEqual({ status: 'brouillon', content_hash: null, signature: null, attestation: null });
+    await db.query(`UPDATE parcours_versions SET content = '{"edited":1}' WHERE id = $1`, [v]);
+    const p = await newVersion(await newParcours(), '1.0.0', 'publie');
+    await refused(`UPDATE parcours_versions SET status = 'brouillon' WHERE id = $1`, [p], /transition publie -> brouillon/);
+  });
+  it('R-MP04-02: en_revision -> valide may erase markers (all or some) and nothing else', async () => {
+    const mk = async () => {
+      const v = await newVersion(await newParcours(), '1.0.0', 'en_revision', doc(true));
+      return v;
+    };
+    const validate = (id: string, content: object) =>
+      db.query(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`, [id, JSON.stringify(content), HASH]);
+    const all = await mk();
+    await validate(all, { tasks: [{ code: 'x', title: 'T' }, { code: 'y', title: 'U' }] });
+    const some = await mk();
+    await validate(some, { a_valider: true, tasks: [{ code: 'x', title: 'T' }, { code: 'y', title: 'U' }] });
+    const edited = await mk();
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [edited, JSON.stringify({ tasks: [{ code: 'x', title: 'CHANGE' }, { code: 'y', title: 'U' }] }), HASH], /contenu .* immuable/);
+    const added = await newVersion(await newParcours(), '1.0.0', 'en_revision', doc(false));
+    await refused(`UPDATE parcours_versions SET status = 'valide', content = $2, content_hash = $3, attestation = '{}' WHERE id = $1`,
+      [added, JSON.stringify(doc(true)), HASH], /contenu .* immuable/);
+    // once validated the content is frozen, markers included
+    await refused(`UPDATE parcours_versions SET content = '{}' WHERE id = $1`, [all], /contenu .* immuable/);
+    expect((await one(`SELECT rf_parcours_count_markers($1::jsonb) AS n, rf_parcours_strip_markers($1::jsonb) AS s`, [JSON.stringify(doc(true))])).n).toBe(2);
+  });
+  it('R-MP04-03: attestation columns (display_consent, revoked_fraud, revoked_at, revoked_by) and the fraud CHECK', async () => {
+    const ins = `INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on, status, revoked_reason, revoked_fraud, revoked_at, revoked_by, display_consent)
+      VALUES ($1, $2, 'veterinaire', 'CM', 'plateforme', 'r', $3, now(), '2028-12-10', $4, $5, $6, $7, $8, true)`;
+    const admin = randomUUID();
+    await refused(ins, [randomUUID(), ownerId, admin, 'active', null, true, null, null], /fraud_chk/);
+    await db.query(ins, [randomUUID(), ownerId, admin, 'retiree', 'fraude', true, new Date(), admin]);
+    const id = randomUUID();
+    await db.query(ins, [id, ownerId, admin, 'active', null, false, null, null]);
+    expect((await one(`SELECT display_consent, revoked_fraud FROM expert_attestations WHERE id = $1`, [id]))).toEqual({ display_consent: true, revoked_fraud: false });
+  });
+  it('R-MP04-04: logical deletion of a draft only, never undone, no way out of it, and not on a version that left brouillon', async () => {
+    const d = await newVersion(await newParcours(), '1.0.0');
+    await db.query(`UPDATE parcours_versions SET deleted_at = now() WHERE id = $1`, [d]);
+    await refused(`UPDATE parcours_versions SET deleted_at = NULL WHERE id = $1`, [d], /supprime ne revient pas/);
+    await refused(`UPDATE parcours_versions SET status = 'en_revision' WHERE id = $1`, [d], /supprime ne revient pas/);
+    const r = await newVersion(await newParcours(), '1.0.0', 'en_revision');
+    await refused(`UPDATE parcours_versions SET deleted_at = now() WHERE id = $1`, [r], /identite et auteurs/);
+    await refused(`UPDATE parcours_versions SET status = 'en_revision', deleted_at = now() WHERE id = $1`, [await newVersion(await newParcours())], /deleted_chk/);
+    expect((await one(`SELECT indexdef FROM pg_indexes WHERE indexname = 'parcours_versions_live_idx'`)).indexdef).toMatch(/WHERE \(deleted_at IS NULL\)/);
+  });
+  it('BE01: the enrollment keeps the version it was switched from, the date of the switch and the final indicators', async () => {
+    const p = await newParcours();
+    const v1 = await newVersion(p, '1.0.0', 'archive');
+    const v2 = await newVersion(p, '1.1.0', 'publie');
+    const enr = await newEnrollment(v2);
+    await db.query(`UPDATE parcours_enrollments SET switched_from_version_id = $2, switched_from_org_version_id = $2, switched_at = now(), kpi_finals = '{"mortalite_bp": 420, "marge": null}' WHERE id = $1`, [enr, v1]);
+    expect((await one(`SELECT switched_from_version_id AS a, kpi_finals AS k FROM parcours_enrollments WHERE id = $1`, [enr]))).toEqual({ a: v1, k: { mortalite_bp: 420, marge: null } });
+    await refused(`UPDATE parcours_enrollments SET kpi_finals = '[]' WHERE id = $1`, [enr], /kpi_finals/);
+    await refused(`UPDATE parcours_enrollments SET switched_from_version_id = $2 WHERE id = $1`, [enr, randomUUID()], /foreign key/);
+  });
+});
+
 describe('SEC-PARC-29: journals in append-only', () => {
   it('an adjustment cannot be updated, deleted or truncated, even by the owner; a transition neither', async () => {
     const enr = await newEnrollment(await newVersion(await newParcours(), '1.0.0', 'publie'));
@@ -347,7 +413,7 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
       expect(await exists(M.PARCOURS_BACKUP_SCHEMA, t)).toBe(true);
     }
     for (const t of SEED_TABLES) expect(await count(t)).toBe(before[t]);
-    expect((await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('rf_parcours_version_guard', 'rf_parcours_journal_guard', 'rf_purge_parcours_adjustments', 'rf_parcours_task_log_guard')`)).n).toBe(0);
+    expect((await one(`SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('rf_parcours_version_guard', 'rf_parcours_journal_guard', 'rf_purge_parcours_adjustments', 'rf_parcours_task_log_guard', 'rf_parcours_strip_markers', 'rf_parcours_count_markers')`)).n).toBe(0);
     // nothing in the backup blocks a farm: no foreign key from the backup to public.farms / organisations
     expect((await one(`SELECT count(*)::int AS n FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace
       WHERE n.nspname = $1 AND c.contype = 'f' AND c.confrelid::regclass::text IN ('farms', 'organisations')`, [M.PARCOURS_BACKUP_SCHEMA])).n).toBe(0);
