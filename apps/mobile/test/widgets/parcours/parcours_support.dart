@@ -11,9 +11,12 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:recallfarm/core/theme/app_theme.dart';
 import 'package:recallfarm/core/theme/typography.dart';
 import 'package:recallfarm/core/util/dates.dart';
+import 'package:recallfarm/features/parcours/parcours_adjust_repository.dart';
 import 'package:recallfarm/features/parcours/parcours_models.dart';
 import 'package:recallfarm/features/parcours/parcours_repository.dart';
 import 'package:recallfarm/features/parcours/parcours_routes.dart';
+
+import 'parcours_adjust_support.dart';
 
 const kBatch = 'b0000000-0000-4000-8000-000000000003';
 const kToday = '2026-12-10';
@@ -286,6 +289,7 @@ Future<void> pumpParcours(
   Size size = const Size(360, 1600),
   Locale locale = const Locale('fr'),
   bool adjustRoutes = false,
+  FakeAdjustRepository? adjust,
 }) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1.0;
@@ -297,7 +301,6 @@ Future<void> pumpParcours(
     routes: [
       ...parcoursRoutes(key),
       GoRoute(path: '/livestock/batch/:id', builder: (_, s) => Scaffold(body: Text('lot ${s.pathParameters['id']}'))),
-      GoRoute(path: '/parcours/settings/:id', builder: (_, __) => const Scaffold(body: Text('réglages'))),
     ],
   );
   addTearDown(router.dispose);
@@ -307,6 +310,7 @@ Future<void> pumpParcours(
       parcoursOfflineProvider.overrideWithValue(offline),
       proofPhotoPickerProvider.overrideWithValue(picker),
       parcoursAdjustRoutesProvider.overrideWithValue(adjustRoutes),
+      parcoursAdjustRepositoryProvider.overrideWithValue(adjust ?? FakeAdjustRepository()),
     ],
     child: MaterialApp.router(
       routerConfig: router,
