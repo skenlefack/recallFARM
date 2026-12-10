@@ -2060,27 +2060,36 @@
    }
   },
   "/v1/admin/accounts/search": {
-   "get": {
+   "post": {
     "operationId": "AdminAccounts_search",
-    "summary": "Rechercher un compte par nom ou telephone pour attester un expert (R-WEB02-03)",
+    "summary": "Rechercher un compte par nom ou telephone pour attester un expert (R-WEB02-03). POST : le terme est dans le CORPS, jamais dans l URL (ni journaux d acces nginx, ni historique du navigateur, ni en-tete Referer) ; aucune ecriture",
     "security": [
      {
       "bearer": []
      }
     ],
-    "parameters": [
-     {
-      "name": "q",
-      "in": "query",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "minLength": 3,
-       "maxLength": 60
-      },
-      "description": "Au moins 3 caracteres : debut du nom, ou chiffres du telephone (au moins 6 chiffres pour une recherche par numero)."
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "q"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "q": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "Au moins 3 caracteres : debut du nom, ou chiffres du telephone (au moins 6 chiffres pour une recherche par numero). Jamais journalise en clair."
+         }
+        }
+       }
+      }
      }
-    ],
+    },
     "x-roles": [
      "platform_admin"
     ],
@@ -2088,7 +2097,8 @@
     "x-rules": [
      "10 resultats au plus, jamais de pagination (pas d enumeration)",
      "minimisation : nom affiche, telephone masque, pays ; jamais l e-mail, l adresse, les fermes ni les roles",
-     "chaque recherche ecrit audit_log (acteur, longueur de la requete, nombre de resultats ; jamais la requete en clair)"
+     "chaque recherche ecrit audit_log (acteur, longueur de la requete, nombre de resultats ; jamais la requete en clair)",
+     "le corps de cette route n est jamais journalise (application, proxy) ; tranche par l architecte (question de la revue WEB-PARC-02) : POST plutot qu un masquage dans les journaux nginx"
     ],
     "responses": {
      "200": {
