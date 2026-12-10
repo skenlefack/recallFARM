@@ -102,6 +102,7 @@ export const PARC_FR: Record<string, string> = {
   'parc.ed.saved': 'Enregistré',
   'parc.ed.savedAgo': 'Enregistré il y a {n} min',
   'parc.ed.saving': 'Enregistrement…',
+  'parc.ed.savedSince': 'Enregistré le {d}',
   'parc.ed.dirty': 'Modifications non enregistrées',
   'parc.ed.saveFailed': 'L’enregistrement a échoué.',
   'parc.ed.retry': 'Réessayer',
@@ -620,6 +621,13 @@ export const PARC_FR: Record<string, string> = {
   'parc.org.compat.ko': 'Votre surcharge n’est plus compatible avec la version de la plateforme : elle doit être revue.',
   'parc.org.open': 'Ouvrir l’éditeur',
   'parc.org.denied': 'Réservé aux administrateurs de Structure.',
+  'parc.org.locks.edit': 'Modifier les verrous (vue Structure)',
+  'parc.org.rejected': 'Réglages rejetés par le moteur',
+  'parc.org.rejected.verrouillee': 'paramètre verrouillé par la plateforme',
+  'parc.org.rejected.bornee': 'hors des bornes de la plateforme',
+  'parc.org.rejected.ajout_seulement': 'ajout seulement',
+  'parc.org.rejected.desserrement': 'on ne peut que resserrer',
+  'parc.org.rejected.inconnu': 'inconnu du parcours de la plateforme',
   'parc.org.members.note': 'L’apport agrégé (cinq fermes au moins) et les ajustements des membres s’affichent dans les vues de la Structure.',
 };
 
@@ -721,6 +729,7 @@ export const PARC_EN: Record<string, string> = {
   'parc.ed.saved': 'Saved',
   'parc.ed.savedAgo': 'Saved {n} min ago',
   'parc.ed.saving': 'Saving…',
+  'parc.ed.savedSince': 'Saved on {d}',
   'parc.ed.dirty': 'Unsaved changes',
   'parc.ed.saveFailed': 'Saving failed.',
   'parc.ed.retry': 'Try again',
@@ -1239,6 +1248,13 @@ export const PARC_EN: Record<string, string> = {
   'parc.org.compat.ko': 'Your override is no longer compatible with the platform version: it must be reviewed.',
   'parc.org.open': 'Open the editor',
   'parc.org.denied': 'Reserved for organisation administrators.',
+  'parc.org.locks.edit': 'Edit the locks (organisation view)',
+  'parc.org.rejected': 'Settings rejected by the engine',
+  'parc.org.rejected.verrouillee': 'parameter locked by the platform',
+  'parc.org.rejected.bornee': 'outside the platform bounds',
+  'parc.org.rejected.ajout_seulement': 'additions only',
+  'parc.org.rejected.desserrement': 'you can only tighten',
+  'parc.org.rejected.inconnu': 'unknown in the platform pathway',
   'parc.org.members.note': 'Aggregated contribution (five farms or more) and member adjustments are shown in the organisation views.',
 };
 

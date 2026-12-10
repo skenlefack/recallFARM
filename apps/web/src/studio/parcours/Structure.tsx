@@ -2,18 +2,18 @@
  * C10 · Vue Structure : derivation (surcharge ou copie) et verrous pour les membres, qui ne peuvent que resserrer (D-17 P-6).
  * L'apport agrege (k >= 5) et les ajustements des membres relevent de WEB-PARC-02 (apps/web/src/org/parcours).
  */
-import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { ApiError } from '../../api/client';
-import { parcoursApi, type ParamDoc, type ParamLock, type ParcoursSummary, type ParcoursVersionView } from '../../api/parcours';
+import { parcoursApi, type ParamDoc, type ParcoursSummary, type ParcoursVersionView } from '../../api/parcours';
 import { useAuth } from '../../admin/auth';
-import { EmptyState, ErrorState, SkeletonRows, useToast } from '../../components/ui';
+import { EmptyState, ErrorState, SkeletonRows } from '../../components/ui';
 import { num } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
 import { StudioShell } from '../StudioShell';
-import { labelOf, lockViolations, parcoursRoles } from './model';
+import { labelOf, parcoursRoles } from './model';
 import { StatusBadge } from './parts';
 import './i18n';
 import '../../styles/parcours.css';
@@ -96,48 +96,19 @@ function Derive({ globals, onDone }: { globals: ParcoursSummary[]; onDone: (v: P
   );
 }
 
+/** Verrous de la surcharge en LECTURE (OverlayResolution) : leur edition est dans la vue Structure (WEB-PARC-02, LocksCard). */
+export const STRUCTURE_LOCKS_PATH = '/admin/structure/parcours';
+
 function Locks({ summary }: { summary: ParcoursSummary }) {
-  const qc = useQueryClient();
-  const toast = useToast();
   const nav = useNavigate();
   const detail = useQuery({ queryKey: ['parcours', summary.id], queryFn: () => parcoursApi.get(summary.id) });
   const mine = detail.data?.versions.find((v) => v.status === 'brouillon') ?? detail.data?.versions[detail.data.versions.length - 1];
-  const baseCode = mine?.content.base?.code;
-  const list = useQuery({ queryKey: ['parcours-list', 'global', ''], queryFn: () => parcoursApi.list({ level: 'global' }), enabled: !!baseCode });
-  const baseSummary = list.data?.data.find((g) => g.code === baseCode);
-  const baseDetail = useQuery({ queryKey: ['parcours', baseSummary?.id], queryFn: () => parcoursApi.get(baseSummary?.id as string), enabled: !!baseSummary });
-  const basePub = baseDetail.data?.versions.find((v) => v.status === 'publie');
-  const [draft, setDraft] = useState<ParamLock[] | null>(null);
-  const locks = useMemo(() => draft ?? mine?.content.param_locks ?? [], [draft, mine]);
-  const params = (basePub?.content.params ?? []).filter((p) => p.adjustable);
-  const violations = useMemo(() => lockViolations(basePub?.content.params ?? [], locks), [basePub, locks]);
-  const editable = mine?.status === 'brouillon';
-
-  const save = useMutation({
-    mutationFn: () => parcoursApi.patch((mine as ParcoursVersionView).id, { content: { ...(mine as ParcoursVersionView).content, param_locks: locks }, expected_content_hash: (mine as ParcoursVersionView).content_hash }),
-    onSuccess: (v) => {
-      qc.setQueryData(['parcours-version', v.id], v);
-      void qc.invalidateQueries({ queryKey: ['parcours', summary.id] });
-      setDraft(null);
-      toast(t('parc.org.locks.saved'));
-    },
-    onError: (e) => toast(e instanceof ApiError ? e.message : t('parc.ed.saveFailed'), 'err'),
-  });
-  const draftNew = useMutation({
-    mutationFn: () => parcoursApi.newVersion(summary.id, { id: newId() }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['parcours', summary.id] }),
-  });
-
-  if (detail.isLoading || (baseCode && (list.isLoading || baseDetail.isLoading))) return <SkeletonRows rows={4} cols={4} />;
+  const res = mine?.resolution ?? null;
+  const locks = mine?.content.param_locks ?? [];
+  const params = (res?.content.params ?? []).filter((p) => p.adjustable);
+  if (detail.isLoading) return <SkeletonRows rows={4} cols={4} />;
   if (detail.isError) return <ErrorState error={detail.error} onRetry={() => detail.refetch()} compact />;
   if (!mine) return null;
-  const setLock = (code: string, part: Partial<ParamLock> | null) => {
-    const rest = locks.filter((l) => l.code !== code);
-    const cur = locks.find((l) => l.code === code);
-    if (part === null) return setDraft(rest);
-    const next = { ...cur, ...part, code } as ParamLock;
-    setDraft([...rest, next]);
-  };
   return (
     <section className="pc-section" aria-labelledby="org-locks">
       <div className="pc-sec-head">
@@ -148,19 +119,26 @@ function Locks({ summary }: { summary: ParcoursSummary }) {
         </div>
         <div className="pc-sec-actions">
           <StatusBadge status={mine.status} />
-          {!editable && (
-            <button type="button" className="btn btn-ghost" disabled={draftNew.isPending} onClick={() => draftNew.mutate()}>
-              {t('parc.ver.new', { version: mine.version })}
-            </button>
-          )}
-          <button type="button" className="btn btn-primary" disabled={!editable || violations.length > 0 || save.isPending || draft === null} onClick={() => save.mutate()}>
-            {t('parc.org.locks.save')}
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={() => nav(`/admin/studio/parcours/v/${mine.id}/parametres`)}>
+          <Link className="btn btn-primary" to={STRUCTURE_LOCKS_PATH}>
+            {t('parc.org.locks.edit')}
+          </Link>
+          <button type="button" className="btn btn-ghost" onClick={() => nav(`/admin/studio/parcours/v/${mine.id}/taches`)}>
             {t('parc.org.open')}
           </button>
         </div>
       </div>
+      {res && res.rejected.length > 0 && (
+        <div className="pc-banner pc-banner-warn" role="alert">
+          <strong>{t('parc.org.rejected')}</strong>
+          <ul>
+            {res.rejected.map((r) => (
+              <li key={r.property}>
+                <code>{r.property}</code> · {t(`parc.org.rejected.${r.reason}`)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {params.length === 0 ? (
         <p className="pc-muted">{t('parc.param.empty')}</p>
       ) : (
@@ -180,8 +158,7 @@ function Locks({ summary }: { summary: ParcoursSummary }) {
                 const b = bounds(p);
                 const lock = locks.find((l) => l.code === p.code);
                 const fixed = lock?.adjustable === false;
-                const name = (basePub ? labelOf(basePub.content, p.label_key) : '') || p.code;
-                const viol = violations.find((v) => v.code === p.code);
+                const name = (res ? labelOf(res.content, p.label_key) : '') || p.code;
                 return (
                   <tr key={p.code}>
                     <td>
@@ -191,28 +168,8 @@ function Locks({ summary }: { summary: ParcoursSummary }) {
                     <td className="pc-mono">
                       {fmt(b.lo)} – {fmt(b.hi)} {p.unit ?? ''}
                     </td>
-                    <td>
-                      {fixed ? (
-                        <span className="pc-mono">{t('parc.org.fixed', { v: fmt(typeof lock.value === 'number' ? lock.value : b.def) })}</span>
-                      ) : (
-                        <div className="pc-pair">
-                          <input type="number" step="any" aria-label={t('parc.org.min', { name })} disabled={!editable} value={lock?.min ?? ''} placeholder={fmt(b.lo)} onChange={(e) => setLock(p.code, e.target.value === '' ? { min: undefined } : { min: Number(e.target.value) })} />
-                          <span aria-hidden="true">–</span>
-                          <input type="number" step="any" aria-label={t('parc.org.max', { name })} disabled={!editable} value={lock?.max ?? ''} placeholder={fmt(b.hi)} onChange={(e) => setLock(p.code, e.target.value === '' ? { max: undefined } : { max: Number(e.target.value) })} />
-                        </div>
-                      )}
-                      {viol && (
-                        <span className="pc-err" role="alert">
-                          {t('parc.org.tighten', { value: fmt(viol.reason === 'hors_bornes' ? ((lock?.max ?? 0) > (b.hi ?? Infinity) ? lock?.max : lock?.min) : undefined), bound: fmt((lock?.max ?? 0) > (b.hi ?? Infinity) ? b.hi : b.lo) })}
-                        </span>
-                      )}
-                    </td>
-                    <td>
-                      <label className="pc-opt">
-                        <input type="checkbox" disabled={!editable} checked={fixed} aria-label={t('parc.org.lock', { name })} onChange={(e) => (e.target.checked ? setLock(p.code, { adjustable: false, value: b.def, min: undefined, max: undefined }) : setLock(p.code, null))} />
-                        {fixed ? t('parc.org.locked') : t('parc.org.free')}
-                      </label>
-                    </td>
+                    <td className="pc-mono">{fixed ? t('parc.org.fixed', { v: fmt(typeof lock.value === 'number' ? lock.value : b.def) }) : lock && (lock.min !== undefined || lock.max !== undefined) ? `${fmt(lock.min ?? b.lo)} – ${fmt(lock.max ?? b.hi)}` : '—'}</td>
+                    <td>{fixed ? t('parc.org.locked') : t('parc.org.free')}</td>
                   </tr>
                 );
               })}
@@ -268,7 +225,7 @@ export default function Structure() {
       </div>
       <section className="pc-section" aria-labelledby="org-adapt">
         <h2 id="org-adapt">{t('parc.org.adapt')}</h2>
-        <Derive globals={globals} onDone={(v) => nav(`/admin/studio/parcours/v/${v.id}/parametres`)} />
+        <Derive globals={globals} onDone={(v) => nav(`/admin/studio/parcours/v/${v.id}/general`)} />
       </section>
       {mine.length === 0 ? (
         <EmptyState title={t('parc.org.empty.title')}>{t('parc.org.empty')}</EmptyState>

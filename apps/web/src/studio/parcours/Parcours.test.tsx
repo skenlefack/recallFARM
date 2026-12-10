@@ -370,7 +370,7 @@ describe('C05 · parametres et budget', () => {
     open('u-jeanmarc', '/v/pv-chair-110/parametres');
     const table = await screen.findByRole('table', { name: 'Paramètres ajustables' });
     const row = within(table).getByRole('button', { name: "Modifier Prix de vente d'un poulet" }).closest('tr')!;
-    expect(row).toHaveTextContent(/3[\s  ]000/);
+    expect(row).toHaveTextContent(/3[\s\u202F\u00A0]000/);
     expect(row).toHaveTextContent('XAF');
     expect(row).toHaveTextContent('Oui');
     await userEvent.click(within(table).getByRole('button', { name: "Modifier Prix de vente d'un poulet" }));
@@ -420,16 +420,16 @@ describe('C05 · parametres et budget', () => {
   it('budget : charges, produits, marge entiers et marge par sujet vendu, dans la devise choisie', async () => {
     open('u-jeanmarc', '/v/pv-chair-110/budget');
     const table = await screen.findByRole('table', { name: 'Budget prévisionnel' });
-    expect(table).toHaveTextContent(/500[\s  ]000/);
+    expect(table).toHaveTextContent(/500[\s\u202F\u00A0]000/);
     const prev = screen.getByRole('region', { name: 'Aperçu du budget' });
     // 1 000 poussins a 500 + 4,25 kg a 425 = 2 306 250 de charges ; 950 poulets a 3 000
-    expect(prev).toHaveTextContent(/2[\s  ]306[\s  ]250/);
-    expect(prev).toHaveTextContent(/2[\s  ]850[\s  ]000/);
-    expect(prev).toHaveTextContent(/544[\s  ]?[0-9]{3}|543/);
+    expect(prev).toHaveTextContent(/2[\s\u202F\u00A0]306[\s\u202F\u00A0]250/);
+    expect(prev).toHaveTextContent(/2[\s\u202F\u00A0]850[\s\u202F\u00A0]000/);
+    expect(prev).toHaveTextContent(/544[\s\u202F\u00A0]?[0-9]{3}|543/);
     expect(prev).toHaveTextContent('prix moyens du pays');
     await userEvent.clear(within(prev).getByLabelText('Effectif du lot fictif'));
     await userEvent.type(within(prev).getByLabelText('Effectif du lot fictif'), '100');
-    expect(prev).toHaveTextContent(/230[\s  ]625/);
+    expect(prev).toHaveTextContent(/230[\s\u202F\u00A0]625/);
     await expectNoSeriousViolations();
   });
 });
@@ -455,6 +455,7 @@ describe('Transitions et relecture (C06)', () => {
     // 1.1.0 est invalide (defaut hors bornes) : on le corrige d'abord
     ver('pv-chair-110').content.params!.find((p) => p.code === 'densite_finale')!.default = 12;
     ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.max = 44;
+    ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.default = 44;
     ver('pv-chair-110').content_hash = 'a'.repeat(64);
     open('u-jeanmarc', '/v/pv-chair-110/taches');
     await screen.findByRole('table', { name: 'Modèles de tâches' });
@@ -676,30 +677,33 @@ describe('C10 · Structure : derivation et verrous', () => {
     expect(await screen.findByText('Réservé aux administrateurs de Structure.')).toBeInTheDocument();
   });
 
-  it('liste les verrous, pose un resserrement et refuse un elargissement', async () => {
+  it('affiche les verrous en lecture seule (resolution du parent), avec lien vers la vue Structure, sans second editeur', async () => {
     open('u-aicha', '/structure');
     expect(await screen.findByRole('heading', { name: 'Parcours de ma Structure' })).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Verrous pour nos membres' });
-    expect(table).toHaveTextContent('35 – 56 j');
-    // le brouillon n'existe pas : la version de la Structure est publiee, on ouvre un brouillon
-    await userEvent.click(await screen.findByRole('button', { name: 'Nouveau brouillon depuis 1.0.0' }));
-    const max = await screen.findByLabelText('Max pour Âge de vente');
-    await userEvent.clear(max);
-    await userEvent.type(max, '60');
-    expect(await screen.findByText(/dépasse/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enregistrer les verrous' })).toBeDisabled();
-    await userEvent.clear(max);
-    await userEvent.type(max, '45');
-    expect(screen.queryByText(/dépasse/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Verrouiller Mortalité prévue' }));
-    expect(screen.getByText(/\(fixe\)/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer les verrous' }));
-    await waitFor(() => {
-      const locks = rec('p-coop').versions.at(-1)!.content.param_locks!;
-      expect(locks.find((l) => l.code === 'age_vente_j')).toMatchObject({ max: 45 });
-      expect(locks.find((l) => l.code === 'mortalite_cible_pct')).toMatchObject({ adjustable: false });
-    }, { timeout: 4000 });
+    // bornes du parent lues dans `resolution`, verrous de la surcharge
+    const age = within(table).getByText('age_vente_j').closest('tr')!;
+    expect(age).toHaveTextContent('35 – 56 j');
+    expect(age).toHaveTextContent('38 – 45');
+    expect(within(table).getByText('densite_finale').closest('tr')).toHaveTextContent('6 – 12');
+    expect(within(table).queryAllByRole('spinbutton')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Enregistrer les verrous' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Modifier les verrous (vue Structure)' })).toHaveAttribute('href', '/admin/structure/parcours');
     await expectNoSeriousViolations();
+  });
+
+  it('montre les rejets du moteur quand un verrou desserre le parent', async () => {
+    ver('pv-coop-100').content.param_locks = [{ code: 'age_vente_j', min: 30, max: 60 }];
+    open('u-aicha', '/structure');
+    const alert = await screen.findByText('Réglages rejetés par le moteur');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('params.age_vente_j · on ne peut que resserrer');
+  });
+
+  it('le document d une surcharge ne contient que la surcharge (jamais les parametres du parent)', () => {
+    const doc = ver('pv-coop-100').content;
+    expect(doc.base).toEqual({ code: 'poulet_chair_45j', version_range: '^1.0.0' });
+    expect(doc.params).toBeUndefined();
+    expect(doc.tasks).toBeUndefined();
   });
 
   it('adapte un parcours de la plateforme : surcharge (meme code, lien conserve) ou copie (nouveau code)', async () => {
@@ -707,7 +711,7 @@ describe('C10 · Structure : derivation et verrous', () => {
     mockParcours.recs.splice(mockParcours.recs.indexOf(rec('p-coop')), 1);
     open('u-aicha', '/structure');
     await userEvent.click(await screen.findByRole('button', { name: 'Créer le brouillon' }));
-    await screen.findByRole('table', { name: 'Paramètres ajustables' });
+    await screen.findByRole('heading', { name: /Informations générales/ });
     const mine = mockParcours.recs.find((r) => r.summary.level === 'org')!;
     expect(mine.summary.mode).toBe('surcharge');
     expect(mine.versions[0].content.base?.code).toBe(mine.summary.code);

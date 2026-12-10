@@ -12,7 +12,7 @@ const triggerOf = (x: TaskDoc): Trigger => (x.every_days !== undefined ? 'every'
 const MEASURES: MeasureType[] = ['aucune', 'nombre', 'decimal', 'booleen', 'texte', 'photo'];
 const LINKS: MeasureLink[] = ['aucun', 'daily_log', 'health_event', 'weighing', 'stock_movement'];
 
-const win = (w: TaskDoc['window']) => `${w ? `−${w.before_days}` : '0'} / ${w ? `+${w.after_days}` : '0'}`;
+const win = (w: TaskDoc['window']) => `${w && w.before_days > 0 ? `−${w.before_days}` : '0'} / ${w && w.after_days > 0 ? `+${w.after_days}` : '0'}`;
 
 export function whenText(x: TaskDoc): string {
   if (x.every_days !== undefined) return `${t('parc.task.everyShort', { n: String(x.every_days), from: String(x.from_day ?? 0) })}${x.to_day !== undefined ? ` → J${x.to_day}` : ''}`;

@@ -22,7 +22,7 @@ import type {
   TransitionRecord,
   ValidationResult,
 } from '../api/parcours';
-import { budgetPreview, countToValidate, SECTION_LIST } from '../studio/parcours/model';
+import { budgetPreview, countToValidate, lockViolations, SECTION_LIST } from '../studio/parcours/model';
 import { ORG_ID, addDays, uid, type MockUser } from './db';
 
 type HttpErrorCtor = new (status: number, code: string, message: string, fields?: Record<string, string>, details?: Record<string, unknown>) => Error;
@@ -171,6 +171,21 @@ function chairDoc(version: string, level: 'global' | 'org' = 'global'): Parcours
   return doc;
 }
 
+/** Document de surcharge seul (decision de l'architecte) : `base`, `param_locks`, elements ajoutes ; jamais les parametres du parent. */
+function overlayDoc(version: string): ParcoursDocument {
+  return {
+    kind: 'parcours',
+    code: 'poulet_chair_45j',
+    version,
+    level: 'org',
+    base: { code: 'poulet_chair_45j', version_range: '^1.0.0' },
+    param_locks: [
+      { code: 'age_vente_j', min: 38, max: 45 },
+      { code: 'densite_finale', min: 6, max: 12 },
+    ],
+  };
+}
+
 function miniDoc(code: string, title: string, speculation: string, version: string, subject: 'batch' | 'dog' | 'animal' = 'batch'): ParcoursDocument {
   return {
     kind: 'parcours',
@@ -244,7 +259,7 @@ function seed() {
   const local = mkVersion('pv-local-100', 'p-local', 'valide', miniDoc('local_ameliore_84j', 'Poulet local amélioré en 84 jours', 'volaille', '1.0.0'));
   local.attestation = { ...att, content_hash: local.content_hash };
   add('p-local', 'local_ameliore_84j', 'volaille', 'global', 'nouveau', [local]);
-  const coop = mkVersion('pv-coop-100', 'p-coop', 'publie', chairDoc('1.0.0', 'org'), { editors: ['u-aicha'], author_id: 'u-aicha' });
+  const coop = mkVersion('pv-coop-100', 'p-coop', 'publie', overlayDoc('1.0.0'), { editors: ['u-aicha'], author_id: 'u-aicha' });
   coop.content = { ...coop.content, a_valider: false };
   coop.content_hash = hashOf(coop.content);
   coop.markers = countToValidate(coop.content);
@@ -303,7 +318,15 @@ function actions(v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursAction[
   if (v.status === 'archive' && isPublisher(u) && v.attestation) out.push('retour_arriere');
   return out;
 }
-const view = (v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursVersionView => ({ ...v, markers: countToValidate(v.content), allowed_actions: actions(v, rec, u) });
+/** Resolution de la surcharge avec le parent global publie (bornes du parent lisibles ; rejets du moteur). */
+function resolve(v: ParcoursVersionView, rec: Rec): ParcoursVersionView['resolution'] {
+  if (rec.summary.level !== 'org' || !v.content.base) return null;
+  const parent = recs.find((r) => r.summary.level === 'global' && r.summary.code === v.content.base?.code)?.versions.find((x) => x.status === 'publie');
+  if (!parent) return { base_version_id: null, base_stamp: null, base_incompatible: true, content: v.content, stamp: `org:${v.content.code}@${v.version}`, rejected: [] };
+  const rejected = lockViolations(parent.content.params ?? [], v.content.param_locks ?? []).map((x) => ({ property: `params.${x.code}`, reason: x.reason === 'hors_bornes' ? ('desserrement' as const) : x.reason === 'inconnu' ? ('inconnu' as const) : ('verrouillee' as const) }));
+  return { base_version_id: parent.id, base_stamp: `global:${parent.content.code}@${parent.version}`, base_incompatible: false, content: { ...parent.content, param_locks: v.content.param_locks }, stamp: `global:${parent.content.code}@${parent.version}+org:${v.content.code}@${v.version}`, rejected };
+}
+const view = (v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursVersionView => ({ ...v, markers: countToValidate(v.content), allowed_actions: actions(v, rec, u), resolution: resolve(v, rec) });
 
 /* ----------------------------------------------------------------- moteur */
 
@@ -478,8 +501,10 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     content.level = dto.level;
     content.version = '0.1.0';
     if (dto.mode === 'surcharge' && src) {
-      content.base = { code: src.content.code, version_range: `^${src.version}` };
-      content.param_locks = [];
+      // le document stocke ne contient QUE la surcharge
+      const only: ParcoursDocument = { kind: 'parcours', code: dto.code, version: '0.1.0', level: 'org', base: { code: src.content.code, version_range: `^${src.version}` }, param_locks: [] };
+      Object.assign(content, { ...only });
+      for (const k of Object.keys(content)) if (!(k in only)) delete (content as unknown as Record<string, unknown>)[k];
     }
     if (dto.mode === 'copie' && src) content.derived_from = { code: src.content.code, version: src.version, content_hash: src.content_hash };
     const vid = dto.version_id ?? uid();

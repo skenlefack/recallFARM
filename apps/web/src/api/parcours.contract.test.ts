@@ -138,7 +138,7 @@ describe('textes de la console (i18n)', () => {
     const missing: string[] = [];
     for (const f of files) {
       const src = readFileSync(f, 'utf8');
-      for (const m of src.matchAll(/t\(\s*(['"`])(parc\.[a-zA-Z0-9_.${}\-]+)\1/g)) {
+      for (const m of src.matchAll(/t\(\s*(['"`])(parc\.[a-zA-Z0-9_.${}-]+)\1/g)) {
         const key = m[2];
         if (key.includes('${')) {
           const prefix = key.slice(0, key.indexOf('${'));

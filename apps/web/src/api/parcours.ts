@@ -260,6 +260,16 @@ export interface ParcoursSummary {
   updated_at: string;
 }
 
+/** Surcharge d'une Structure : document resolu avec le parent, calcule a la lecture, jamais stocke ni editable (contrat 0.2.x). */
+export interface OverlayResolution {
+  base_version_id: UUID | null;
+  base_stamp: string | null;
+  base_incompatible: boolean;
+  content: ParcoursDocument;
+  stamp: string;
+  rejected: { property: string; reason: 'verrouillee' | 'bornee' | 'ajout_seulement' | 'desserrement' | 'inconnu' }[];
+}
+
 export interface ParcoursVersionView {
   id: UUID;
   parcours_id: UUID;
@@ -280,6 +290,8 @@ export interface ParcoursVersionView {
   created_at: string;
   updated_at?: string;
   allowed_actions?: ParcoursAction[];
+  /** Surcharge org seulement (null sinon). */
+  resolution?: OverlayResolution | null;
 }
 
 export interface ValidationResult {

@@ -173,8 +173,8 @@ export function fmtMoney(amountMinor: number | null | undefined, currency: strin
   } catch {
     digits = 0; // code inconnu de l'environnement : on affiche le nombre tel quel
   }
-  const n = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amountMinor / 10 ** digits).replace(/ /g, ' ');
-  return currency ? `${n} ${currency}` : n;
+  const n = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amountMinor / 10 ** digits).replace(/\u00A0/g, '\u202F');
+  return currency ? `${n}\u00A0${currency}` : n;
 }
 
 /* ---------------------------------------------------------------- budget */

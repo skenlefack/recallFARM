@@ -6,6 +6,7 @@ import { ApiError } from '../../api/client';
 import { parcoursApi, type Issue, type ParcoursVersionView, type ValidationResult } from '../../api/parcours';
 import { useAuth } from '../../admin/auth';
 import { ErrorState, SkeletonRows, useToast } from '../../components/ui';
+import { dateShort } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
 import { StudioShell } from '../StudioShell';
@@ -101,7 +102,7 @@ function SaveStatus() {
   if (save.kind === 'saving') return <span className="pc-save" role="status">{t('parc.ed.saving')}</span>;
   if (save.kind === 'dirty') return <span className="pc-save" role="status">{t('parc.ed.dirty')}</span>;
   const min = Math.floor((Date.now() - save.at) / 60_000);
-  return <span className="pc-save" role="status">{min < 1 ? t('parc.ed.saved') : t('parc.ed.savedAgo', { n: String(min) })}</span>;
+  return <span className="pc-save" role="status">{min < 1 ? t('parc.ed.saved') : min < 60 ? t('parc.ed.savedAgo', { n: String(min) }) : t('parc.ed.savedSince', { d: dateShort(new Date(save.at).toISOString(), false) })}</span>;
 }
 
 function IssuesBanner({ issues, onClose }: { issues: Issue[]; onClose?: () => void }) {
