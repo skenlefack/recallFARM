@@ -9160,7 +9160,8 @@
  },
  "x-baseline": {
   "rule": "La situation de depart d une speculation est le formulaire `form` applies_to: farm_baseline du pack filiere de cette speculation (moteur de formulaires) : questions, types, bornes et indicateurs relies sont du CONTENU DE PACK, jamais du contrat (aucune espece ici). Chaque question accepte « Je ne sais pas » : champ absent, jamais 0. BaselineDto.attributes est valide par ce formulaire.",
-  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours)."
+  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours).",
+  "margin": "Q-PARC-MP06-03 (architecte) : la marge n est PAS un objet kpi de pack (aucune expression de pack ne voit ventes et depenses). Un champ money du formulaire farm_baseline se rattache a la marge par la propriete `baseline: \"marge_par_sujet\"` (valeur reservee, sans champ `kpi`) ; le \"maintenant\" est la marge REALISEE par sujet, calcul generique du serveur (DI-PARC-02) : (ventes - depenses affectees au lot) / effectif initial, en unite mineure de la devise de la ferme, sur les cycles clos ; aucune espece dans ce calcul."
  },
  "x-changelog": [
   {
