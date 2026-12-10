@@ -38,7 +38,7 @@ const schemas = {
   ParcoursDocument: { $ref: '../../packages/params/schemas/parcours.schema.json', description: 'Document de saisie (schema du depot).' },
   Attestation: { type: 'object', required: ['validator_display', 'quality', 'validated_at', 'content_hash'], additionalProperties: false,
     description: "Bloc d'attestation experte ecrit par le serveur a la validation et signe avec le contenu (SEC-PARC-11, 18). Nom et qualite distribues aux fermes avec l'accord de l'expert ; jamais le numero du justificatif (D-17 P-12).",
-    properties: { validator_display: { type: 'string', maxLength: 120 }, quality: { enum: ['veterinaire', 'zootechnicien'] }, validated_at: instant, content_hash: hash } },
+    properties: { validator_display: { oneOf: [{ type: 'string', maxLength: 120 }, { type: 'null' }], description: "Nom du validateur, seulement avec son accord de diffusion ; null sinon : l'application affiche alors la qualite seule (« Valide par un veterinaire », D-17 P-13)." }, quality: { enum: ['veterinaire', 'zootechnicien'] }, validated_at: instant, content_hash: hash } },
   ParcoursSummary: { type: 'object', required: ['id', 'code', 'level', 'speculation', 'mode', 'title', 'published_version', 'open_version', 'updated_at'], additionalProperties: false, properties: {
     id: uuid, code: snake, level: { enum: ['global', 'org'] }, organisation_id: { ...uuid, description: 'Niveau org seulement ; jamais celui d une autre Structure (404).' },
     speculation: snake, subject_type: { enum: ['batch', 'dog', 'animal'] }, mode: { enum: ['nouveau', 'surcharge', 'copie', 'duplication'] }, title: { type: 'string', maxLength: 200 },
@@ -93,9 +93,9 @@ const schemas = {
     verified_by: uuid, verified_at: instant, expires_on: date, status: { enum: ['active', 'expiree', 'retiree'] }, revoked_reason: { type: ['string', 'null'] } } },
   CatalogueEntry: { type: 'object', required: ['ref', 'stamp', 'title', 'speculation', 'subject_type', 'duration_days', 'level', 'attestation', 'content_hash'], additionalProperties: false, properties: {
     ref: { type: 'object', required: ['code', 'version_id'], properties: { code: snake, version_id: uuid, org_version_id: { oneOf: [uuid, { type: 'null' }] } } },
-    stamp: { type: 'string' }, title: { type: 'string' }, summary: { type: ['string', 'null'] }, difficulty: { oneOf: [{ enum: ['facile', 'moyen', 'exigeant'] }, { type: 'null' }], description: 'Renseignee par l auteur du parcours (Q-PARC-16).' }, speculation: snake, production_type: { type: ['string', 'null'] }, subject_type: { enum: ['batch', 'dog', 'animal'] },
+    stamp: { type: 'string' }, title: { type: 'string' }, summary: { type: ['string', 'null'] }, difficulte: { oneOf: [{ enum: ['facile', 'moyen', 'exigeant'] }, { type: 'null' }], description: 'Renseignee par l auteur du parcours (champ difficulte du document, D-17 P-13).' }, speculation: snake, production_type: { type: ['string', 'null'] }, subject_type: { enum: ['batch', 'dog', 'animal'] },
     duration_days: { type: 'integer' }, level: { enum: ['global', 'org'] }, anchor: { enum: ['debut', 'cible'] }, attestation: ref('Attestation'), content_hash: hash,
-    budget_preview: { oneOf: [{ type: 'object', properties: { margin_per_subject: ref('Money') } }, { type: 'null' }] } } },
+    budget_preview: { oneOf: [{ type: 'object', required: ['margin_per_subject', 'price_basis'], additionalProperties: false, properties: { margin_per_subject: ref('Money'), price_basis: { enum: ['prix_moyens_pays', 'prix_ferme'], description: 'prix_moyens_pays : defauts by_currency du parcours dans la devise de la ferme, avant toute saisie de prix par la ferme ; affiche avec « ≈ » et la mention « calculee avec les prix moyens du pays » (cle i18n parcours.marge.prix_moyens_pays, D-17 P-13).' } } }, { type: 'null' }], description: 'Marge indicative par sujet (budget, ENGINES.md §9.10) ; null si un prix manque dans la devise de la ferme.' } } },
   ManifestEntry: { type: 'object', required: ['version_id', 'stamp', 'content_hash', 'signature', 'status', 'suspended', 'reason'], additionalProperties: false, properties: {
     version_id: uuid, stamp: { type: 'string' }, content_hash: hash, signature: { type: 'string', description: 'Ed25519 (KeysService.signPack) de l enveloppe signee.' },
     status: { enum: ['publie', 'archive'] }, suspended: { type: 'boolean' }, reason: { enum: ['catalogue', 'lot_en_cours'], description: 'catalogue : publie pour une speculation de la ferme ; lot_en_cours : epinglee par un lot ouvert (archivee comprise).' } } },
@@ -125,7 +125,7 @@ const schemas = {
     key: { type: 'string', pattern: '^[a-z0-9_]{1,50}#[0-9]{1,5}$' }, state: { enum: ['fait', 'annule', 'reporte'] }, at: instant, done_date: date, new_date: date,
     reason: { enum: REASONS }, note: { type: 'string', maxLength: 280, description: 'Texte brut, jamais montre a une Structure (SEC-PARC-43).' },
     value: { oneOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'string', maxLength: 280 }] }, link: { type: 'object', required: ['kind', 'id'], additionalProperties: false, properties: { kind: { enum: ['daily_log', 'health_event', 'weighing', 'stock_movement'] }, id: uuid } },
-    proof_ref: { type: 'string', maxLength: 200, description: 'Reference d un media deja televerse (facultatif).' },
+    proof_ref: { type: 'string', maxLength: 200, description: 'Reference d une photo de preuve (facultative) : compressee a 300 Ko au plus sur le telephone, envoyee au retour du reseau (jamais bloquante pour la saisie), conservee 2 ans puis purgee (D-17 P-13 ; x-media).' },
     window_snapshot: { type: 'object', required: ['start', 'end', 'due'], additionalProperties: false, properties: { start: date, end: date, due: date }, description: 'Fenetre en vigueur a la saisie. Le serveur la RECALCULE a la reception (moteur, journal rejoue jusqu a at) et remplace celle du client (revue v2 point 11) ; received_at et l ecart a at sont journalises.' } } },
   TaskLogRow: { type: 'object', required: ['id', 'farm_id', 'enrollment_id', 'log_date', 'entries', 'sync_version'], additionalProperties: false,
     description: 'Ligne synchronisee parcours_task_logs (x-task-log). `id` DETERMINISTE = UUID v5 (espace x-task-log.namespace, nom `<enrollment_id>/<log_date>`) : deux telephones hors ligne le meme jour produisent la meme ligne, fusionnee par union des entrees (jamais de violation d unicite). Le serveur refuse (422 PARC-ID-LIGNE) un id qui n est pas celui-la.',
@@ -135,7 +135,7 @@ const schemas = {
   TaskOccurrence: { type: 'object', required: ['key', 'code', 'kind', 'day', 'due_date', 'window_start', 'window_end', 'status', 'critical', 'ajuste'], properties: {
     key: { type: 'string' }, code: { type: 'string' }, n: { type: 'integer' }, kind: { enum: ['tache', 'soin', 'perso'] }, day: { type: 'integer' }, due_date: date, window_start: date, window_end: date,
     phase: { type: ['string', 'null'] }, critical: { type: 'boolean' }, category: { type: 'string' }, reminder: { enum: ['aucun', 'app', 'externe', 'protocole'] }, ajuste: { type: 'boolean' },
-    status: { enum: TASK_STATUSES }, reason: { type: 'string' }, done_date: date, ecart_jours: { type: 'integer' }, trop_tard: { type: 'boolean' }, reportee: { type: 'boolean' } } },
+    status: { enum: TASK_STATUSES }, reason: { type: 'string' }, done_date: date, ecart_jours: { type: 'integer' }, trop_tard: { type: 'boolean' }, reportee: { type: 'boolean' }, rattrapable: { type: 'boolean', description: 'non_realisee seulement : vrai tant que today <= fin de fenetre + late_limit_days (sans limite : fin du parcours) (ENGINES.md §9.6, D-17 P-13).' } } },
   TasksView: { type: 'object', required: ['day0_date', 'occurrences', 'ignored_entries', 'orphans'], additionalProperties: false, properties: { day0_date: date, occurrences: { type: 'array', items: ref('TaskOccurrence') }, ignored_entries: { type: 'array', items: { type: 'object' } }, orphans: { type: 'array', items: { type: 'string' } } } },
   ExecutionReport: { type: 'object', required: ['total', 'by_status', 'on_time_bp', 'late_mean_tenths', 'critical_missed', 'grave', 'adjusted'], properties: {
     total: { type: 'integer' }, by_status: { type: 'object', required: TASK_STATUSES, additionalProperties: false, properties: Object.fromEntries(TASK_STATUSES.map((s) => [s, { type: 'integer' }])) },
@@ -274,7 +274,22 @@ const doc = {
     'PARC-INVALIDE': 422, 'PARC-RETOUR': 422, 'PARC-SANITAIRE-REQUIS': 422, 'PARC-AUTO-ATTRIBUTION': 422, 'PARC-HORS-CATALOGUE': 422, 'PARC-SUJET': 422, 'PARC-ANCRE': 422,
     'PARC-PAS-DE-PROPOSITION': 422, 'PARC-AJUSTEMENT': 422, 'PARC-REALISATION': 422, 'PARC-ENTREE-CONFLIT': 409, 'PARC-ID-LIGNE': 422,
   },
-  'x-changelog': [{ version: '0.1.0', date: '2026-12-10', note: 'Premiere version (architecte, D-17 P-1 a P-12, SEC-PARC-01 a 44).' }],
+  'x-display': {
+    note: 'Libelles des statuts de tache (D-17 P-13). Ferme (mobile, web eleveur) : mots simples ; console : termes du dossier (statuts du moteur). Cles i18n task_status.<cle>, fr et en ; les statuts du moteur restent la liste fermee de TaskOccurrence.status.',
+    ferme: { a_venir: 'A venir', reportee: 'Reportee', en_cours: 'A faire', realisee_dans_les_delais: 'Faite', realisee_hors_delais: 'Faite en retard', non_realisee_rattrapable: 'En retard', non_realisee: 'Pas faite', annulee: 'Annulee', sans_objet: 'Sans objet' },
+    rule: 'non_realisee + rattrapable vrai -> non_realisee_rattrapable (« En retard ») ; non_realisee sinon -> « Pas faite »',
+    console: 'statuts du dossier tels quels (a_venir, en_cours, realisee_dans_les_delais, realisee_hors_delais, non_realisee, annulee, sans_objet, reportee)',
+    validator_without_consent: 'Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)',
+  },
+  'x-media': { proof_photo: { max_bytes: 307200, compression: 'sur le telephone, avant mise en file', upload: 'au retour du reseau, en arriere-plan, jamais bloquant pour la saisie', retention_days: 730, purge: 'apres 2 ans, la reference proof_ref reste, le media est supprime' } },
+  'x-baseline': { volaille: { form: 'farm_baseline_volaille (pack filiere.volaille, ecran M09 « Vos bandes d avant »)', fields: [
+    { code: 'morts_sur_100', type: 'integer', min: 0, max: 100, kpi: 'mortalite_cumulee' },
+    { code: 'poids_vente_kg', type: 'decimal', min: 0.5, max: 6, kpi: 'poids_moyen_g' },
+    { code: 'age_vente_j', type: 'integer', min: 21, max: 120 },
+    { code: 'gain_par_sujet', type: 'money', kpi: 'marge_par_sujet' },
+    { code: 'bandes_par_an', type: 'integer', min: 1, max: 12 } ],
+    unknown: 'chaque question accepte « Je ne sais pas » (champ absent, jamais 0)', decided: 'D-17 P-13' } },
+  'x-changelog': [{ version: '0.2.0', date: '2026-12-10', note: 'Revue independante v2 (B1 a B5, points 1 a 16) et D-17 P-13 (difficulte, marge indicative aux prix moyens du pays, libelles ferme, validateur sans accord, photo de preuve, situation de depart volaille).' }, { version: '0.1.0', date: '2026-12-10', note: 'Premiere version (architecte, D-17 P-1 a P-12, SEC-PARC-01 a 44).' }],
 };
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(Object.keys(paths).length, 'chemins');

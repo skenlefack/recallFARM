@@ -69,13 +69,13 @@
       "maximum": 3650,
       "description": "Nombre de jours du parcours : jours 0 a duration_days - 1 ; le jour 0 est la date d'entree du sujet (mise en place, empoissonnement, naissance)."
     },
-    "difficulty": {
+    "difficulte": {
       "enum": [
         "facile",
         "moyen",
         "exigeant"
       ],
-      "description": "Difficulte affichee au catalogue (maquettes), renseignee par l'auteur du parcours ; facultative (Q-PARC-16)."
+      "description": "Difficulte affichee au catalogue, renseignee par l'auteur du parcours ; facultative (D-17 P-13)."
     },
     "lead_days": {
       "type": "integer",

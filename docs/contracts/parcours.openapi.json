@@ -4741,8 +4741,16 @@
     "description": "Bloc d'attestation experte ecrit par le serveur a la validation et signe avec le contenu (SEC-PARC-11, 18). Nom et qualite distribues aux fermes avec l'accord de l'expert ; jamais le numero du justificatif (D-17 P-12).",
     "properties": {
      "validator_display": {
-      "type": "string",
-      "maxLength": 120
+      "oneOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Nom du validateur, seulement avec son accord de diffusion ; null sinon : l'application affiche alors la qualite seule (« Valide par un veterinaire », D-17 P-13)."
      },
      "quality": {
       "enum": [
@@ -5700,7 +5708,7 @@
        "null"
       ]
      },
-     "difficulty": {
+     "difficulte": {
       "oneOf": [
        {
         "enum": [
@@ -5713,7 +5721,7 @@
         "type": "null"
        }
       ],
-      "description": "Renseignee par l auteur du parcours (Q-PARC-16)."
+      "description": "Renseignee par l auteur du parcours (champ difficulte du document, D-17 P-13)."
      },
      "speculation": {
       "type": "string",
@@ -5758,16 +5766,29 @@
       "oneOf": [
        {
         "type": "object",
+        "required": [
+         "margin_per_subject",
+         "price_basis"
+        ],
+        "additionalProperties": false,
         "properties": {
          "margin_per_subject": {
           "$ref": "#/components/schemas/Money"
+         },
+         "price_basis": {
+          "enum": [
+           "prix_moyens_pays",
+           "prix_ferme"
+          ],
+          "description": "prix_moyens_pays : defauts by_currency du parcours dans la devise de la ferme, avant toute saisie de prix par la ferme ; affiche avec « ≈ » et la mention « calculee avec les prix moyens du pays » (cle i18n parcours.marge.prix_moyens_pays, D-17 P-13)."
          }
         }
        },
        {
         "type": "null"
        }
-      ]
+      ],
+      "description": "Marge indicative par sujet (budget, ENGINES.md §9.10) ; null si un prix manque dans la devise de la ferme."
      }
     }
    },
@@ -6413,7 +6434,7 @@
      "proof_ref": {
       "type": "string",
       "maxLength": 200,
-      "description": "Reference d un media deja televerse (facultatif)."
+      "description": "Reference d une photo de preuve (facultative) : compressee a 300 Ko au plus sur le telephone, envoyee au retour du reseau (jamais bloquante pour la saisie), conservee 2 ans puis purgee (D-17 P-13 ; x-media)."
      },
      "window_snapshot": {
       "type": "object",
@@ -6593,6 +6614,10 @@
      },
      "reportee": {
       "type": "boolean"
+     },
+     "rattrapable": {
+      "type": "boolean",
+      "description": "non_realisee seulement : vrai tant que today <= fin de fenetre + late_limit_days (sans limite : fin du parcours) (ENGINES.md §9.6, D-17 P-13)."
      }
     }
    },
@@ -7961,7 +7986,78 @@
   "PARC-ENTREE-CONFLIT": 409,
   "PARC-ID-LIGNE": 422
  },
+ "x-display": {
+  "note": "Libelles des statuts de tache (D-17 P-13). Ferme (mobile, web eleveur) : mots simples ; console : termes du dossier (statuts du moteur). Cles i18n task_status.<cle>, fr et en ; les statuts du moteur restent la liste fermee de TaskOccurrence.status.",
+  "ferme": {
+   "a_venir": "A venir",
+   "reportee": "Reportee",
+   "en_cours": "A faire",
+   "realisee_dans_les_delais": "Faite",
+   "realisee_hors_delais": "Faite en retard",
+   "non_realisee_rattrapable": "En retard",
+   "non_realisee": "Pas faite",
+   "annulee": "Annulee",
+   "sans_objet": "Sans objet"
+  },
+  "rule": "non_realisee + rattrapable vrai -> non_realisee_rattrapable (« En retard ») ; non_realisee sinon -> « Pas faite »",
+  "console": "statuts du dossier tels quels (a_venir, en_cours, realisee_dans_les_delais, realisee_hors_delais, non_realisee, annulee, sans_objet, reportee)",
+  "validator_without_consent": "Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)"
+ },
+ "x-media": {
+  "proof_photo": {
+   "max_bytes": 307200,
+   "compression": "sur le telephone, avant mise en file",
+   "upload": "au retour du reseau, en arriere-plan, jamais bloquant pour la saisie",
+   "retention_days": 730,
+   "purge": "apres 2 ans, la reference proof_ref reste, le media est supprime"
+  }
+ },
+ "x-baseline": {
+  "volaille": {
+   "form": "farm_baseline_volaille (pack filiere.volaille, ecran M09 « Vos bandes d avant »)",
+   "fields": [
+    {
+     "code": "morts_sur_100",
+     "type": "integer",
+     "min": 0,
+     "max": 100,
+     "kpi": "mortalite_cumulee"
+    },
+    {
+     "code": "poids_vente_kg",
+     "type": "decimal",
+     "min": 0.5,
+     "max": 6,
+     "kpi": "poids_moyen_g"
+    },
+    {
+     "code": "age_vente_j",
+     "type": "integer",
+     "min": 21,
+     "max": 120
+    },
+    {
+     "code": "gain_par_sujet",
+     "type": "money",
+     "kpi": "marge_par_sujet"
+    },
+    {
+     "code": "bandes_par_an",
+     "type": "integer",
+     "min": 1,
+     "max": 12
+    }
+   ],
+   "unknown": "chaque question accepte « Je ne sais pas » (champ absent, jamais 0)",
+   "decided": "D-17 P-13"
+  }
+ },
  "x-changelog": [
+  {
+   "version": "0.2.0",
+   "date": "2026-12-10",
+   "note": "Revue independante v2 (B1 a B5, points 1 a 16) et D-17 P-13 (difficulte, marge indicative aux prix moyens du pays, libelles ferme, validateur sans accord, photo de preuve, situation de depart volaille)."
+  },
   {
    "version": "0.1.0",
    "date": "2026-12-10",

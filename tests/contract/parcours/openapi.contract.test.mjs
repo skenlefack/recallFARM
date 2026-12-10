@@ -164,3 +164,21 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
   assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });
+
+test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles ferme, validateur sans accord, photo, situation de depart volaille', () => {
+  const C = F.components.schemas;
+  assert.deepEqual(C.CatalogueEntry.properties.difficulte.oneOf[0].enum, ['facile', 'moyen', 'exigeant']);
+  assert.deepEqual(PS.properties.difficulte.enum, ['facile', 'moyen', 'exigeant']);
+  assert.equal(PS.properties.difficulty, undefined);
+  assert.deepEqual(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.enum, ['prix_moyens_pays', 'prix_ferme']);
+  assert.match(C.CatalogueEntry.properties.budget_preview.oneOf[0].properties.price_basis.description, /prix moyens du pays/);
+  const att = { validator_display: null, quality: 'veterinaire', validated_at: '2026-12-10T00:00:00Z', content_hash: 'a'.repeat(64) };
+  assert.deepEqual(V.errors(att, S('Attestation')), [], 'validateur sans accord : nom nul accepte');
+  assert.equal(C.TaskOccurrence.properties.rattrapable.type, 'boolean');
+  const D = F['x-display'];
+  assert.equal(D.ferme.non_realisee_rattrapable, 'En retard');
+  assert.equal(D.ferme.non_realisee, 'Pas faite');
+  assert.equal(F['x-media'].proof_photo.max_bytes, 300 * 1024);
+  assert.equal(F['x-media'].proof_photo.retention_days, 730);
+  assert.equal(F['x-baseline'].volaille.fields.length, 5);
+});

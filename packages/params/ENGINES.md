@@ -1024,11 +1024,13 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    `ecart_jours > late_limit_days` (taches ET etapes sanitaires, revue v2 point 2). `annule` -> `annulee` (+ `reason`). `reporte` -> echeance `new_date`, meme largeur de
    fenetre, `reportee: true`. Sinon, dans l'ordre : lot clos et fin de fenetre `>= closed_on` -> `sans_objet`
    (`lot_cloture`) ; version suspendue et soin dont la fenetre n'est pas ouverte -> `sans_objet` (`version_suspendue`) ;
-   avant l'ouverture -> `a_venir` (`reportee` si reportee) ; dans la fenetre -> `en_cours` ; apres -> `non_realisee`.
+   avant l'ouverture -> `a_venir` (`reportee` si reportee) ; dans la fenetre -> `en_cours` ; apres -> `non_realisee`, avec
+   `rattrapable` = `today <= fin de fenetre + late_limit_days` (sans `late_limit_days` : `today <= day0 + duration_days - 1`)
+   (D-17 P-13 : libelle ferme « En retard » si rattrapable, « Pas faite » sinon ; contrat `x-display`).
 7. Occurrence : `{ key, code, n, kind, day, due_date, window_start, window_end, phase, critical (etape : vrai sauf
    `critical: false`), category (etape : `sante`), reminder (aucun | app | externe | protocole ; critique sans rappel
    declare : app ; jamais coupe pour une critique), ajuste, status, reason?, done_date?, ecart_jours?, trop_tard?,
-   reportee? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
+   reportee?, rattrapable? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
    `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
 
 Idempotence : memes entrees, meme sortie (aucun identifiant aleatoire ; le serveur stocke les realisations par cle).

@@ -3513,6 +3513,73 @@
    }
   },
   {
+   "name": "P-13 : fenetre passee, dans la limite de retard : rattrapable (« En retard ») ; sans limite : rattrapable jusqu a la fin du parcours",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-06"
+   },
+   "expected": {
+    "by_key": {
+     "t_rec#0": {
+      "status": "non_realisee",
+      "rattrapable": true
+     },
+     "t_daily#0": {
+      "status": "non_realisee",
+      "rattrapable": true
+     }
+    }
+   }
+  },
+  {
+   "name": "P-13 : au-dela de la limite de retard : non rattrapable (« Pas faite »)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-07"
+   },
+   "expected": {
+    "by_key": {
+     "t_rec#0": {
+      "status": "non_realisee",
+      "rattrapable": false
+     }
+    }
+   }
+  },
+  {
+   "name": "P-13 : apres la fin du parcours, une tache sans limite n est plus rattrapable",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [],
+   "ctx": {
+    "today": "2026-03-11"
+   },
+   "expected": {
+    "by_key": {
+     "t_daily#0": {
+      "status": "non_realisee",
+      "rattrapable": false
+     }
+    }
+   }
+  },
+  {
    "name": "B4 : une saisie invalide posterieure (annulation d une critique) n efface pas la realisation",
    "doc": "mini",
    "enrollment": {

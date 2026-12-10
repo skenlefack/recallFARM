@@ -732,6 +732,9 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
     if (closed !== null && we >= closed) { r.status = 'sans_objet'; r.reason = 'lot_cloture'; return r; }
     if (ctx.suspended === true && o.kind === 'soin' && ws > today) { r.status = 'sans_objet'; r.reason = 'version_suspendue'; return r; }
     r.status = today < ws ? (r.reportee ? 'reportee' : 'a_venir') : today <= we ? 'en_cours' : 'non_realisee';
+    // D-17 P-13 : une occurrence non faite dont la fenetre est passee reste « rattrapable » (libelle ferme « En retard »)
+    // tant que today <= fin de fenetre + late_limit_days (sans limite : jusqu'a la fin du parcours) ; au-dela, « Pas faite ».
+    if (r.status === 'non_realisee') r.rattrapable = o.late_limit !== null && o.late_limit !== undefined ? today - we <= o.late_limit : today <= b.day0 + doc.duration_days - 1;
     return r;
   });
   return { ok: true, day0_date: dateOf(b.day0), occurrences: out, ignored_entries: ignored, orphans };
