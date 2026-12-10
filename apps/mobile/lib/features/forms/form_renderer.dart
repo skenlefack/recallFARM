@@ -242,7 +242,7 @@ class _FormRendererState extends State<FormRenderer> {
           const SizedBox(height: 6),
           Semantics(
             liveRegion: true,
-            child: Text(_errorText(context, error), style: RfType.body(size: 12, color: RfColors.coral)),
+            child: Text(_errorText(context, error), style: RfType.body(size: 12, color: RfColors.errorText)),
           ),
         ],
       ],
@@ -368,7 +368,7 @@ class _FormRendererState extends State<FormRenderer> {
               child: Text(
                 context.tr('from_connected_meter'),
                 textAlign: TextAlign.end,
-                style: RfType.body(size: 12, color: RfColors.cyan),
+                style: RfType.body(size: 12, color: RfColors.cyanText),
               ),
             ),
           ],

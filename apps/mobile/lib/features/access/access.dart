@@ -238,6 +238,6 @@ class WriteLockedHint extends StatelessWidget {
   Widget build(BuildContext context) => Text(
         context.trM('read_only_locked_hint'),
         textAlign: TextAlign.center,
-        style: RfType.body(size: 12, color: RfColors.amber),
+        style: RfType.body(size: 12, color: RfColors.amberStrong),
       );
 }

@@ -311,7 +311,7 @@ class _SaleFormScreenState extends ConsumerState<SaleFormScreen> {
         if (speciesAsync.hasError && !speciesAsync.hasValue)
           Semantics(
             liveRegion: true,
-            child: Text(context.trSp('species_error'), style: RfType.body(size: 13, color: RfColors.coral)),
+            child: Text(context.trSp('species_error'), style: RfType.body(size: 13, color: RfColors.errorText)),
           ),
         DateFieldTile(label: '${context.tr('date')} *', value: _date, onChanged: (v) => setState(() => _date = v)),
       ],

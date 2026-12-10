@@ -45,16 +45,16 @@ class PillButton extends StatelessWidget {
     switch (kind) {
       case PillKind.lime:
         bg = RfColors.lime;
-        fg = RfColors.bg;
+        fg = RfColors.ink;
         break;
       case PillKind.dark:
-        bg = RfColors.bg;
+        bg = RfColors.ink;
         fg = RfColors.onLimeButtonText;
         break;
       case PillKind.outlineDark:
         bg = Colors.transparent;
-        fg = RfColors.bg;
-        side = const BorderSide(color: RfColors.bg);
+        fg = RfColors.ink;
+        side = const BorderSide(color: RfColors.ink);
         break;
       case PillKind.outline:
         bg = Colors.transparent;
@@ -67,7 +67,7 @@ class PillButton extends StatelessWidget {
         break;
       case PillKind.amber:
         bg = RfColors.amber;
-        fg = RfColors.bg;
+        fg = RfColors.ink;
         break;
       case PillKind.coral:
         bg = RfColors.coral;
@@ -482,7 +482,7 @@ class AsyncBuilder<T> extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.all(20),
         child: Text('${context.tr('error_generic')}\n${v.error}',
-            style: RfType.body(size: 13, color: RfColors.coral)),
+            style: RfType.body(size: 13, color: RfColors.errorText)),
       );
     }
     return loading ?? const SkeletonList();
@@ -642,7 +642,7 @@ class RfChip extends StatelessWidget {
                 style: RfType.body(
                   size: 14,
                   weight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? RfColors.bg : RfColors.text,
+                  color: selected ? RfColors.ink : RfColors.text,
                 ),
               ),
               ),

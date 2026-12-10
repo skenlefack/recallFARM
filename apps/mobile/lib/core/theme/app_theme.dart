@@ -10,11 +10,11 @@ class AppTheme {
     const scheme = ColorScheme(
       brightness: Brightness.dark,
       primary: RfColors.lime,
-      onPrimary: RfColors.bg,
+      onPrimary: RfColors.ink,
       secondary: RfColors.cyan,
-      onSecondary: RfColors.bg,
+      onSecondary: RfColors.ink,
       tertiary: RfColors.amber,
-      onTertiary: RfColors.bg,
+      onTertiary: RfColors.ink,
       error: RfColors.coral,
       onError: RfColors.alertBg,
       surface: RfColors.bg,
@@ -44,7 +44,7 @@ class AppTheme {
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
         labelStyle: RfType.body(size: 14, color: RfColors.textSoft),
         hintStyle: RfType.body(size: 14, color: RfColors.textMuted),
-        errorStyle: RfType.body(size: 12, color: RfColors.coral),
+        errorStyle: RfType.body(size: 12, color: RfColors.errorText),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(RfRadii.field),
           borderSide: const BorderSide(color: RfColors.border),
@@ -69,7 +69,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: RfColors.lime,
-          foregroundColor: RfColors.bg,
+          foregroundColor: RfColors.ink,
           minimumSize: const Size(RfSpace.minTouch, 52),
           shape: const StadiumBorder(),
           textStyle: RfType.body(size: 16, weight: FontWeight.w600),
@@ -107,14 +107,14 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? RfColors.bg : RfColors.textMuted),
+            (s) => s.contains(WidgetState.selected) ? RfColors.ink : RfColors.textMuted),
         trackColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? RfColors.lime : RfColors.panel2),
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? RfColors.lime : Colors.transparent),
-        checkColor: const WidgetStatePropertyAll(RfColors.bg),
+        checkColor: const WidgetStatePropertyAll(RfColors.ink),
         side: const BorderSide(color: RfColors.border, width: 1.5),
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(color: RfColors.lime),

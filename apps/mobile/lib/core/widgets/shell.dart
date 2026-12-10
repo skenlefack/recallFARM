@@ -72,7 +72,7 @@ class RfBottomNav extends StatelessWidget {
                         child: const SizedBox(
                           width: 52,
                           height: 52,
-                          child: Center(child: RfGlyph(Glyph.plus, color: RfColors.bg)),
+                          child: Center(child: RfGlyph(Glyph.plus, color: RfColors.ink)),
                         ),
                       ),
                     ),
