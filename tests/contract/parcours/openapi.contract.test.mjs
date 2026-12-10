@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 35 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 36 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 35);
+  assert.equal(OPS.length, 36);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -208,4 +208,16 @@ test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dan
   const rev = F.paths['/v1/admin/expert-attestations/{attestationId}/revoke'].post.responses['200'].content['application/json'].schema;
   assert.deepEqual(rev.required, ['attestation', 'effects']);
   assert.deepEqual(V.errors({ fraud: false, versions_suspended: 0, enrollments_affected: 0, farms_affected: 0, versions: [] }, S('RevokeEffects')), []);
+});
+
+test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minimale', () => {
+  const o = F.paths['/v1/admin/accounts/search'].get;
+  assert.deepEqual(o['x-roles'], ['platform_admin']);
+  assert.equal(o.responses['200'].content['application/json'].schema.properties.data.maxItems, 10);
+  const hit = F.components.schemas.AccountHit;
+  assert.equal(hit.additionalProperties, false);
+  for (const k of ['email', 'phone', 'farms', 'roles', 'address']) assert.equal(hit.properties[k], undefined, k);
+  assert.deepEqual(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM' }, S('AccountHit')), []);
+  assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6 90 00 00 01', country: 'CM' }, S('AccountHit')).length > 0, 'numero complet refuse');
+  assert.ok(V.errors({ id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', display_name: 'Awa N.', phone_masked: '+237 6•• •• •• 01', country: 'CM', email: 'a@b.c' }, S('AccountHit')).length > 0, 'e-mail refuse');
 });
