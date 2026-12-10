@@ -124,8 +124,13 @@ test('alertes de seuil (fixe, par age, phases, blocages)', () => {
 
 test('resolution global + org : politiques §1, resserrement sanitaire, verrous de Structure', () => {
   for (const c of V.resolution) {
-    const r = O.resolveParcours(docOf(c.global), c.overlay);
-    const { task_codes: codes, task, step, param, ...rest } = c.expected;
+    const r = O.resolveParcours(docOf(c.global, c.global_patch), c.overlay);
+    const { task_codes: codes, task, step, param, critical_effective: crit, ...rest } = c.expected;
+    for (const [path, want] of Object.entries(crit ?? {})) {
+      const [list, code] = path.split('.');
+      const el = r.doc[list].find((x) => x.code === code);
+      assert.equal(list === 'health_steps' ? el.critical !== false : el.critical === true, want, `${c.name} : criticite effective de ${path}`);
+    }
     subset(r, rest, c.name);
     if (codes) assert.deepEqual(r.doc.tasks.map((t) => t.code), codes, `${c.name} : taches`);
     for (const [k, v] of Object.entries(task ?? {})) subset(r.doc.tasks.find((t) => t.code === k), v, `${c.name} ${k}`);

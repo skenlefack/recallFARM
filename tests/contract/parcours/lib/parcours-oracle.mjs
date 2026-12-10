@@ -335,19 +335,48 @@ export function resolveParcours(globalDoc, overlay) {
     out.i18n = isObj(out.i18n) ? out.i18n : {};
     for (const [lang, keys] of Object.entries(overlay.i18n)) out.i18n[lang] = { ...(out.i18n[lang] ?? {}), ...keys };
   }
-  // Resserrement seulement pour le contenu sanitaire et critique (SEC-PARC-36), quelles que soient les politiques.
-  for (const list of ['tasks', 'health_steps']) {
-    for (const g of globalDoc[list] ?? []) {
-      const r = (out[list] ?? []).find((x) => x.code === g.code);
-      if (!r) continue;
+  // Resserrement seulement (SEC-PARC-36, 26 ; revue v2 B1), quelles que soient les politiques declarees, sur les valeurs
+  // EFFECTIVES : une etape sanitaire est critique sauf `critical: false` ; une tache ou un element de biosecurite l'est
+  // seulement avec `critical: true`. Un element protege retire par la surcharge est restaure.
+  const restore = (o, g, f) => { if (own(g, f)) o[f] = clone(g[f]); else delete o[f]; };
+  const effCritical = (list, x) => (list === 'health_steps' ? x.critical !== false : x.critical === true);
+  for (const list of ['tasks', 'health_steps', 'biosecurity']) {
+    for (const g of Array.isArray(globalDoc[list]) ? globalDoc[list] : []) {
       const isStep = list === 'health_steps';
-      if (g.critical === true && r.critical !== true) { r.critical = true; rejected.push({ property: `${list}.${g.code}.critical`, reason: 'desserrement' }); }
+      const guarded = isStep || effCritical(list, g) || g.sanitary === true;
+      let r = (Array.isArray(out[list]) ? out[list] : []).find((x) => isObj(x) && x.code === g.code);
+      if (!r) {
+        if (!guarded) continue;
+        if (!Array.isArray(out[list])) out[list] = [];
+        out[list].push(clone(g)); rejected.push({ property: `${list}.${g.code}`, reason: 'desserrement' });
+        continue;
+      }
+      if (effCritical(list, g) && !effCritical(list, r)) { restore(r, g, 'critical'); rejected.push({ property: `${list}.${g.code}.critical`, reason: 'desserrement' }); }
       if (g.sanitary === true && r.sanitary !== true) { r.sanitary = true; rejected.push({ property: `${list}.${g.code}.sanitary`, reason: 'desserrement' }); }
-      if (isStep || WINDOW_GUARDED(g)) {
-        const gw = g.window ?? { before_days: 0, after_days: 0 }; const rw = r.window ?? { before_days: 0, after_days: 0 };
-        if (rw.before_days > gw.before_days || rw.after_days > gw.after_days) { if (g.window) r.window = clone(g.window); else delete r.window; rejected.push({ property: `${list}.${g.code}.window`, reason: 'desserrement' }); }
+      if (list !== 'biosecurity' && guarded) {
+        const gw = g.window ?? { before_days: 0, after_days: 0 }; const rw = isObj(r.window) ? r.window : { before_days: 0, after_days: 0 };
+        if (!(rw.before_days <= gw.before_days && rw.after_days <= gw.after_days)) { restore(r, g, 'window'); rejected.push({ property: `${list}.${g.code}.window`, reason: 'desserrement' }); }
+        if (isInt(g.late_limit_days) && !(isInt(r.late_limit_days) && r.late_limit_days <= g.late_limit_days)) { r.late_limit_days = g.late_limit_days; rejected.push({ property: `${list}.${g.code}.late_limit_days`, reason: 'desserrement' }); }
       }
     }
+  }
+  // Parametres : jamais sanitaire -> non sanitaire, fige -> ajustable, bornes elargies, liste de choix elargie ; un
+  // parametre sanitaire ou fige retire est restaure (B1).
+  for (const g of Array.isArray(globalDoc.params) ? globalDoc.params : []) {
+    let r = (Array.isArray(out.params) ? out.params : []).find((x) => isObj(x) && x.code === g.code);
+    if (!r) {
+      if (g.sanitary === true || g.adjustable === false) { if (!Array.isArray(out.params)) out.params = []; out.params.push(clone(g)); rejected.push({ property: `params.${g.code}`, reason: 'desserrement' }); }
+      continue;
+    }
+    if (g.sanitary === true && r.sanitary !== true) { r.sanitary = true; rejected.push({ property: `params.${g.code}.sanitary`, reason: 'desserrement' }); }
+    if (g.adjustable === false && r.adjustable !== false) { r.adjustable = false; rejected.push({ property: `params.${g.code}.adjustable`, reason: 'desserrement' }); }
+    if (r.type !== g.type) { Object.keys(r).forEach((k) => { if (k !== 'code') delete r[k]; }); Object.assign(r, clone(g)); rejected.push({ property: `params.${g.code}.type`, reason: 'desserrement' }); continue; }
+    if (isNum(g.min) && !(isNum(r.min) && r.min >= g.min)) { r.min = g.min; rejected.push({ property: `params.${g.code}.min`, reason: 'desserrement' }); }
+    if (isNum(g.max) && !(isNum(r.max) && r.max <= g.max)) { r.max = g.max; rejected.push({ property: `params.${g.code}.max`, reason: 'desserrement' }); }
+    if (Array.isArray(g.values) && !(Array.isArray(r.values) && r.values.every((v) => g.values.includes(v)))) { r.values = clone(g.values); rejected.push({ property: `params.${g.code}.values`, reason: 'desserrement' }); }
+    if (isNum(r.default) && isNum(r.min) && r.default < r.min) r.default = r.min;
+    if (isNum(r.default) && isNum(r.max) && r.default > r.max) r.default = r.max;
+    if (Array.isArray(r.values) && !r.values.includes(r.default)) r.default = g.default;
   }
   // Verrous de la Structure pour ses membres (SEC-PARC-41) : seulement s'ils resserrent.
   for (const lock of Array.isArray(overlay.param_locks) ? overlay.param_locks : []) {

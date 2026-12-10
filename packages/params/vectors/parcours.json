@@ -3847,6 +3847,296 @@
      }
     }
    }
+  },
+  {
+   "name": "B1 sans politique : etape sanitaire (critique par defaut) passee a critical false refusee",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "health_steps": [
+     {
+      "code": "s1",
+      "disease": "d1",
+      "offset_days": 4,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "critical": false
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "health_steps.s1.critical",
+      "reason": "desserrement"
+     }
+    ],
+    "critical_effective": {
+     "health_steps.s1": true
+    }
+   }
+  },
+  {
+   "name": "B1 sans politique : tache critique passee a critical false refusee, taches non critiques retirables",
+   "global": "mini",
+   "global_patch": {
+    "override": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "tasks": [
+     {
+      "code": "t_crit",
+      "day": 3,
+      "window": {
+       "before_days": 0,
+       "after_days": 1
+      },
+      "critical": false,
+      "category": "biosecurite",
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "tasks.t_crit.critical",
+      "reason": "desserrement"
+     }
+    ],
+    "task_codes": [
+     "t_crit"
+    ],
+    "critical_effective": {
+     "tasks.t_crit": true
+    }
+   }
+  },
+  {
+   "name": "B1 sans politique : parametre sanitaire rendu ajustable, borne elargie",
+   "global": "mini",
+   "global_patch": {
+    "override": null,
+    "budget_lines": [],
+    "budget_loss_param": null,
+    "params": [
+     {
+      "code": "p_day",
+      "type": "integer",
+      "default": 7,
+      "min": 6,
+      "max": 9,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "p_dec",
+      "type": "decimal",
+      "default": 2.5,
+      "min": 1,
+      "max": 5,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "p_ch",
+      "type": "choice",
+      "default": "a",
+      "values": [
+       "a",
+       "b"
+      ],
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "p_money",
+      "type": "money",
+      "by_currency": {
+       "XAF": {
+        "default": 100,
+        "min": 50,
+        "max": 200
+       }
+      },
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "p_fixed",
+      "type": "integer",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "adjustable": false,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "sanitary": true
+     },
+     {
+      "code": "p_loss",
+      "type": "decimal",
+      "default": 10,
+      "min": 0,
+      "max": 50,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "params": [
+     {
+      "code": "p_day",
+      "type": "integer",
+      "default": 7,
+      "min": 5,
+      "max": 9,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     },
+     {
+      "code": "p_fixed",
+      "type": "integer",
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ],
+      "sanitary": false
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "params.p_day.min",
+      "reason": "desserrement"
+     },
+     {
+      "property": "params.p_fixed.sanitary",
+      "reason": "desserrement"
+     },
+     {
+      "property": "params.p_fixed.adjustable",
+      "reason": "desserrement"
+     }
+    ],
+    "param": {
+     "p_day": {
+      "min": 6
+     },
+     "p_fixed": {
+      "sanitary": true,
+      "adjustable": false
+     }
+    }
+   }
+  },
+  {
+   "name": "B1 sans politique : parametre fige retire de la liste restaure",
+   "global": "mini",
+   "global_patch": {
+    "override": null,
+    "budget_lines": [],
+    "budget_loss_param": null
+   },
+   "overlay": {
+    "kind": "parcours",
+    "code": "mini",
+    "version": "0.1.0",
+    "level": "org",
+    "base": {
+     "code": "mini",
+     "version_range": "^1.0.0"
+    },
+    "params": [
+     {
+      "code": "p_day",
+      "type": "integer",
+      "default": 7,
+      "min": 6,
+      "max": 9,
+      "adjustable": true,
+      "label_key": "x",
+      "sources": [
+       "src"
+      ]
+     }
+    ]
+   },
+   "expected": {
+    "rejected": [
+     {
+      "property": "params.p_fixed",
+      "reason": "desserrement"
+     }
+    ],
+    "param": {
+     "p_fixed": {
+      "adjustable": false,
+      "default": 1
+     }
+    }
+   }
   }
  ],
  "degree_days": [

@@ -915,9 +915,20 @@ intrants, objets `kpi`, especes, sources) sont des controles du studio (§9.14),
   par defaut ; listes a `code` en `ajout_seulement` champ par champ ; `kind`, `code`, `version`, `level`, `base`,
   `override`, `param_locks`, `derived_from` jamais fusionnes ; `i18n` fusionne cle par cle). Rejets
   `{ property, reason }` (`<prop>` ou `<liste>.<code>.<champ>`).
-- Puis **resserrement sanitaire**, quelles que soient les politiques (SEC-PARC-36) : pour une tache ou une etape du
-  global, `critical` ou `sanitary` vrai ne redevient jamais faux, et la fenetre d'une etape ou d'une tache critique ou
-  sanitaire ne s'elargit pas (valeur du global restauree, rejet `desserrement`).
+- Puis **resserrement seulement**, quelles que soient les politiques declarees (SEC-PARC-26, 36 ; revue v2 B1), sur les
+  valeurs **effectives** : une etape sanitaire est critique sauf `critical: false` ; une tache ou un element de
+  `biosecurity` l'est seulement avec `critical: true`. Pour chaque element du global :
+  - etape sanitaire, tache ou element critique ou `sanitary` : retire par la surcharge -> restaure (rejet
+    `<liste>.<code>`) ; criticite effective vraie qui deviendrait fausse, `sanitary` vrai qui deviendrait faux -> valeur
+    du global restauree ; fenetre plus large (avant ou apres) ou `late_limit_days` plus grand ou absent -> valeur du
+    global restauree ;
+  - parametre : `sanitary` vrai -> faux, `adjustable` faux -> vrai, `type` change, `min` qui baisse, `max` qui monte,
+    `values` qui s'elargit -> valeur du global restauree ; parametre `sanitary` ou fige retire -> restaure ; defaut
+    ramene dans les bornes (ou au defaut du global pour un `choice`). Les bornes `by_currency` d'un prix ne sont pas
+    controlees ici (aucun enjeu sanitaire ; le studio avertit).
+  Chaque restauration donne `{ property: <liste>.<code>[.<champ>], reason: desserrement }`, dans l'ordre : `tasks`,
+  `health_steps`, `biosecurity`, puis `params`, chacun dans l'ordre du global. Une liste sans politique est remplacee en
+  entier par la surcharge (§1, etape 6) : les elements non proteges absents disparaissent, les proteges reviennent.
 - Puis **verrous de la Structure** (`param_locks`, SEC-PARC-41), dans l'ordre, chacun entier ou rien : parametre inconnu
   -> `inconnu` ; `min` qui baisse, `max` qui monte, `value` hors des bornes (ou hors `values`), `adjustable` autre que
   `false`, borne sur un `money` ou un `choice` -> `desserrement`. Accepte : bornes resserrees, `value` devient le defaut et
