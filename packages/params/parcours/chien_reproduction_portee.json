@@ -1,0 +1,1390 @@
+{
+  "kind": "parcours",
+  "code": "chien_reproduction_portee",
+  "version": "0.1.0",
+  "level": "global",
+  "title_key": "parcours.chien_reproduction_portee.titre",
+  "summary_key": "parcours.chien_reproduction_portee.resume",
+  "speculation": "chien",
+  "production_type": "elevage_canin",
+  "subject": {
+    "type": "dog",
+    "species": "chien"
+  },
+  "difficulte": "exigeant",
+  "duration_days": 159,
+  "lead_days": 60,
+  "upgrade": "nouveaux_lots",
+  "a_valider": true,
+  "anchor": {
+    "type": "debut",
+    "label_key": "ancre.c0"
+  },
+  "start_date_adjust": {
+    "max_days_before": 30,
+    "max_days_after": 90
+  },
+  "allow_personal_tasks": true,
+  "milestones": [
+    {
+      "code": "saillie",
+      "day": 12,
+      "max_shift_days": 8,
+      "label_key": "jalon.saillie",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "mise_bas",
+      "day": 75,
+      "max_shift_days": 14,
+      "label_key": "jalon.mise_bas",
+      "sources": [
+        "msd_vet_manual",
+        "pack_global_core"
+      ],
+      "a_valider": true
+    }
+  ],
+  "child_parcours": [
+    {
+      "parcours": "chien_chiot_12m",
+      "milestone": "mise_bas",
+      "subject_type": "dog"
+    }
+  ],
+  "phases": [
+    {
+      "code": "pre_reproduction",
+      "from_day": -60,
+      "to_day": -1,
+      "label_key": "phase.pre_reproduction",
+      "goal_key": "phase.pre_reproduction.but",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "chaleurs_saillie",
+      "from_day": 0,
+      "to_day": 12,
+      "label_key": "phase.chaleurs_saillie",
+      "goal_key": "phase.chaleurs_saillie.but",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "gestation",
+      "from_day": 13,
+      "to_day": 74,
+      "label_key": "phase.gestation",
+      "goal_key": "phase.gestation.but",
+      "sources": [
+        "msd_vet_manual",
+        "pack_global_core"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "mise_bas",
+      "from_day": 75,
+      "to_day": 75,
+      "label_key": "phase.mise_bas",
+      "goal_key": "phase.mise_bas.but",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "lactation_neonatal",
+      "from_day": 76,
+      "to_day": 95,
+      "label_key": "phase.lactation_neonatal",
+      "goal_key": "phase.lactation_neonatal.but",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "sevrage",
+      "from_day": 96,
+      "to_day": 130,
+      "label_key": "phase.sevrage",
+      "goal_key": "phase.sevrage.but",
+      "sources": [
+        "estimation_redacteur",
+        "esccap_gl01"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "cession",
+      "from_day": 131,
+      "to_day": 158,
+      "label_key": "phase.cession",
+      "goal_key": "phase.cession.but",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "tasks": [
+    {
+      "code": "bilan_pre_saillie",
+      "phase": "pre_reproduction",
+      "day": -30,
+      "window": {
+        "before_days": 30,
+        "after_days": 10
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "kg",
+        "min": 0,
+        "max": 100
+      },
+      "label_key": "tache.bilan_pre_saillie",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "rappel_vaccins_lice",
+      "phase": "pre_reproduction",
+      "day": -20,
+      "window": {
+        "before_days": 20,
+        "after_days": 10
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.rappel_vaccins_lice",
+      "sources": [
+        "wsava_2024",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "observation_chaleurs",
+      "phase": "chaleurs_saillie",
+      "day": 0,
+      "window": {
+        "before_days": 0,
+        "after_days": 2
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.observation_chaleurs",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "dosage_progesterone",
+      "every_days": 3,
+      "from_day": 5,
+      "to_day": 12,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "ng/ml",
+        "min": 0,
+        "max": 100
+      },
+      "label_key": "tache.dosage_progesterone",
+      "sources": [
+        "msd_vet_manual",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "saillie_1",
+      "phase": "chaleurs_saillie",
+      "day": 12,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.saillie_1",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "saillie_2",
+      "phase": "gestation",
+      "day": 14,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.saillie_2",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "echographie",
+      "phase": "gestation",
+      "day": 40,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "chiots",
+        "min": 0,
+        "max": 20
+      },
+      "label_key": "tache.echographie",
+      "sources": [
+        "msd_vet_manual",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "augmentation_ration",
+      "phase": "gestation",
+      "day": 47,
+      "window": {
+        "before_days": 5,
+        "after_days": 5
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 5000
+      },
+      "label_key": "tache.augmentation_ration",
+      "sources": [
+        "nrc_2006"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "pesee_lice",
+      "every_days": 14,
+      "from_day": 13,
+      "to_day": 130,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "kg",
+        "min": 0,
+        "max": 100,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_lice",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "radiographie",
+      "phase": "gestation",
+      "day": 67,
+      "window": {
+        "before_days": 3,
+        "after_days": 5
+      },
+      "category": "reproduction",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "chiots",
+        "min": 0,
+        "max": 20
+      },
+      "label_key": "tache.radiographie",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "preparer_caisse",
+      "phase": "gestation",
+      "day": 67,
+      "window": {
+        "before_days": 5,
+        "after_days": 2
+      },
+      "category": "logement",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.preparer_caisse",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "temperature_rectale",
+      "every_days": 1,
+      "from_day": 70,
+      "to_day": 75,
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 30,
+        "max": 43
+      },
+      "label_key": "tache.temperature_rectale",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "surveillance_mise_bas",
+      "phase": "mise_bas",
+      "day": 75,
+      "category": "reproduction",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "chiots",
+        "min": 0,
+        "max": 20
+      },
+      "label_key": "tache.surveillance_mise_bas",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_naissance",
+      "phase": "mise_bas",
+      "day": 75,
+      "category": "pesee",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 2000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_naissance",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_chiots_quotidienne",
+      "every_days": 1,
+      "from_day": 76,
+      "to_day": 89,
+      "category": "pesee",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 5000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_chiots_quotidienne",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "controle_lice_post_partum",
+      "every_days": 1,
+      "from_day": 75,
+      "to_day": 103,
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 30,
+        "max": 43
+      },
+      "label_key": "tache.controle_lice_post_partum",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "temperature_caisse",
+      "every_days": 1,
+      "from_day": 75,
+      "to_day": 103,
+      "category": "ambiance",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "C",
+        "min": 0,
+        "max": 45
+      },
+      "label_key": "tache.temperature_caisse",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_chiots_hebdo",
+      "every_days": 7,
+      "from_day": 96,
+      "to_day": 158,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 30000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_chiots_hebdo",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "debut_bouillie",
+      "phase": "sevrage",
+      "day": 96,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "chiots",
+        "min": 0,
+        "max": 20
+      },
+      "label_key": "tache.debut_bouillie",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "socialisation",
+      "every_days": 1,
+      "from_day": 96,
+      "to_day": 158,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "category": "education",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.socialisation",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "identification",
+      "phase": "cession",
+      "day": 131,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "category": "identification",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.identification",
+      "sources": [
+        "pack_global_core",
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "visite_pre_cession",
+      "phase": "cession",
+      "day": 131,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.visite_pre_cession",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "cession",
+      "phase": "cession",
+      "day": 131,
+      "window": {
+        "before_days": 0,
+        "after_days": 27
+      },
+      "category": "vente",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "chiots",
+        "min": 0,
+        "max": 20
+      },
+      "label_key": "tache.cession",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "bilan_portee",
+      "phase": "cession",
+      "day": 158,
+      "category": "gestion",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "aucune"
+      },
+      "label_key": "tache.bilan_portee",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "health_steps": [
+    {
+      "code": "vermifuge_lice_pre",
+      "disease": "vermifugation",
+      "offset_days": -14,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_lice_pre",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_gestation",
+      "disease": "vermifugation",
+      "offset_days": 52,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_gestation",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_lice_lactation_s2",
+      "disease": "vermifugation",
+      "offset_days": 89,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_lice_lactation_s2",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_lice_lactation_s4",
+      "disease": "vermifugation",
+      "offset_days": 103,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_lice_lactation_s4",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_lice_lactation_s6",
+      "disease": "vermifugation",
+      "offset_days": 117,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_lice_lactation_s6",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "feeding": [
+    {
+      "code": "ration_entretien",
+      "phase": "chaleurs_saillie",
+      "stock_item": "croquettes_chien",
+      "note_key": "alim.ration_entretien",
+      "sources": [
+        "nrc_2006"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "ration_lactation",
+      "phase": "lactation_neonatal",
+      "stock_item": "croquettes_chien",
+      "note_key": "alim.ration_lactation",
+      "sources": [
+        "nrc_2006"
+      ],
+      "a_valider": true
+    }
+  ],
+  "biosecurity": [
+    {
+      "code": "zone_chiots",
+      "critical": true,
+      "label_key": "bio.zone_chiots",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "params": [
+    {
+      "code": "nb_chiots_attendus",
+      "type": "integer",
+      "default": 5,
+      "min": 1,
+      "max": 15,
+      "adjustable": true,
+      "unit": "chiots",
+      "label_key": "param.nb_chiots_attendus",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_cession",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 150000,
+          "min": 10000,
+          "max": 2000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_cession",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_saillie",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 100000,
+          "min": 0,
+          "max": 1000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_saillie",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_croquettes",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 1800,
+          "min": 500,
+          "max": 6000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_croquettes",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_aliment_chiot",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 2500,
+          "min": 500,
+          "max": 8000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_aliment_chiot",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_vaccin_chiot",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 15000,
+          "min": 0,
+          "max": 100000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_vaccin_chiot",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "prix_puce",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 10000,
+          "min": 0,
+          "max": 50000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.prix_puce",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "frais_portee",
+      "type": "money",
+      "by_currency": {
+        "XAF": {
+          "default": 90000,
+          "min": 0,
+          "max": 2000000
+        }
+      },
+      "adjustable": true,
+      "label_key": "param.frais_portee",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "budget_lines": [
+    {
+      "code": "saillie",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "forfait",
+      "price_param": "prix_saillie",
+      "label_key": "budget.saillie",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_lice",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 90,
+      "unit": "kg",
+      "price_param": "prix_croquettes",
+      "label_key": "budget.aliment_lice",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "aliment_chiots",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 30,
+      "unit": "kg",
+      "price_param": "prix_aliment_chiot",
+      "label_key": "budget.aliment_chiots",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "vaccins_chiots",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity_param": "nb_chiots_attendus",
+      "unit": "dose",
+      "price_param": "prix_vaccin_chiot",
+      "label_key": "budget.vaccins_chiots",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "puces",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity_param": "nb_chiots_attendus",
+      "unit": "puce",
+      "price_param": "prix_puce",
+      "label_key": "budget.puces",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "frais",
+      "kind": "cout",
+      "basis": "lot",
+      "quantity": 1,
+      "unit": "portee",
+      "price_param": "frais_portee",
+      "label_key": "budget.frais",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "cession_chiots",
+      "kind": "recette",
+      "basis": "lot",
+      "quantity_param": "nb_chiots_attendus",
+      "unit": "chiot",
+      "price_param": "prix_cession",
+      "label_key": "budget.cession_chiots",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "sources": [
+    {
+      "code": "cm_loi_2001_006",
+      "kind": "autre",
+      "title": "Loi n° 2001/006 du 16 avril 2001 portant nomenclature et reglement zoosanitaire des maladies du betail reputees legalement contagieuses et a declaration obligatoire",
+      "publisher": "Republique du Cameroun, Journal officiel",
+      "year": 2001,
+      "url": "https://old.fsvps.gov.ru/fsvps-docs/ru/importExport/cameroon/files/cameroon_law_2001_6.pdf",
+      "note": "Copie consultee ; art. 3, 14-16, 71-73."
+    },
+    {
+      "code": "wsava_2024",
+      "kind": "institut",
+      "title": "2024 Guidelines for the Vaccination of Dogs and Cats",
+      "publisher": "WSAVA Vaccination Guidelines Group",
+      "year": 2024,
+      "url": "https://wsava.org/wp-content/uploads/2024/05/2024-Guidelines-for-the-Vaccination-of-Dogs-and-Cats.pdf"
+    },
+    {
+      "code": "oms_rage_2018",
+      "kind": "autre",
+      "title": "Expert Consultation on Rabies, troisieme rapport (TRS 1012)",
+      "publisher": "OMS",
+      "year": 2018,
+      "note": "Cite de memoire par le redacteur, a reverifier."
+    },
+    {
+      "code": "esccap_gl01",
+      "kind": "institut",
+      "title": "Guideline 01 - Vermifugation des chiens et des chats (6e edition)",
+      "publisher": "ESCCAP",
+      "year": 2026,
+      "note": "Annee de consultation ; valeurs connues du redacteur, a reverifier sur esccap.org."
+    },
+    {
+      "code": "msd_vet_manual",
+      "kind": "institut",
+      "title": "MSD/Merck Veterinary Manual, chapitres reproduction de la chienne, mise bas, soins neonatals",
+      "publisher": "Merck & Co.",
+      "year": 2026,
+      "note": "Annee de consultation ; valeurs connues du redacteur, a reverifier."
+    },
+    {
+      "code": "nrc_2006",
+      "kind": "institut",
+      "title": "Nutrient Requirements of Dogs and Cats",
+      "publisher": "National Research Council",
+      "year": 2006,
+      "note": "A reverifier."
+    },
+    {
+      "code": "pack_pays_cm",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm pays.CM 1.4.0 (protocoles vaccinaux)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "pack_global_core",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm global.core 1.4.0 (profil chien : gestation 63 jours)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "estimation_redacteur",
+      "kind": "autre",
+      "title": "Estimation du redacteur du contenu technique (valeur [EST]), a confirmer par un expert",
+      "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
+      "year": 2026,
+      "note": "Toute valeur citant cette source est une estimation non validee."
+    }
+  ],
+  "override": {
+    "phases": {
+      "policy": "verrouillee"
+    },
+    "duration_days": {
+      "policy": "verrouillee"
+    },
+    "lead_days": {
+      "policy": "verrouillee"
+    },
+    "subject": {
+      "policy": "verrouillee"
+    },
+    "speculation": {
+      "policy": "verrouillee"
+    },
+    "milestones": {
+      "policy": "verrouillee"
+    },
+    "tasks": {
+      "policy": "ajout_seulement"
+    },
+    "tasks.critical": {
+      "policy": "verrouillee"
+    },
+    "tasks.sanitary": {
+      "policy": "verrouillee"
+    },
+    "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps": {
+      "policy": "ajout_seulement"
+    },
+    "health_steps.disease": {
+      "policy": "verrouillee"
+    },
+    "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps.withdrawal_meat_days": {
+      "policy": "verrouillee"
+    },
+    "health_steps.withdrawal_eggs_days": {
+      "policy": "verrouillee"
+    },
+    "biosecurity": {
+      "policy": "ajout_seulement"
+    },
+    "biosecurity.critical": {
+      "policy": "verrouillee"
+    },
+    "params": {
+      "policy": "ajout_seulement"
+    },
+    "params.type": {
+      "policy": "verrouillee"
+    },
+    "params.min": {
+      "policy": "verrouillee"
+    },
+    "params.max": {
+      "policy": "verrouillee"
+    },
+    "params.adjustable": {
+      "policy": "verrouillee"
+    },
+    "params.sanitary": {
+      "policy": "verrouillee"
+    },
+    "alerts": {
+      "policy": "ajout_seulement"
+    },
+    "alerts.severity": {
+      "policy": "verrouillee"
+    },
+    "kpis": {
+      "policy": "ajout_seulement"
+    }
+  },
+  "i18n": {
+    "fr": {
+      "parcours.chien_reproduction_portee.titre": "Reproduction canine : de la chaleur à la cession",
+      "parcours.chien_reproduction_portee.resume": "Une lice et sa portée : chaleurs, saillie, gestation, mise bas, chiots jusqu’à la cession. Les dates suivent la saillie et la mise bas réelles. Brouillon à valider par un vétérinaire.",
+      "ancre.c0": "Premier jour des chaleurs (pertes de sang)",
+      "jalon.saillie": "Première saillie",
+      "jalon.mise_bas": "Mise bas",
+      "phase.pre_reproduction": "Avant la reproduction",
+      "phase.pre_reproduction.but": "Lice examinée, vaccins à jour, vermifugée",
+      "phase.chaleurs_saillie": "Chaleurs et saillie",
+      "phase.chaleurs_saillie.but": "Saillie au bon moment (vers le 10e à 14e jour des chaleurs)",
+      "phase.gestation": "Gestation",
+      "phase.gestation.but": "Gestation confirmée, ration augmentée au dernier tiers, caisse prête",
+      "phase.mise_bas": "Mise bas",
+      "phase.mise_bas.but": "Tous les chiots nés, placentas comptés",
+      "phase.lactation_neonatal": "Lactation",
+      "phase.lactation_neonatal.but": "Chiots qui marchent, yeux ouverts ; mère en bonne santé",
+      "phase.sevrage": "Sevrage",
+      "phase.sevrage.but": "Chiots qui mangent seuls",
+      "phase.cession": "Cession",
+      "phase.cession.but": "Chaque chiot cédé vacciné, vermifugé, identifié (ou gardé)",
+      "tache.bilan_pre_saillie": "Visite vétérinaire avant la reproduction (vaccins, état corporel, brucellose)",
+      "tache.rappel_vaccins_lice": "Avancer les rappels de vaccins qui tomberaient pendant la gestation",
+      "tache.observation_chaleurs": "Noter le début des chaleurs",
+      "tache.dosage_progesterone": "Dosage de progestérone (si disponible)",
+      "tache.saillie_1": "Première saillie (saisir la date réelle)",
+      "tache.saillie_2": "Deuxième saillie (48 h après)",
+      "tache.echographie": "Échographie de gestation",
+      "tache.augmentation_ration": "Augmenter la ration (aliment chiot ou gestation)",
+      "tache.pesee_lice": "Peser la lice et noter son état corporel",
+      "tache.radiographie": "Radiographie pour compter les chiots (option)",
+      "tache.preparer_caisse": "Installer la caisse de mise bas et le chauffage",
+      "tache.temperature_rectale": "Prendre la température de la lice matin et soir",
+      "tache.surveillance_mise_bas": "Surveiller la mise bas : heure de chaque naissance, chiots vivants, placentas",
+      "tache.pesee_naissance": "Peser chaque chiot, vérifier la tétée (dans les 12 h)",
+      "tache.pesee_chiots_quotidienne": "Peser chaque chiot",
+      "tache.controle_lice_post_partum": "Contrôler la mère : mamelles, pertes, température, appétit",
+      "tache.temperature_caisse": "Lire la température de la caisse",
+      "tache.pesee_chiots_hebdo": "Peser chaque chiot",
+      "tache.debut_bouillie": "Commencer la bouillie d’aliment chiot",
+      "tache.socialisation": "Manipuler et habituer les chiots",
+      "tache.identification": "Poser une puce à chaque chiot",
+      "tache.visite_pre_cession": "Examen vétérinaire des chiots et carnets",
+      "tache.cession": "Remettre les chiots et transmettre les dates des prochains vaccins (rage non faite à 8 semaines)",
+      "tache.bilan_portee": "Clôturer la portée : nés, sevrés, cédés, marge",
+      "soin.vermifuge_lice_pre": "Vermifuger la lice avant les chaleurs",
+      "soin.vermifuge_gestation": "Débuter le fenbendazole quotidien de la lice (jusqu’au 2e jour après la mise bas)",
+      "soin.vermifuge_lice_lactation_s2": "Vermifuger la lice avec les chiots (2 semaines)",
+      "soin.vermifuge_lice_lactation_s4": "Vermifuger la lice avec les chiots (4 semaines)",
+      "soin.vermifuge_lice_lactation_s6": "Vermifuger la lice avec les chiots (6 semaines)",
+      "alim.ration_entretien": "Aliment adulte de qualité, ration d’entretien selon le poids",
+      "alim.ration_lactation": "Aliment chiot à volonté au pic de lactation (2 à 4 fois l’entretien)",
+      "bio.zone_chiots": "Zone des chiots propre, sèche, lavable, à l’abri des chiens extérieurs (parvovirose)",
+      "param.nb_chiots_attendus": "Chiots cédés attendus",
+      "param.prix_cession": "Prix de cession par chiot",
+      "param.prix_saillie": "Prix de la saillie",
+      "param.prix_croquettes": "Prix des croquettes (kg)",
+      "param.prix_aliment_chiot": "Prix de l’aliment chiot (kg)",
+      "param.prix_vaccin_chiot": "Prix d’un vaccin de chiot",
+      "param.prix_puce": "Prix d’une puce électronique",
+      "param.frais_portee": "Vétérinaire, vermifuges, antiparasitaires, matériel, divers",
+      "budget.saillie": "Saillie (étalon extérieur)",
+      "budget.aliment_lice": "Alimentation de la lice (environ 5 mois)",
+      "budget.aliment_chiots": "Alimentation des chiots (sevrage)",
+      "budget.vaccins_chiots": "Vaccins des chiots avant cession",
+      "budget.puces": "Identification des chiots",
+      "budget.frais": "Vétérinaire, vermifuges, antiparasitaires, matériel, divers",
+      "budget.cession_chiots": "Cession des chiots"
+    },
+    "en": {
+      "parcours.chien_reproduction_portee.titre": "Dog breeding: from heat to puppy sale",
+      "parcours.chien_reproduction_portee.resume": "A bitch and her litter: heat, mating, gestation, whelping, puppies until sale. Dates follow the real mating and whelping. Draft to be validated by a veterinarian.",
+      "phase.pre_reproduction": "Before breeding",
+      "phase.chaleurs_saillie": "Heat and mating",
+      "phase.gestation": "Gestation",
+      "phase.mise_bas": "Whelping",
+      "phase.lactation_neonatal": "Lactation",
+      "phase.sevrage": "Weaning",
+      "phase.cession": "Puppy sale"
+    }
+  }
+}

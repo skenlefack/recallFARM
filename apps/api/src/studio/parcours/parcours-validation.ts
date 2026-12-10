@@ -84,6 +84,8 @@ export interface ParcoursValidationInput {
   global?: unknown;
   /** Served version of the same path (complete document): mandatory steps may not be removed, delayed or widened. */
   served?: unknown;
+  /** Codes of the paths the caller knows (served or in the same import): a child path must be one of them. */
+  knownParcours?: ReadonlySet<string>;
 }
 
 export interface ParcoursValidationResult {
@@ -423,7 +425,7 @@ const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/iu;
 function personalDataWarnings(doc: unknown, warnings: ParcoursCheck[]): void {
   const walk = (v: unknown, path: string, key: string): void => {
     if (isStr(v)) {
-      if (key === 'url') return;
+      if (key === 'url' || /^\d{4}-\d{2}-\d{2}$/.test(v)) return;
       if (EMAIL.test(v) || PHONE.test(v)) warnings.push({ path, code: 'donnee_personnelle', message: 'ce texte ressemble a un numero de telephone ou a une adresse e-mail : aucune donnee personnelle dans un parcours (SEC-PARC-17)' });
       return;
     }
@@ -524,6 +526,14 @@ export function validateParcours(input: ParcoursValidationInput): ParcoursValida
   for (const v of views) stackChecks(resolved, v, errors, warnings);
   if (isObj(input.served)) servedChecks(resolved, input.served, views, errors);
   labelChecks(resolved, views, errors, warnings);
+  const milestones = new Set(list(resolved.milestones).map((m) => m.code));
+  list(resolved.child_parcours).forEach((c, i) => {
+    const p = at('child_parcours', i);
+    if (!milestones.has(c.milestone)) errors.push({ path: at(p, 'milestone'), code: 'jalon_inconnu', message: `jalon absent du parcours : ${String(c.milestone)}` });
+    if (input.knownParcours && isStr(c.parcours) && !input.knownParcours.has(c.parcours)) {
+      errors.push({ path: at(p, 'parcours'), code: 'parcours_enfant_inconnu', message: `parcours enfant inconnu : ${c.parcours}` });
+    }
+  });
 
   if (!own(doc, 'base') && !own(doc, 'difficulte')) {
     warnings.push({ path: 'difficulte', code: 'difficulte_absente', message: 'difficulte non renseignee (facile, moyen, exigeant) : le catalogue ne l\'affichera pas (D-17 P-13)' });

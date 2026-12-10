@@ -1,0 +1,935 @@
+{
+  "kind": "parcours",
+  "code": "chien_chiot_12m",
+  "version": "0.1.0",
+  "level": "global",
+  "title_key": "parcours.chien_chiot_12m.titre",
+  "summary_key": "parcours.chien_chiot_12m.resume",
+  "speculation": "chien",
+  "subject": {
+    "type": "dog",
+    "species": "chien"
+  },
+  "difficulte": "facile",
+  "duration_days": 365,
+  "upgrade": "nouveaux_lots",
+  "a_valider": true,
+  "start_date_adjust": {
+    "max_days_before": 30,
+    "max_days_after": 30
+  },
+  "allow_personal_tasks": true,
+  "phases": [
+    {
+      "code": "neonatal",
+      "from_day": 0,
+      "to_day": 20,
+      "label_key": "phase.neonatal",
+      "goal_key": "phase.neonatal.but",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "sevrage",
+      "from_day": 21,
+      "to_day": 55,
+      "label_key": "phase.sevrage",
+      "goal_key": "phase.sevrage.but",
+      "sources": [
+        "estimation_redacteur",
+        "esccap_gl01"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "primovaccination",
+      "from_day": 56,
+      "to_day": 111,
+      "label_key": "phase.primovaccination",
+      "goal_key": "phase.primovaccination.but",
+      "sources": [
+        "wsava_2024",
+        "pack_pays_cm"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "jeune",
+      "from_day": 112,
+      "to_day": 181,
+      "label_key": "phase.jeune",
+      "goal_key": "phase.jeune.but",
+      "sources": [
+        "wsava_2024"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "junior",
+      "from_day": 182,
+      "to_day": 364,
+      "label_key": "phase.junior",
+      "goal_key": "phase.junior.but",
+      "sources": [
+        "wsava_2024",
+        "pack_pays_cm"
+      ],
+      "a_valider": true
+    }
+  ],
+  "health_steps": [
+    {
+      "code": "vermifuge_s2",
+      "disease": "vermifugation",
+      "offset_days": 14,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_s2",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_s4",
+      "disease": "vermifugation",
+      "offset_days": 28,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_s4",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_s6",
+      "disease": "vermifugation",
+      "offset_days": 42,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_s6",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "chppil_s8",
+      "disease": "chppil",
+      "offset_days": 56,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "injection",
+      "label_key": "soin.chppil_s8",
+      "sources": [
+        "pack_pays_cm",
+        "wsava_2024"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_s8",
+      "disease": "vermifugation",
+      "offset_days": 56,
+      "window": {
+        "before_days": 2,
+        "after_days": 3
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_s8",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "chppil_s12",
+      "disease": "chppil",
+      "offset_days": 84,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "injection",
+      "label_key": "soin.chppil_s12",
+      "sources": [
+        "pack_pays_cm"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m3",
+      "disease": "vermifugation",
+      "offset_days": 84,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m3",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "rage_m3",
+      "disease": "rage",
+      "offset_days": 90,
+      "window": {
+        "before_days": 0,
+        "after_days": 3
+      },
+      "route": "injection",
+      "stock_item": "vaccin_rage",
+      "label_key": "soin.rage_m3",
+      "sources": [
+        "pack_pays_cm",
+        "cm_loi_2001_006"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "chppil_s16",
+      "disease": "chppil",
+      "offset_days": 112,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "injection",
+      "label_key": "soin.chppil_s16",
+      "sources": [
+        "wsava_2024"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m4",
+      "disease": "vermifugation",
+      "offset_days": 112,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m4",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m5",
+      "disease": "vermifugation",
+      "offset_days": 140,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m5",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m6",
+      "disease": "vermifugation",
+      "offset_days": 168,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m6",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "chppil_s26",
+      "disease": "chppil",
+      "offset_days": 182,
+      "window": {
+        "before_days": 3,
+        "after_days": 3
+      },
+      "route": "injection",
+      "label_key": "soin.chppil_s26",
+      "sources": [
+        "wsava_2024"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m9",
+      "disease": "vermifugation",
+      "offset_days": 258,
+      "window": {
+        "before_days": 7,
+        "after_days": 14
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m9",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "vermifuge_m12",
+      "disease": "vermifugation",
+      "offset_days": 348,
+      "window": {
+        "before_days": 7,
+        "after_days": 14
+      },
+      "route": "orale",
+      "stock_item": "vermifuge",
+      "label_key": "soin.vermifuge_m12",
+      "sources": [
+        "esccap_gl01"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "tasks": [
+    {
+      "code": "pesee_naissance",
+      "phase": "neonatal",
+      "day": 0,
+      "category": "pesee",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 2000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_naissance",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_quotidienne",
+      "every_days": 1,
+      "from_day": 1,
+      "to_day": 14,
+      "category": "pesee",
+      "critical": true,
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 5000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_quotidienne",
+      "sources": [
+        "msd_vet_manual"
+      ],
+      "a_valider": true
+    },
+    {
+      "code": "pesee_hebdo",
+      "every_days": 7,
+      "from_day": 21,
+      "to_day": 84,
+      "window": {
+        "before_days": 1,
+        "after_days": 1
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "g",
+        "min": 0,
+        "max": 30000,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_hebdo",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "pesee_mensuelle",
+      "every_days": 30,
+      "from_day": 90,
+      "to_day": 364,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "category": "pesee",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "decimal",
+        "unit": "kg",
+        "min": 0,
+        "max": 100,
+        "link": "weighing"
+      },
+      "label_key": "tache.pesee_mensuelle",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "debut_bouillie",
+      "phase": "sevrage",
+      "day": 21,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "alimentation",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.debut_bouillie",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "socialisation",
+      "every_days": 1,
+      "from_day": 21,
+      "to_day": 84,
+      "window": {
+        "before_days": 0,
+        "after_days": 1
+      },
+      "category": "education",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.socialisation",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "identification",
+      "phase": "primovaccination",
+      "day": 56,
+      "window": {
+        "before_days": 7,
+        "after_days": 7
+      },
+      "category": "identification",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.identification",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "visite_veterinaire",
+      "phase": "primovaccination",
+      "day": 56,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.visite_veterinaire",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "antiparasitaire_externe",
+      "every_days": 30,
+      "from_day": 56,
+      "to_day": 364,
+      "window": {
+        "before_days": 3,
+        "after_days": 7
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "booleen"
+      },
+      "label_key": "tache.antiparasitaire_externe",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "controle_tiques",
+      "every_days": 7,
+      "from_day": 56,
+      "to_day": 364,
+      "window": {
+        "before_days": 2,
+        "after_days": 2
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": false
+      },
+      "measure": {
+        "type": "nombre",
+        "unit": "tiques",
+        "min": 0,
+        "max": 1000
+      },
+      "label_key": "tache.controle_tiques",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    },
+    {
+      "code": "visite_annuelle",
+      "phase": "junior",
+      "day": 350,
+      "window": {
+        "before_days": 30,
+        "after_days": 14
+      },
+      "category": "sante",
+      "reminder": {
+        "enabled": true,
+        "channel_class": "app"
+      },
+      "measure": {
+        "type": "texte"
+      },
+      "label_key": "tache.visite_annuelle",
+      "sources": [
+        "wsava_2024"
+      ],
+      "field_sources": {
+        "window": [
+          "estimation_redacteur"
+        ]
+      },
+      "a_valider": true
+    }
+  ],
+  "feeding": [
+    {
+      "code": "aliment_chiot_sevrage",
+      "phase": "sevrage",
+      "stock_item": "croquettes_chien",
+      "note_key": "alim.aliment_chiot_sevrage",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "biosecurity": [
+    {
+      "code": "zone_chiots",
+      "critical": true,
+      "label_key": "bio.zone_chiots",
+      "sources": [
+        "estimation_redacteur"
+      ],
+      "a_valider": true
+    }
+  ],
+  "sources": [
+    {
+      "code": "cm_loi_2001_006",
+      "kind": "autre",
+      "title": "Loi n° 2001/006 du 16 avril 2001 portant nomenclature et reglement zoosanitaire des maladies du betail reputees legalement contagieuses et a declaration obligatoire",
+      "publisher": "Republique du Cameroun, Journal officiel",
+      "year": 2001,
+      "url": "https://old.fsvps.gov.ru/fsvps-docs/ru/importExport/cameroon/files/cameroon_law_2001_6.pdf",
+      "note": "Copie consultee ; art. 3, 14-16, 71-73."
+    },
+    {
+      "code": "wsava_2024",
+      "kind": "institut",
+      "title": "2024 Guidelines for the Vaccination of Dogs and Cats",
+      "publisher": "WSAVA Vaccination Guidelines Group",
+      "year": 2024,
+      "url": "https://wsava.org/wp-content/uploads/2024/05/2024-Guidelines-for-the-Vaccination-of-Dogs-and-Cats.pdf"
+    },
+    {
+      "code": "oms_rage_2018",
+      "kind": "autre",
+      "title": "Expert Consultation on Rabies, troisieme rapport (TRS 1012)",
+      "publisher": "OMS",
+      "year": 2018,
+      "note": "Cite de memoire par le redacteur, a reverifier."
+    },
+    {
+      "code": "esccap_gl01",
+      "kind": "institut",
+      "title": "Guideline 01 - Vermifugation des chiens et des chats (6e edition)",
+      "publisher": "ESCCAP",
+      "year": 2026,
+      "note": "Annee de consultation ; valeurs connues du redacteur, a reverifier sur esccap.org."
+    },
+    {
+      "code": "msd_vet_manual",
+      "kind": "institut",
+      "title": "MSD/Merck Veterinary Manual, chapitres reproduction de la chienne, mise bas, soins neonatals",
+      "publisher": "Merck & Co.",
+      "year": 2026,
+      "note": "Annee de consultation ; valeurs connues du redacteur, a reverifier."
+    },
+    {
+      "code": "nrc_2006",
+      "kind": "institut",
+      "title": "Nutrient Requirements of Dogs and Cats",
+      "publisher": "National Research Council",
+      "year": 2006,
+      "note": "A reverifier."
+    },
+    {
+      "code": "pack_pays_cm",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm pays.CM 1.4.0 (protocoles vaccinaux)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "pack_global_core",
+      "kind": "autre",
+      "title": "Pack de parametres RecallFarm global.core 1.4.0 (profil chien : gestation 63 jours)",
+      "publisher": "RecallFarm",
+      "year": 2026
+    },
+    {
+      "code": "estimation_redacteur",
+      "kind": "autre",
+      "title": "Estimation du redacteur du contenu technique (valeur [EST]), a confirmer par un expert",
+      "publisher": "RecallFarm, contenu brouillon (D-17 P-5)",
+      "year": 2026,
+      "note": "Toute valeur citant cette source est une estimation non validee."
+    }
+  ],
+  "override": {
+    "phases": {
+      "policy": "verrouillee"
+    },
+    "duration_days": {
+      "policy": "verrouillee"
+    },
+    "lead_days": {
+      "policy": "verrouillee"
+    },
+    "subject": {
+      "policy": "verrouillee"
+    },
+    "speculation": {
+      "policy": "verrouillee"
+    },
+    "milestones": {
+      "policy": "verrouillee"
+    },
+    "tasks": {
+      "policy": "ajout_seulement"
+    },
+    "tasks.critical": {
+      "policy": "verrouillee"
+    },
+    "tasks.sanitary": {
+      "policy": "verrouillee"
+    },
+    "tasks.day": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps": {
+      "policy": "ajout_seulement"
+    },
+    "health_steps.disease": {
+      "policy": "verrouillee"
+    },
+    "health_steps.offset_days": {
+      "policy": "bornee",
+      "min_delta": -2,
+      "max_delta": 2
+    },
+    "health_steps.withdrawal_meat_days": {
+      "policy": "verrouillee"
+    },
+    "health_steps.withdrawal_eggs_days": {
+      "policy": "verrouillee"
+    },
+    "biosecurity": {
+      "policy": "ajout_seulement"
+    },
+    "biosecurity.critical": {
+      "policy": "verrouillee"
+    },
+    "params": {
+      "policy": "ajout_seulement"
+    },
+    "params.type": {
+      "policy": "verrouillee"
+    },
+    "params.min": {
+      "policy": "verrouillee"
+    },
+    "params.max": {
+      "policy": "verrouillee"
+    },
+    "params.adjustable": {
+      "policy": "verrouillee"
+    },
+    "params.sanitary": {
+      "policy": "verrouillee"
+    },
+    "alerts": {
+      "policy": "ajout_seulement"
+    },
+    "alerts.severity": {
+      "policy": "verrouillee"
+    },
+    "kpis": {
+      "policy": "ajout_seulement"
+    }
+  },
+  "i18n": {
+    "fr": {
+      "parcours.chien_chiot_12m.titre": "Chiot de la naissance à 12 mois",
+      "parcours.chien_chiot_12m.resume": "Première année du chiot : sevrage, vermifugations, primovaccination, rage obligatoire, identification. Brouillon à valider par un vétérinaire.",
+      "phase.neonatal": "Nouveau-né",
+      "phase.neonatal.but": "Chiot qui tète, prend du poids chaque jour, au chaud",
+      "phase.sevrage": "Sevrage",
+      "phase.sevrage.but": "Chiot qui mange seul",
+      "phase.primovaccination": "Primovaccination",
+      "phase.primovaccination.but": "Vaccins de 8, 12 et 16 semaines et rage faits, chiot identifié",
+      "phase.jeune": "Jeune chien",
+      "phase.jeune.but": "Rappel de 26 semaines préparé",
+      "phase.junior": "Junior",
+      "phase.junior.but": "Chien à jour de ses vaccins à 12 mois, passage au suivi adulte",
+      "soin.vermifuge_s2": "Vermifuger le chiot (2 semaines)",
+      "soin.vermifuge_s4": "Vermifuger le chiot (4 semaines)",
+      "soin.vermifuge_s6": "Vermifuger le chiot (6 semaines)",
+      "soin.chppil_s8": "Vaccin CHPPiL (8 semaines)",
+      "soin.vermifuge_s8": "Vermifuger le chiot (8 semaines)",
+      "soin.chppil_s12": "Vaccin CHPPiL (12 semaines)",
+      "soin.vermifuge_m3": "Vermifuger le chiot (3 mois)",
+      "soin.rage_m3": "Vaccin contre la rage (3 mois) et certificat : obligatoire",
+      "soin.chppil_s16": "Vaccin CHPPiL (16 semaines, dernière dose de primovaccination)",
+      "soin.vermifuge_m4": "Vermifuger le chiot (4 mois)",
+      "soin.vermifuge_m5": "Vermifuger le chiot (5 mois)",
+      "soin.vermifuge_m6": "Vermifuger le chiot (6 mois)",
+      "soin.chppil_s26": "Rappel CHPPiL (26 semaines)",
+      "soin.vermifuge_m9": "Vermifuger le chien (tous les 3 mois)",
+      "soin.vermifuge_m12": "Vermifuger le chien (tous les 3 mois)",
+      "tache.pesee_naissance": "Peser le chiot et vérifier la tétée (dans les 12 h)",
+      "tache.pesee_quotidienne": "Peser le chiot",
+      "tache.pesee_hebdo": "Peser le chiot",
+      "tache.pesee_mensuelle": "Peser le chien et noter son état corporel",
+      "tache.debut_bouillie": "Commencer la bouillie d’aliment chiot",
+      "tache.socialisation": "Manipuler le chiot, l’habituer aux bruits et aux personnes",
+      "tache.identification": "Poser la puce électronique (15 chiffres)",
+      "tache.visite_veterinaire": "Examen vétérinaire et carnet de santé",
+      "tache.antiparasitaire_externe": "Traiter contre les tiques et les puces",
+      "tache.controle_tiques": "Inspecter la peau et les oreilles",
+      "tache.visite_annuelle": "Visite de santé à 12 mois et passage au suivi adulte",
+      "alim.aliment_chiot_sevrage": "Bouillie puis croquettes chiot, 3 à 4 repas par jour",
+      "bio.zone_chiots": "Zone des chiots propre, sèche, lavable, à l’abri des chiens extérieurs (parvovirose)"
+    },
+    "en": {
+      "parcours.chien_chiot_12m.titre": "Puppy from birth to 12 months",
+      "parcours.chien_chiot_12m.resume": "First year of the puppy: weaning, deworming, primary vaccination, mandatory rabies, identification. Draft to be validated by a veterinarian.",
+      "phase.neonatal": "Newborn",
+      "phase.sevrage": "Weaning",
+      "phase.primovaccination": "Primary vaccination",
+      "phase.jeune": "Young dog",
+      "phase.junior": "Junior"
+    }
+  }
+}

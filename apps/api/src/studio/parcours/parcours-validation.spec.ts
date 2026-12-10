@@ -435,3 +435,17 @@ describe('libelles, donnees personnelles, rappels externes', () => {
     expect(warns(at(3))).not.toContain('rappels_externes_frequents');
   });
 });
+
+describe('parcours enfants (jalons, ADR-023 point 12)', () => {
+  const withChild = (milestone: string) =>
+    withDoc((d) => {
+      d.milestones = [{ code: 'naissance', day: 30, max_shift_days: 5, label_key: 'p.t1' }];
+      d.child_parcours = [{ parcours: 'parcours_jeune', milestone, subject_type: 'batch' }];
+    });
+  it('jalon connu et parcours connu acceptes ; jalon inconnu, parcours inconnu refuses', () => {
+    expect(codes(withChild('naissance'))).toEqual([]);
+    expect(codes(withChild('sevrage'))).toEqual(['jalon_inconnu']);
+    expect(codes(withChild('naissance'), { knownParcours: new Set(['parcours_jeune']) })).toEqual([]);
+    expect(codes(withChild('naissance'), { knownParcours: new Set(['autre']) })).toEqual(['parcours_enfant_inconnu']);
+  });
+});
