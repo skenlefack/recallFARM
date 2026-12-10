@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/contracts/pack-objet-suivi-taches.schema.json",
+  "title": "Objet de pack task_tracking_policy (D-17 P-10, P-11.2, ADR-023 point 9)",
+  "description": "Parametres du suivi des taches de parcours, par niveau global, pays, org (jamais filiere ni ferme). Resolu par ENGINES.md §1 ; le niveau global declare ses politiques. Regles du studio non exprimables ici (SEC-PARC-37) : un niveau org ne peut ni retirer un rappel de tache critique (critical_reminders verrouille a true), ni le rendre plus rare que le pays (before_open_days et after_close_days en bornee avec min_delta/max_delta qui ne relachent pas), ni depasser les plafonds de quotas de la plateforme. Un seul objet par pile resolue (le premier par code sinon, journal error). Libelles des statuts et des motifs : i18n du pack (cles task_status.<statut>, task_reason.<motif>).",
+  "type": "object",
+  "required": ["kind", "code", "grave_delay_days", "reminders", "limits", "recalc", "reasons"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "task_tracking_policy" },
+    "code": { "type": "string", "pattern": "^[a-z0-9_]{1,50}$" },
+    "optional_statuses": {
+      "type": "array", "uniqueItems": true, "maxItems": 1,
+      "items": { "enum": ["reportee"] },
+      "description": "Statuts optionnels actives (liste fermee du moteur, ENGINES.md §9.5). Sans `reportee`, une realisation `reporte` est ignoree (motif statut_inactif)."
+    },
+    "grave_delay_days": { "type": "integer", "minimum": 1, "maximum": 60, "description": "Retard grave : realisee au moins ce nombre de jours apres la fin de fenetre, ou non realisee (rapport, §9.8)." },
+    "reminders": {
+      "type": "object",
+      "required": ["before_open_days", "at_close", "after_close_days", "critical_reminders"],
+      "additionalProperties": false,
+      "properties": {
+        "before_open_days": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Rappel « ouverture » : jours avant l'ouverture de la fenetre (0 = le jour d'ouverture)." },
+        "at_close": { "type": "boolean", "description": "Rappel « fermeture » le dernier jour de la fenetre si la tache n'est pas faite." },
+        "after_close_days": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Relance « retard » ce nombre de jours apres la fermeture (0 = aucune)." },
+        "critical_reminders": { "const": true, "description": "Les taches critiques gardent toujours leurs rappels (SEC-PARC-37, 38)." },
+        "escalation": {
+          "type": "object",
+          "required": ["after_close_days", "to", "critical_only"],
+          "additionalProperties": false,
+          "properties": {
+            "after_close_days": { "type": "integer", "minimum": 0, "maximum": 30 },
+            "to": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["organisation", "veterinaire"] }, "description": "Membres consentants de la Structure seulement (SEC-PARC-42)." },
+            "critical_only": { "type": "boolean" }
+          }
+        },
+        "reminder_plan": { "type": "string", "pattern": "^[a-z0-9_]{1,50}$", "description": "Code d'un reminder_plan de la pile pour les canaux externes ; absent : celui du pays." }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "required": ["max_personal_tasks", "max_relances_per_task", "external_per_farm_day", "quiet_hours"],
+      "additionalProperties": false,
+      "properties": {
+        "max_personal_tasks": { "type": "integer", "minimum": 0, "maximum": 200 },
+        "max_relances_per_task": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "external_per_farm_day": { "type": "integer", "minimum": 0, "maximum": 5, "description": "Messages externes (SMS, WhatsApp, voix, e-mail) par ferme et par jour, tous rappels de taches confondus." },
+        "quiet_hours": {
+          "type": "object", "required": ["from", "to"], "additionalProperties": false,
+          "description": "Heures calmes dans le fuseau du pays (ENGINES.md §6).",
+          "properties": { "from": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }, "to": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" } }
+        }
+      }
+    },
+    "recalc": { "enum": ["preserver_realisees"], "description": "Politique de recalcul (liste fermee) : les cles stables conservent les realisations, une realisation garde sa fenetre capturee (§9.5)." },
+    "reasons": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "enum": ["lot_vendu", "lot_cloture", "sujet_mort", "produit_indisponible", "materiel_indisponible", "avis_veterinaire", "meteo", "deja_fait_ailleurs", "autre"] },
+      "description": "Motifs proposes pour annuler ou reporter (liste fermee du moteur ; texte court facultatif <= 280 caracteres en plus)."
+    },
+    "override": { "type": "object" }
+  }
+}

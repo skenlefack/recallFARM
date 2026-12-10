@@ -1,0 +1,1634 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://recallfarm.org/schemas/params/parcours.schema.json",
+  "title": "Parcours d'elevage RecallFarm (D-17, ADR-023, ENGINES.md §9)",
+  "description": "Document d'un parcours (itineraire technique d'une production). Regle de SAISIE (studio, sources du depot), jamais appliquee en lecture d'une version publiee (ADR-007). Deux formes : document COMPLET (global, ou org en copie) et SURCHARGE org (presence de `base` : document partiel du meme code, resolu par ENGINES.md §1 sous les politiques `override` du parcours global). Les regles qui croisent les champs (phases contigues, jour d'une tache dans sa phase, cles de parametres uniques, references aux kpis et aux parametres, bornes et defauts) sont dans parcoursErrors (ENGINES.md §9.2, vecteurs packages/params/vectors/parcours.json, groupe structure) ; les references a la pile de la ferme (maladies, intrants, objets kpi, especes, sources citees) sont des controles du studio (§9.9). Aucun montant en flottant : unite mineure ISO 4217 par devise. Limites (SEC-PARC-20, Q-PARC-SEC-10) : contenu canonique <= 256 Kio, profondeur JSON <= 8, textes <= 2 000 caracteres (controles du studio et du chargement Dart, hors schema).",
+  "type": "object",
+  "required": [
+    "kind",
+    "code",
+    "version",
+    "level"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "const": "parcours"
+    },
+    "code": {
+      "$ref": "#/$defs/snake"
+    },
+    "version": {
+      "$ref": "#/$defs/semver"
+    },
+    "level": {
+      "enum": [
+        "global",
+        "org"
+      ]
+    },
+    "speculation": {
+      "$ref": "#/$defs/snake",
+      "description": "Alias canonique d'un pack filiere (ENGINES.md §4.1) : le catalogue d'une ferme ne propose que les parcours de ses speculations."
+    },
+    "production_type": {
+      "$ref": "#/$defs/snake",
+      "description": "Code d'un objet production_type de la pile (facultatif)."
+    },
+    "subject": {
+      "type": "object",
+      "required": [
+        "type",
+        "species"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "batch",
+            "dog",
+            "animal"
+          ],
+          "description": "Type d'entite du code (ENGINES.md §4) qui suit le parcours."
+        },
+        "species": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un species_profile de la pile."
+        }
+      }
+    },
+    "title_key": {
+      "$ref": "#/$defs/i18nKey"
+    },
+    "summary_key": {
+      "$ref": "#/$defs/i18nKey"
+    },
+    "duration_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3650,
+      "description": "Nombre de jours du parcours : jours 0 a duration_days - 1 ; le jour 0 est la date d'entree du sujet (mise en place, empoissonnement, naissance)."
+    },
+    "lead_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90,
+      "default": 0,
+      "description": "Jours de preparation avant le jour 0 (ex. bassin prepare a J-21) : la premiere phase commence a -lead_days."
+    },
+    "anchor": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "debut (defaut) : la ferme saisit la date du jour 0 ; cible : la ferme saisit la date de l'evenement vise (ex. vente pour une fete) et le jour 0 en est deduit (startFromTarget, ENGINES.md §9.13).",
+      "properties": {
+        "type": {
+          "enum": [
+            "debut",
+            "cible"
+          ]
+        },
+        "target_day": {
+          "$ref": "#/$defs/day"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        }
+      }
+    },
+    "milestones": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/milestone"
+      },
+      "description": "Jalons dates par la ferme au fil des evenements (chaleurs, saillie, mise bas, debut des pluies) : a partir du jour prevu d'un jalon saisi, les echeances suivent sa date reelle (ENGINES.md §9.6)."
+    },
+    "child_parcours": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/childParcours"
+      },
+      "description": "Parcours propres aux jeunes nes pendant ce parcours (portee, veaux) : proposes a l'enregistrement de la naissance, jamais ouverts sans action de la ferme."
+    },
+    "upgrade": {
+      "enum": [
+        "nouveaux_lots",
+        "proposee",
+        "imposee_sanitaire"
+      ],
+      "default": "nouveaux_lots",
+      "description": "Effet de la publication de CETTE version sur les lots qui suivent une version anterieure (ADR-023 point 7)."
+    },
+    "a_valider": {
+      "type": "boolean",
+      "description": "Contenu non encore valide par un expert (sources publiques). Une version qui porte une marque a_valider (ici ou sur un element) ne peut ni etre validee ni publiee."
+    },
+    "start_date_adjust": {
+      "type": "object",
+      "required": [
+        "max_days_before",
+        "max_days_after"
+      ],
+      "additionalProperties": false,
+      "description": "Bornes du deplacement de la date de demarrage par la ferme (D-17 P-12 : au plus 30 j avant, 90 j apres la date choisie a l'ouverture ; figee des la premiere tache realisee). Absent : non modifiable.",
+      "properties": {
+        "max_days_before": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        },
+        "max_days_after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90
+        }
+      }
+    },
+    "allow_personal_tasks": {
+      "type": "boolean",
+      "default": true,
+      "description": "La ferme peut ajouter des taches personnelles (plafond : politique de suivi, 200 au plus, SEC-PARC-40)."
+    },
+    "base": {
+      "type": "object",
+      "required": [
+        "code",
+        "version_range"
+      ],
+      "additionalProperties": false,
+      "description": "SURCHARGE org seulement : parcours global de meme code et plage de versions sur laquelle la surcharge s'applique.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "version_range": {
+          "type": "string",
+          "pattern": "^[\\^~=]?(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+        }
+      }
+    },
+    "derived_from": {
+      "type": "object",
+      "required": [
+        "code",
+        "version",
+        "content_hash"
+      ],
+      "additionalProperties": false,
+      "description": "COPIE org ou duplication : parcours source (code, version, empreinte). Pose par le serveur, jamais modifie ensuite (SEC-PARC-03, 44).",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 du contenu canonique du parent (SEC-PARC-03)."
+        }
+      }
+    },
+    "param_locks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/paramLock"
+      },
+      "description": "SURCHARGE org seulement : verrous de la Structure pour ses membres, appliques apres la resolution §1 et seulement s'ils resserrent (ENGINES.md §9.3, SEC-PARC-41)."
+    },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 60,
+      "items": {
+        "$ref": "#/$defs/phase"
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    },
+    "health_steps": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/healthStep"
+      }
+    },
+    "feeding": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/feeding"
+      }
+    },
+    "biosecurity": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/biosecurity"
+      }
+    },
+    "kpis": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/kpiTarget"
+      }
+    },
+    "alerts": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/alert"
+      }
+    },
+    "params": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/param"
+      }
+    },
+    "budget_lines": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/budgetLine"
+      }
+    },
+    "budget_loss_param": {
+      "$ref": "#/$defs/snake",
+      "description": "Cle d'un parametre `decimal` (pourcentage, 2 decimales au plus) : pertes du lot ; sujet_final = effectif - arrondi(effectif x pertes / 100)."
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "override": {
+      "type": "object",
+      "description": "Politiques de surcharge pour une SURCHARGE org (ENGINES.md §1), ex. health_steps en ajout_seulement, health_steps.disease verrouillee, phases verrouillee."
+    },
+    "i18n": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "base"
+        ]
+      },
+      "then": {
+        "properties": {
+          "level": {
+            "const": "org"
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "derived_from"
+              ]
+            },
+            {
+              "required": [
+                "phases"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "speculation",
+          "subject",
+          "title_key",
+          "duration_days",
+          "phases",
+          "sources"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "base"
+          ]
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "param_locks"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "snake": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+    },
+    "i18nKey": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.]{1,80}$"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"
+    },
+    "day": {
+      "type": "integer",
+      "minimum": -90,
+      "maximum": 3649,
+      "description": "Jour du parcours ; negatif seulement avec lead_days (preparation avant le jour 0)."
+    },
+    "sourceRefs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/snake"
+      },
+      "description": "Codes de `sources` du document."
+    },
+    "fieldSources": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_]{1,50}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/sourceRefs"
+      },
+      "description": "Source propre a une valeur de l'element (ex. { \"to_day\": [\"aviagen_2022\"] }), en plus des sources de l'element."
+    },
+    "phase": {
+      "type": "object",
+      "required": [
+        "code",
+        "from_day",
+        "to_day",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "from_day": {
+          "$ref": "#/$defs/day"
+        },
+        "to_day": {
+          "$ref": "#/$defs/day"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "goal_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "code",
+        "category",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "day"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "day_param"
+                ]
+              },
+              {
+                "required": [
+                  "every_days"
+                ]
+              },
+              {
+                "required": [
+                  "from_day"
+                ]
+              },
+              {
+                "required": [
+                  "to_day"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "day_param"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "day"
+                ]
+              },
+              {
+                "required": [
+                  "every_days"
+                ]
+              },
+              {
+                "required": [
+                  "from_day"
+                ]
+              },
+              {
+                "required": [
+                  "to_day"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "every_days"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "day"
+                ]
+              },
+              {
+                "required": [
+                  "day_param"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "phase": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'une phase ; borne une tache recurrente et contient le jour d'une tache ponctuelle."
+        },
+        "day": {
+          "$ref": "#/$defs/day",
+          "description": "Tache ponctuelle : jour du parcours."
+        },
+        "day_param": {
+          "$ref": "#/$defs/snake",
+          "description": "Tache ponctuelle dont le jour est un parametre integer du parcours (ex. age de vente ajustable) ; recalculee quand la ferme l'ajuste."
+        },
+        "every_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365,
+          "description": "Tache recurrente : periode en jours."
+        },
+        "from_day": {
+          "$ref": "#/$defs/day",
+          "description": "Recurrente : premier jour (defaut : debut de la phase, sinon 0)."
+        },
+        "to_day": {
+          "$ref": "#/$defs/day",
+          "description": "Recurrente : dernier jour possible (defaut : fin de la phase, sinon duration_days - 1)."
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "window_adjust": {
+          "$ref": "#/$defs/windowAdjust"
+        },
+        "late_limit_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "description": "Faite plus de N jours apres la fin de fenetre : comptee non_realisee (ex. vaccin trop tardif), drapeau trop_tard."
+        },
+        "category": {
+          "$ref": "#/$defs/snake"
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "sanitary": {
+          "type": "boolean",
+          "description": "Tache sanitaire (soin, biosecurite) : validation experte, aucune action de la ferme qui l'affaiblit (SEC-PARC-36)."
+        },
+        "reminder": {
+          "$ref": "#/$defs/reminder"
+        },
+        "measure": {
+          "$ref": "#/$defs/measure"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
+      }
+    },
+    "healthStep": {
+      "type": "object",
+      "required": [
+        "code",
+        "disease",
+        "offset_days",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "disease": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un objet disease de la pile (maladie ou acte, ex. vermifugation)."
+        },
+        "offset_days": {
+          "$ref": "#/$defs/day",
+          "description": "Jour du parcours de l'acte (rappel du moteur §2, reference = jour 0)."
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "route": {
+          "$ref": "#/$defs/snake"
+        },
+        "stock_item": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un objet stock_item de la pile (produit conseille)."
+        },
+        "withdrawal_meat_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "withdrawal_eggs_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "withdrawal_milk_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3650
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "withdrawal_meat_degree_days": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Plancher en degres-jours (poisson) ; fin calculee par degreeDaysEnd (§9.12). Delai applique = max(notice du produit, plancher du parcours)."
+        },
+        "late_limit_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        }
+      },
+      "description": "Etape sanitaire propre au parcours : toujours sanitaire, rappels par le moteur §2 (jamais par la politique de suivi), fenetre non ajustable par la ferme."
+    },
+    "feeding": {
+      "type": "object",
+      "required": [
+        "code",
+        "phase",
+        "stock_item",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "phase": {
+          "$ref": "#/$defs/snake"
+        },
+        "stock_item": {
+          "$ref": "#/$defs/snake"
+        },
+        "ration_g_per_subject_day": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "water_ml_per_subject_day": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "note_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "ration_pct_biomass": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 20,
+          "description": "Ration en % de la biomasse estimee par jour (pisciculture)."
+        }
+      }
+    },
+    "biosecurity": {
+      "type": "object",
+      "required": [
+        "code",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "phase": {
+          "$ref": "#/$defs/snake"
+        },
+        "checklist": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un objet checklist de la pile (facultatif)."
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
+      }
+    },
+    "kpiTarget": {
+      "type": "object",
+      "required": [
+        "code",
+        "kpi",
+        "direction",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "target"
+          ]
+        },
+        {
+          "required": [
+            "curve"
+          ]
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "kpi": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un objet kpi de la pile : sa formule donne la valeur reelle."
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "direction": {
+          "enum": [
+            "max",
+            "min"
+          ],
+          "description": "max : la cible est un plafond (mortalite, IC) ; min : un plancher (poids, ponte)."
+        },
+        "target": {
+          "type": "number",
+          "description": "Cible de fin de parcours (ou constante)."
+        },
+        "curve": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 400,
+          "items": {
+            "type": "object",
+            "required": [
+              "day",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "day": {
+                "$ref": "#/$defs/day"
+              },
+              "value": {
+                "type": "number"
+              }
+            }
+          },
+          "description": "Cible par jour, interpolee lineairement ; jours strictement croissants."
+        },
+        "tolerance_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0
+        },
+        "baseline": {
+          "type": "boolean",
+          "description": "Indicateur compare a la situation de depart (mesure de l'apport)."
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "provisional": {
+          "type": "boolean",
+          "description": "Valeur estimee jusqu'a la cloture du lot (survie et IC en pisciculture), marquee provisoire par kpiGaps."
+        }
+      }
+    },
+    "alert": {
+      "type": "object",
+      "required": [
+        "code",
+        "kpi",
+        "op",
+        "severity",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "kpi": {
+          "$ref": "#/$defs/snake",
+          "description": "Code d'un element de `kpis` du parcours."
+        },
+        "op": {
+          "enum": [
+            ">",
+            ">=",
+            "<",
+            "<="
+          ]
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "attention",
+            "critique"
+          ]
+        },
+        "phases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/snake"
+          }
+        },
+        "propose": {
+          "enum": [
+            "disease_signal",
+            "task",
+            "service_request"
+          ]
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "threshold_curve": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 400,
+          "items": {
+            "type": "object",
+            "required": [
+              "day",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "day": {
+                "$ref": "#/$defs/day"
+              },
+              "value": {
+                "type": "number"
+              }
+            }
+          },
+          "description": "Seuil par jour (interpole), ex. mortalite cumulee admise selon l'age."
+        },
+        "blocks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "ventes",
+              "mouvements"
+            ]
+          },
+          "description": "Blocages proposes quand l'alerte se declenche (ex. suspicion de maladie a declaration) ; appliques par le serveur apres confirmation (ADR-023 point 15)."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "threshold"
+          ],
+          "not": {
+            "required": [
+              "threshold_curve"
+            ]
+          }
+        },
+        {
+          "required": [
+            "threshold_curve"
+          ],
+          "not": {
+            "required": [
+              "threshold"
+            ]
+          }
+        }
+      ]
+    },
+    "money": {
+      "type": "object",
+      "required": [
+        "default"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        }
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": [
+        "code",
+        "type",
+        "adjustable",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake",
+          "description": "Cle du parametre (code : cle de resolution §1 et des ajustements)."
+        },
+        "type": {
+          "enum": [
+            "integer",
+            "decimal",
+            "money",
+            "choice"
+          ]
+        },
+        "default": {
+          "description": "integer/decimal : nombre ; choice : un element de values ; absent pour money (by_currency)."
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/snake"
+          }
+        },
+        "by_currency": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Z]{3}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/money"
+          },
+          "description": "money : defaut et bornes en unite mineure, par devise ISO 4217 (jamais de flottant)."
+        },
+        "adjustable": {
+          "type": "boolean",
+          "description": "Ajustable par la ferme dans les bornes ; sinon fige."
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "step": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Pas de saisie (decimal) ; informatif pour l'ecran."
+        },
+        "sanitary": {
+          "type": "boolean",
+          "description": "Parametre sanitaire : jamais ajustable par la ferme (SEC-PARC-26, Q-PARC-SEC-07)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "integer"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "default",
+              "min",
+              "max"
+            ],
+            "properties": {
+              "default": {
+                "type": "integer"
+              },
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "values"
+                  ]
+                },
+                {
+                  "required": [
+                    "by_currency"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "decimal"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "default",
+              "min",
+              "max"
+            ],
+            "properties": {
+              "default": {
+                "type": "number"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "values"
+                  ]
+                },
+                {
+                  "required": [
+                    "by_currency"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "money"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "by_currency"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "default"
+                  ]
+                },
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "values"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "default",
+              "values"
+            ],
+            "properties": {
+              "default": {
+                "$ref": "#/$defs/snake"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "min"
+                  ]
+                },
+                {
+                  "required": [
+                    "max"
+                  ]
+                },
+                {
+                  "required": [
+                    "by_currency"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "sanitary": {
+                "const": true
+              }
+            },
+            "required": [
+              "sanitary"
+            ]
+          },
+          "then": {
+            "properties": {
+              "adjustable": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "budgetLine": {
+      "type": "object",
+      "required": [
+        "code",
+        "kind",
+        "basis",
+        "price_param",
+        "label_key",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "quantity"
+          ],
+          "not": {
+            "required": [
+              "quantity_param"
+            ]
+          }
+        },
+        {
+          "required": [
+            "quantity_param"
+          ],
+          "not": {
+            "required": [
+              "quantity"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "kind": {
+          "enum": [
+            "cout",
+            "recette"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "sujet_initial",
+            "sujet_final",
+            "lot"
+          ]
+        },
+        "quantity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "Quantite par unite de base, 3 decimales au plus."
+        },
+        "quantity_param": {
+          "$ref": "#/$defs/snake",
+          "description": "Cle d'un parametre integer ou decimal."
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "price_param": {
+          "$ref": "#/$defs/snake",
+          "description": "Cle d'un parametre money (prix unitaire en unite mineure de la devise de la ferme)."
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "field_sources": {
+          "$ref": "#/$defs/fieldSources"
+        },
+        "a_valider": {
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "code",
+        "kind",
+        "title",
+        "publisher",
+        "year"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "kind": {
+          "enum": [
+            "fao",
+            "minepia",
+            "omsa",
+            "institut",
+            "fabricant",
+            "structure",
+            "autre"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1950,
+          "maximum": 2100
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[^\\s]{4,500}$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": [
+        "origin"
+      ],
+      "additionalProperties": false,
+      "description": "Pose par le SERVEUR (import, IA, duplication), jamais accepte d'un client ; un PATCH qui le modifie est refuse (SEC-PARC-23).",
+      "properties": {
+        "origin": {
+          "enum": [
+            "humain",
+            "source",
+            "ia"
+          ]
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "before_days",
+        "after_days"
+      ],
+      "additionalProperties": false,
+      "description": "Fenetre de realisation [echeance - before_days, echeance + after_days] (ENGINES.md §9.5). Absente : [echeance, echeance].",
+      "properties": {
+        "before_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        },
+        "after_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        }
+      }
+    },
+    "windowAdjust": {
+      "type": "object",
+      "required": [
+        "before_max",
+        "after_max"
+      ],
+      "additionalProperties": false,
+      "description": "Bornes de la fenetre que la ferme peut choisir (0..max). Interdit sur une tache critique ou sanitaire (SEC-PARC-36, 38).",
+      "properties": {
+        "before_max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        },
+        "after_max": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        }
+      }
+    },
+    "reminder": {
+      "type": "object",
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "channel_class": {
+          "enum": [
+            "app",
+            "externe"
+          ],
+          "default": "app",
+          "description": "app : notification seulement ; externe : canaux du plan du pays (notificationPlan, ENGINES.md §2 regle 6), dans les quotas de la politique de suivi."
+        },
+        "farm_can_disable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Sans effet sur une tache critique : jamais desactivable (SEC-PARC-38)."
+        }
+      }
+    },
+    "measure": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "description": "Mesure attendue a la realisation (liste fermee de types, SEC-PARC-39).",
+      "properties": {
+        "type": {
+          "enum": [
+            "aucune",
+            "nombre",
+            "decimal",
+            "booleen",
+            "texte",
+            "photo"
+          ]
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "link": {
+          "enum": [
+            "aucun",
+            "daily_log",
+            "health_event",
+            "weighing",
+            "stock_movement"
+          ],
+          "default": "aucun"
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        }
+      }
+    },
+    "paramLock": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false,
+      "minProperties": 2,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "adjustable": {
+          "const": false
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "value": {
+          "description": "Valeur imposee (dans les bornes du parent) : rend le parametre non ajustable."
+        }
+      }
+    },
+    "milestone": {
+      "type": "object",
+      "required": [
+        "code",
+        "day",
+        "max_shift_days",
+        "label_key"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/snake"
+        },
+        "day": {
+          "$ref": "#/$defs/day"
+        },
+        "max_shift_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365
+        },
+        "label_key": {
+          "$ref": "#/$defs/i18nKey"
+        },
+        "sources": {
+          "$ref": "#/$defs/sourceRefs"
+        },
+        "provenance": {
+          "$ref": "#/$defs/provenance"
+        },
+        "a_valider": {
+          "type": "boolean"
+        }
+      }
+    },
+    "childParcours": {
+      "type": "object",
+      "required": [
+        "parcours",
+        "milestone",
+        "subject_type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "parcours": {
+          "$ref": "#/$defs/snake"
+        },
+        "milestone": {
+          "$ref": "#/$defs/snake"
+        },
+        "subject_type": {
+          "enum": [
+            "batch",
+            "dog",
+            "animal"
+          ]
+        }
+      }
+    }
+  }
+}
