@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { aggregateOut, farmDetail, journalEntry } from './parcours-adjustments-view';
 import { OrgParcError } from './parcours-errors';
+import { executionRowOut, statsOut, type ExecutionRowSnapshot } from './parcours-execution-view';
 import { cellOut, cellsOut, indicatorOut, roundRate, type SnapshotRow } from './parcours-impact-view';
 import { kpiLabel, lookup, paramLabel, parcoursLabel, preferredLang } from './parcours-labels';
 import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, rejectionIssues, usageOf, type MessagingDto } from './parcours-messaging-policy';
@@ -58,8 +59,10 @@ const row = (o: Partial<SnapshotRow> = {}): SnapshotRow => ({
 describe('impact cell (SEC-PARC-31, F6, revue DI-PARC-02)', () => {
   it('published cell: owners, label, indicators with their contributors, rate with 5 contributors', () => {
     const c = cellOut(row(), ctx())!;
-    expect(c).toMatchObject({ masked: false, contributors: 6, observance_class: 'forte', parcours_label: 'Parcours un', on_time_bp: 8000, on_time_contributors: 6 });
-    expect(c.indicators![0]).toMatchObject({ kpi: 'mortalite_cumulee', label: 'Mortalite du parcours', contributors: 6, now: 4, gap: 'atteint' });
+    // counts published by multiples of 5, rounded down (x-impact.org_counts)
+    expect(c).toMatchObject({ masked: false, contributors: 5, observance_class: 'forte', parcours_label: 'Parcours un', on_time_bp: 8000, on_time_contributors: 5 });
+    expect(c.indicators![0]).toMatchObject({ kpi: 'mortalite_cumulee', label: 'Mortalite du parcours', contributors: 5, now: 4, gap: 'atteint' });
+    expect(cellOut(row({ contributors: 12, on_time_contributors: 19 }), ctx())).toMatchObject({ contributors: 10, on_time_contributors: 15 });
     expect(c).not.toHaveProperty('farms');
   });
   it('masked cell: dimensions and class only, no label nor value', () => {
@@ -71,13 +74,15 @@ describe('impact cell (SEC-PARC-31, F6, revue DI-PARC-02)', () => {
     expect(cellOut(row({ indicators: null }), ctx())).toMatchObject({ masked: true });
     const legacy = { ...row(), farms: 7 } as SnapshotRow;
     delete legacy.contributors;
-    expect(cellOut(legacy, ctx())).toMatchObject({ masked: false, contributors: 7 });
+    expect(cellOut(legacy, ctx())).toMatchObject({ masked: false, contributors: 5 });
   });
   it('a row without class is not a cell; the 3 classes are always rendered, missing ones masked', () => {
     expect(cellOut(row({ observance_class: null }), ctx())).toBeNull();
     const cells = cellsOut([row({ observance_class: null }), row({ observance_class: 'moyenne' })], () => ctx());
     expect(cells.map((c) => [c.observance_class, c.masked])).toEqual([['faible', true], ['moyenne', false], ['forte', true]]);
     expect(cellsOut([], () => ctx())).toEqual([]);
+    // rollups of the speculation are never served (x-impact.org_rollups), even with classes
+    expect(cellsOut([row({ parcours: null, observance_class: null }), row({ parcours: null, observance_class: 'forte' })], () => ctx())).toEqual([]);
   });
   it('rates by steps of 500 bp, ties upwards; none without 5 contributors; speculation cell has no parcours label', () => {
     expect([roundRate(7778), roundRate(3750), roundRate(3749), roundRate(10000), roundRate(0)]).toEqual([8000, 4000, 3500, 10000, 0]);
@@ -88,7 +93,7 @@ describe('impact cell (SEC-PARC-31, F6, revue DI-PARC-02)', () => {
   });
   it('indicator under 5 contributors: values, label and gap removed, evolution inconnu', () => {
     const i = indicatorOut({ kpi: 'k', kind: 'nombre', direction: 'min', contributors: 4, before: 1, now: 2, target: 3, evolution: 'stable', gap: 'atteint' }, ctx())!;
-    expect(i).toEqual({ kpi: 'k', contributors: 4, kind: 'nombre', direction: 'min', label: null, before: null, now: null, target: null, evolution: 'inconnu' });
+    expect(i).toEqual({ kpi: 'k', contributors: null, kind: 'nombre', direction: 'min', label: null, before: null, now: null, target: null, evolution: 'inconnu' });
     expect(indicatorOut({ kpi: 'k', contributors: null }, ctx())).toMatchObject({ contributors: null, now: null });
   });
   it('amounts are Money only; anything else is null; invalid entries dropped', () => {
@@ -240,6 +245,47 @@ describe('messaging policy (D-17 P-12, SEC-PARC-37, 42)', () => {
     expect(u).toMatchObject({ month: '2026-12', total_cost: { amount_minor: 400, currency: 'XAF' }, budget_used_bp: 4000, refused: 3 });
     expect(usageOf([], '2026-12', 'XAF', null)).toMatchObject({ budget: null, budget_used_bp: null, refused: 0 });
     expect(usageOf([], '2026-12', 'XAF', { amount_minor: 0, currency: 'XAF' }).budget_used_bp).toBeNull();
+  });
+});
+
+const STATS = {
+  on_time_bp: 8000, on_time_contributors: 10, late_mean_tenths: 15, late_contributors: 10, share_contributors: 20,
+  critical_missed_bp: 500, grave_bp: 0, adjusted_bp: 1000, by_status_bp: { realisee_dans_les_delais: 8000, non_realisee: 2000, total: 40 },
+};
+const xrow = (o: Partial<ExecutionRowSnapshot> = {}): ExecutionRowSnapshot => ({ period: '2026-Q4', speculation: 'spec_a', parcours: 'p1', masked: false, contributors: 20, stats: STATS, ...o });
+
+describe('execution rows (Execution_org, served as stored, x-impact.org_no_sums)', () => {
+  it('published row: stats as stored, label, unknown keys and absolute counts dropped', () => {
+    const r = executionRowOut(xrow(), DOC, 'en');
+    expect(r).toMatchObject({ masked: false, contributors: 20, parcours_label: 'Path one' });
+    expect(r.stats).toEqual({ ...STATS, by_status_bp: { realisee_dans_les_delais: 8000, non_realisee: 2000 } });
+    expect(executionRowOut(xrow({ parcours: null }), DOC, 'fr').parcours_label).toBeNull();
+    const legacy = { ...xrow(), farms: 6 } as ExecutionRowSnapshot;
+    delete legacy.contributors;
+    expect(executionRowOut(legacy, null, 'fr')).toMatchObject({ masked: false, contributors: 6, parcours_label: 'p1' });
+  });
+  it('masked, under 5 owners or unreadable stats: dimensions only', () => {
+    const masked = { period: '2026-Q4', speculation: 'spec_a', parcours: 'p1', parcours_label: null, masked: true, contributors: null, stats: null };
+    expect(executionRowOut(xrow({ masked: true }), DOC, 'fr')).toEqual(masked);
+    expect(executionRowOut(xrow({ contributors: 4 }), DOC, 'fr')).toEqual(masked);
+    expect(executionRowOut(xrow({ stats: 'x' }), DOC, 'fr')).toEqual(masked);
+  });
+  it('each value needs its own base of 5 owners and the 500 bp grid, else null', () => {
+    expect(statsOut({ ...STATS, on_time_contributors: 4, late_contributors: null, share_contributors: 3 })).toEqual({
+      on_time_bp: null, on_time_contributors: null, late_mean_tenths: null, late_contributors: null, share_contributors: null,
+      critical_missed_bp: null, grave_bp: null, adjusted_bp: null, by_status_bp: {},
+    });
+    expect(statsOut({ ...STATS, on_time_bp: 8123, critical_missed_bp: 20000, adjusted_bp: -500, late_mean_tenths: 1.5, by_status_bp: { en_cours: 333 } })).toMatchObject({
+      on_time_bp: null, critical_missed_bp: null, adjusted_bp: null, late_mean_tenths: null, by_status_bp: {},
+    });
+    expect(statsOut({ ...STATS, grave_bp: 500, grave_contributors: 20 })).toMatchObject({ grave_bp: 500, grave_contributors: 20 });
+    expect(statsOut({ ...STATS, grave_bp: 500, grave_contributors: 4 })).toMatchObject({ grave_bp: null, grave_contributors: null });
+    expect(statsOut({ ...STATS, critical_missed_bp: null, grave_bp: null })).toMatchObject({ critical_missed_bp: null, grave_bp: null });
+    // shares of owners in default only from 20 owners of their base (x-impact.org_sensitive_min), whatever is stored
+    expect(statsOut({ ...STATS, share_contributors: 15 })).toMatchObject({ share_contributors: 15, critical_missed_bp: null, grave_bp: null, adjusted_bp: 1000 });
+    expect(statsOut({ ...STATS, grave_bp: 500, grave_contributors: 15 })).toMatchObject({ grave_bp: null, grave_contributors: 15 });
+    expect(statsOut({ ...STATS, by_status_bp: 'x' })!.by_status_bp).toEqual({});
+    expect(statsOut(null)).toBeNull();
   });
 });
 

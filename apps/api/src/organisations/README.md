@@ -1,11 +1,12 @@
 # Organisations : vues Structure des parcours (BB-PARC-01)
 
-Contrat : `docs/contracts/parcours.openapi.json` (`Impact_org`, `Adjustments_org`, `OrgMessaging_get`, `OrgMessaging_put`). Lot P2-parcours,
+Contrat : `docs/contracts/parcours.openapi.json` (`Impact_org`, `Execution_org`, `Adjustments_org`, `OrgMessaging_get`, `OrgMessaging_put`). Lot P2-parcours,
 D-17 P-6, P-8, P-11.4, P-12 ; SEC-PARC-31, 32, 37, 42, 43.
 
 | Route | Roles (x-roles) | Ce qui est lu ou ecrit |
 |---|---|---|
-| `GET /v1/organisations/{orgId}/parcours-impact?period&speculation` | admin, veterinaire | `parcours_impact_snapshots` seulement (instantanes DI-PARC-02), jamais de calcul en direct |
+| `GET /v1/organisations/{orgId}/parcours-impact?period&speculation` | admin (2e revue de securite : plus le veterinaire) | `parcours_impact_snapshots` seulement (instantanes DI-PARC-02), lignes de classe d un parcours seulement (jamais les lignes englobantes, x-impact.org_rollups), jamais de calcul en direct |
+| `GET /v1/organisations/{orgId}/parcours-execution?period&speculation` | admin | `parcours_execution_stats` servi tel que stocke (taux au pas de 500, bases de 5 proprietaires et plus), aucune somme absolue |
 | `GET /v1/organisations/{orgId}/parcours-adjustments?period&parcours` | admin, agent (`farmer_scope`) | `aggregate` : instantane (absent : `[]`, R-BB01-01) ; `by_farm` : fermes consentantes, rejeu du journal par le moteur |
 | `GET /v1/organisations/{orgId}/parcours-messaging?month` | admin | politique resolue, plafonds P-12, consommation du mois (`outbound_messages` de la Structure) |
 | `PUT /v1/organisations/{orgId}/parcours-messaging` | admin | `task_tracking_policy` dans le BROUILLON du pack org via `StudioService` ; budget dans `organisations.settings` |

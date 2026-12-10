@@ -201,9 +201,9 @@ describe('Impact_org : lecture des instantanes, k >= 5 (SEC-PARC-31, 32, F6)', (
     const org = await newOrg();
     await farmers(org, 4);
     await farmer(org, { consent: false });
-    const vet = await member(org, 'veterinaire');
+    const admin = await member(org, 'admin');
     await svc.run();
-    const r = await impact(org, vet.auth).expect(200);
+    const r = await impact(org, admin.auth).expect(200);
     conform(r.body, 'OrgImpactView');
     expect(faible(r.body.cells)).toMatchObject({ masked: true, contributors: null, indicators: null });
   });
@@ -254,6 +254,35 @@ describe('Impact_org : lecture des instantanes, k >= 5 (SEC-PARC-31, 32, F6)', (
   });
 });
 
+describe('Execution_org : instantane servi tel quel, aucune somme absolue (x-impact.org_no_sums)', () => {
+  const execution = (org: string, auth: Record<string, string>) => http.get(`/v1/organisations/${org}/parcours-execution`).query({ period: PERIOD }).set(auth);
+
+  it('4 farms: masked rows; 5 consenting farms: rates on the 500 grid with their owners, label, conform to the contract', async () => {
+    const few = await newOrg();
+    await farmers(few, 4);
+    const many = await newOrg();
+    await farmers(many, 5);
+    const a1 = await member(few, 'admin');
+    const a2 = await member(many, 'admin');
+    await svc.run();
+    const m = await execution(few, a1.auth).expect(200);
+    conform(m.body, 'OrgExecutionView');
+    expect(m.body.rows.length).toBeGreaterThan(0);
+    for (const r of m.body.rows) expect(r).toMatchObject({ masked: true, contributors: null, stats: null, parcours_label: null });
+    const p = await execution(many, a2.auth).expect(200);
+    conform(p.body, 'OrgExecutionView');
+    const row = p.body.rows.find((r: { parcours: string | null }) => r.parcours === 'mini');
+    expect(row).toMatchObject({ masked: false, parcours_label: 'Parcours mini' });
+    expect(row.contributors).toBeGreaterThanOrEqual(5);
+    const stored = (await one(`SELECT stats FROM parcours_execution_stats WHERE organisation_id = $1 AND period = $2 AND parcours = 'mini'`, [many, PERIOD])).stats;
+    for (const k of ['on_time_bp', 'share_contributors', 'adjusted_bp']) expect([k, row.stats[k]]).toEqual([k, stored[k] ?? null]);
+    // shares of owners in default: only from 20 owners (x-impact.org_sensitive_min); 5 here, so never served
+    expect(stored.share_contributors).toBeLessThan(20);
+    expect([row.stats.critical_missed_bp, row.stats.grave_bp]).toEqual([null, null]);
+    expect(JSON.stringify(p.body)).not.toMatch(/"(total|by_status|critical_missed|grave|adjusted|farms)"/);
+  });
+});
+
 describe('IDOR et droits par role (SEC-PARC-01, 02)', () => {
   it('another Structure, an unknown id and a platform role get the same 404; a member without the role 403 PARC-ROLE', async () => {
     const a = await newOrg();
@@ -263,6 +292,7 @@ describe('IDOR et droits par role (SEC-PARC-01, 02)', () => {
     const support = await account(['support', 'platform_admin']);
     const routes = (org: string) => [
       () => http.get(`/v1/organisations/${org}/parcours-impact`).query({ period: PERIOD }),
+      () => http.get(`/v1/organisations/${org}/parcours-execution`).query({ period: PERIOD }),
       () => http.get(`/v1/organisations/${org}/parcours-adjustments`).query({ period: PERIOD }),
       () => http.get(`/v1/organisations/${org}/parcours-messaging`),
     ];
@@ -282,14 +312,17 @@ describe('IDOR et droits par role (SEC-PARC-01, 02)', () => {
     expect(await one(`SELECT count(*)::int AS n FROM param_packs WHERE scope_ref = $1`, [a])).toEqual({ n: 0 });
   });
 
-  it('roles of each route (x-roles): impact admin and veterinaire; adjustments admin and agent; messaging admin', async () => {
+  it('roles of each route: impact and execution admin only (2nd security review: the veterinaire is refused); adjustments admin and agent; messaging admin', async () => {
     const org = await newOrg();
     const who = { admin: await member(org, 'admin'), veterinaire: await member(org, 'veterinaire'), agent: await member(org, 'agent'), membre: await member(org, 'membre'), proprietaire: await member(org, 'proprietaire') };
-    const expected: Record<string, [number, number, number]> = { admin: [200, 200, 200], veterinaire: [200, 403, 403], agent: [403, 200, 403], membre: [403, 403, 403], proprietaire: [403, 403, 403] };
+    const expected: Record<string, [number, number, number, number]> = {
+      admin: [200, 200, 200, 200], veterinaire: [403, 403, 403, 403], agent: [403, 403, 200, 403], membre: [403, 403, 403, 403], proprietaire: [403, 403, 403, 403],
+    };
     for (const [role, codes] of Object.entries(expected)) {
       const auth = who[role as keyof typeof who].auth;
       const got = [
         (await http.get(`/v1/organisations/${org}/parcours-impact`).query({ period: PERIOD }).set(auth)).status,
+        (await http.get(`/v1/organisations/${org}/parcours-execution`).query({ period: PERIOD }).set(auth)).status,
         (await http.get(`/v1/organisations/${org}/parcours-adjustments`).query({ period: PERIOD }).set(auth)).status,
         (await http.get(`/v1/organisations/${org}/parcours-messaging`).set(auth)).status,
       ];
@@ -298,6 +331,12 @@ describe('IDOR et droits par role (SEC-PARC-01, 02)', () => {
     const r = await http.get(`/v1/organisations/${org}/parcours-messaging`).set(who.membre.auth).expect(403);
     expect(r.body.error.code).toBe('PARC-ROLE');
     conform(r.body, 'Error');
+    // the veterinaire of the Structure: 403 PARC-ROLE on the aggregates (member of the Structure, so not a 404); another Structure: 404
+    for (const route of ['parcours-impact', 'parcours-execution']) {
+      const v = await http.get(`/v1/organisations/${org}/${route}`).query({ period: PERIOD }).set(who.veterinaire.auth).expect(403);
+      expect(v.body.error.code).toBe('PARC-ROLE');
+      await http.get(`/v1/organisations/${randomUUID()}/${route}`).query({ period: PERIOD }).set(who.veterinaire.auth).expect(404);
+    }
     await http.get(`/v1/organisations/${org}/parcours-impact`).set(who.admin.auth).expect(422);
     await http.get(`/v1/organisations/${org}/parcours-impact`).query({ period: '2026-13' }).set(who.admin.auth).expect(422);
     await http.get(`/v1/organisations/not-a-uuid/parcours-impact`).query({ period: PERIOD }).set(who.admin.auth).expect(422);

@@ -76,6 +76,13 @@ export class ParcoursOrgController {
     return this.svc.impact(u, orgId, q.period, q.speculation, preferredLang(lang));
   }
 
+  @Get('organisations/:orgId/parcours-execution')
+  @ApiOperation({ operationId: 'Execution_org', summary: 'Execution agregee des parcours (taux au pas de 500 et medianes, k >= 5 proprietaires), lue dans les instantanes nocturnes' })
+  @ApiHeader({ name: 'Accept-Language', required: false })
+  execution(@CurrentUser() u: AuthUser, @Param('orgId', uuid()) orgId: string, @Query() q: OrgImpactQuery, @Headers('accept-language') lang?: string) {
+    return this.svc.execution(u, orgId, q.period, q.speculation, preferredLang(lang));
+  }
+
   @Get('organisations/:orgId/parcours-adjustments')
   @ApiOperation({ operationId: 'Adjustments_org', summary: 'Ajustements des membres : agreges (instantane), ou par ferme sous consentement et dans le farmer_scope d un agent' })
   @ApiHeader({ name: 'Accept-Language', required: false })

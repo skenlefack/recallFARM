@@ -17,6 +17,7 @@ import { draftStack } from '../studio/draft-stack';
 import { StudioService } from '../studio/studio.service';
 import { aggregateOut, farmDetail, journalEntry, type AggregateOut, type FarmCycle, type FarmDetail } from './parcours-adjustments-view';
 import { ORG_NOT_FOUND, OrgParcError } from './parcours-errors';
+import { executionRowOut, type ExecutionRowSnapshot, type OrgExecutionRowOut } from './parcours-execution-view';
 import { cellsOut, type Money, type OrgImpactCellOut, type SnapshotRow } from './parcours-impact-view';
 import type { LabelDoc } from './parcours-labels';
 import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, rejectionIssues, usageOf, type Ceilings, type MessagingDto, type Usage, type UsageRow } from './parcours-messaging-policy';
@@ -31,6 +32,19 @@ export interface OrgImpactView {
   generated_at: string;
   cells: OrgImpactCellOut[];
 }
+
+export interface OrgExecutionView {
+  organisation_id: string;
+  k_min: 5;
+  generated_at: string;
+  rows: OrgExecutionRowOut[];
+}
+
+/**
+ * Roles of the aggregated views (impact, execution). Second security review (coordinator, 2026-12-10): the ADMIN of the Structure only,
+ * the vétérinaire no longer reads them.
+ */
+export const AGGREGATE_ROLES: readonly string[] = ['admin'];
 
 export interface OrgAdjustmentsView {
   organisation_id: string;
@@ -116,7 +130,7 @@ export class ParcoursOrgService {
   // ---- Impact ---------------------------------------------------------------------------------------------------------
 
   async impact(user: AuthUser, orgId: string, period: string, speculation: string | undefined, lang: string): Promise<OrgImpactView> {
-    const { org } = await this.gate(user, orgId, ['admin', 'veterinaire']);
+    const { org } = await this.gate(user, orgId, AGGREGATE_ROLES);
     // Read as JSON: the columns of the snapshot follow DI-PARC-02 (`contributors` of distinct owners, contract 0.3; `farms` before).
     const rows: Array<SnapshotRow & { computed_at: string }> = (
       await this.db.query(
@@ -130,12 +144,39 @@ export class ParcoursOrgService {
     const speculations = [...new Set(rows.map((r) => r.speculation))];
     const packI18n = speculations.length ? (await this.params.resolve({ country: org.country, organisation_id: org.id, speculations })).i18n : {};
     const cells: OrgImpactCellOut[] = cellsOut(rows, (r) => ({ doc: r.parcours ? (docs.get(r.parcours) ?? null) : null, packI18n, lang }));
+    return { organisation_id: org.id, k_min: 5, generated_at: await this.generatedAt('parcours_impact_snapshots', orgId, rows), cells };
+  }
+
+  /** Latest calculation behind the rows, else the latest of the organisation, else now. */
+  private async generatedAt(table: 'parcours_impact_snapshots' | 'parcours_execution_stats', orgId: string, rows: ReadonlyArray<{ computed_at: string }>): Promise<string> {
     let at: Date | null = rows.reduce<Date | null>((m, r) => (!m || new Date(r.computed_at) > m ? new Date(r.computed_at) : m), null);
     if (!at) {
-      const last: Array<{ at: Date | null }> = await this.db.query(`SELECT max(computed_at) AS at FROM parcours_impact_snapshots WHERE organisation_id = $1`, [orgId]);
+      const last: Array<{ at: Date | null }> = await this.db.query(`SELECT max(computed_at) AS at FROM ${table} WHERE organisation_id = $1`, [orgId]);
       at = last[0]?.at ?? new Date();
     }
-    return { organisation_id: org.id, k_min: 5, generated_at: new Date(at).toISOString(), cells };
+    return new Date(at).toISOString();
+  }
+
+  // ---- Execution ------------------------------------------------------------------------------------------------------
+
+  /** Rows of parcours_execution_stats (speculation and parcours, no class), served as stored by DI-PARC-02 (Execution_org). */
+  async execution(user: AuthUser, orgId: string, period: string, speculation: string | undefined, lang: string): Promise<OrgExecutionView> {
+    const { org } = await this.gate(user, orgId, AGGREGATE_ROLES);
+    const rows: Array<ExecutionRowSnapshot & { computed_at: string }> = (
+      await this.db.query(
+        `SELECT to_jsonb(s) AS r FROM parcours_execution_stats s
+          WHERE s.organisation_id = $1 AND s.period = $2 AND ($3::text IS NULL OR s.speculation = $3)
+          ORDER BY s.speculation, s.parcours NULLS FIRST, s.id`,
+        [orgId, period, speculation ?? null],
+      )
+    ).map((x: { r: ExecutionRowSnapshot & { computed_at: string } }) => x.r);
+    const docs = await this.labelDocs(orgId, [...new Set(rows.map((r) => r.parcours).filter((c): c is string => !!c))]);
+    return {
+      organisation_id: org.id,
+      k_min: 5,
+      generated_at: await this.generatedAt('parcours_execution_stats', orgId, rows),
+      rows: rows.map((r) => executionRowOut(r, r.parcours ? (docs.get(r.parcours) ?? null) : null, lang)),
+    };
   }
 
   // ---- Adjustments ----------------------------------------------------------------------------------------------------

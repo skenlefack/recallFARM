@@ -67,6 +67,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isInt = (v: unknown): v is number => Number.isInteger(v);
 /** Enough distinct contributors behind a value (F6). */
 export const backed = (n: unknown): n is number => isInt(n) && n >= K_MIN;
+/**
+ * A published count of a class cell: rounded down to a multiple of 5, never under 5 (x-impact.org_counts). DI-PARC-02 stores it so; this
+ * only coarsens a stored value that would not be (it never reveals more than what is stored), null under 5.
+ */
+export const coarse = (n: unknown): number | null => (backed(n) ? Math.floor(n / K_MIN) * K_MIN : null);
 
 function money(v: unknown): Money | null {
   return isObj(v) && isInt(v.amount_minor) && typeof v.currency === 'string' && /^[A-Z]{3}$/.test(v.currency) ? { amount_minor: v.amount_minor, currency: v.currency } : null;
@@ -78,9 +83,9 @@ export function indicatorOut(raw: unknown, ctx: { doc: LabelDoc | null; packI18n
   if (!isObj(raw) || typeof raw.kpi !== 'string' || !SLUG.test(raw.kpi)) return null;
   const kind = raw.kind === 'montant' ? 'montant' : 'nombre';
   const direction = raw.direction === 'min' ? 'min' : 'max';
-  const contributors = isInt(raw.contributors) && raw.contributors >= 0 ? raw.contributors : null;
+  const contributors = coarse(raw.contributors);
   const base = { kpi: raw.kpi, contributors, kind, direction } as const;
-  if (!backed(contributors)) return { ...base, label: null, before: null, now: null, target: null, evolution: 'inconnu' };
+  if (contributors === null) return { ...base, label: null, before: null, now: null, target: null, evolution: 'inconnu' };
   const val = kind === 'montant' ? money : number;
   const out: ImpactIndicatorOut = {
     ...base,
@@ -123,20 +128,22 @@ export function cellOut(row: SnapshotRow, ctx: { doc: LabelDoc | null; packI18n:
     parcours_label: row.parcours === null ? null : parcoursLabel(ctx.doc, row.parcours, ctx.lang),
     observance_class: cls,
     masked: false,
-    contributors: owners,
+    contributors: coarse(owners),
     indicators,
     on_time_bp: rate,
-    on_time_contributors: rate === null ? null : row.on_time_contributors,
+    on_time_contributors: rate === null ? null : coarse(row.on_time_contributors),
   };
 }
 
 /**
- * Cells of the rows of one view: the 3 classes are ALWAYS rendered for each (period, speculation, parcours) present in the snapshot,
- * a class without row being masked (x-impact.org_classes: the absence of a class would reveal a count).
+ * Cells of the rows of one view: only the rows of an observance class of a parcours are served, never a rollup (observance_class null, or
+ * the speculation as a whole: x-impact.org_rollups, Q-PARC-DI02-06); the 3 classes are ALWAYS rendered for each (period, speculation,
+ * parcours), a class without row being masked (x-impact.org_classes: the absence of a class would reveal a count).
  */
 export function cellsOut(rows: readonly SnapshotRow[], ctxOf: (row: { parcours: string | null }) => { doc: LabelDoc | null; packI18n: I18n; lang: string }): OrgImpactCellOut[] {
   const groups = new Map<string, { dims: { period: string; speculation: string; parcours: string | null }; byClass: Map<string, OrgImpactCellOut> }>();
   for (const r of rows) {
+    if (r.parcours === null) continue;
     const key = JSON.stringify([r.period, r.speculation, r.parcours]);
     const g = groups.get(key) ?? { dims: { period: r.period, speculation: r.speculation, parcours: r.parcours }, byClass: new Map() };
     groups.set(key, g);
