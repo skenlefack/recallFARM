@@ -1269,3 +1269,56 @@ describe('parcours engine: contracts v2 (B2, B3, B4, points 4, 6, 7, 11, 16)', (
     expect(P.taskReminders([], policy, '2026-03-01', '2026-02-30')).toEqual({ ok: false, error: 'invalid_date' });
   });
 });
+
+describe('parcours engine: review of MP-PARC-01 (A3, A4, S2)', () => {
+  const enr = { start_date: '2026-03-01', start_day: 0 };
+  const ctx = { today: '2026-03-04' };
+  const adjOf = (extra: Record<string, unknown>): Json => ({ values: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false }, ...extra });
+
+  it('A3 (journal guard): reminder_off on a critical task is refused non_ajustable', () => {
+    const r: Json = P.applyFarmAdjustments(mini(), XAF, [{ id: 'o', type: 'reminder_off', task: 't_crit' }]);
+    expect([r.rejected, r.reminders_off]).toEqual([[{ id: 'o', reason: 'non_ajustable' }], []]);
+  });
+
+  it('A3 (generation guard): a critical task keeps its app reminder even if an adjusted state silences it', () => {
+    const g: Json = P.generateTasks(mini(), enr, adjOf({ reminders_off: ['t_crit', 't_j5'] }), [], ctx);
+    expect(g.occurrences.find((o: Json) => o.key === 't_crit#0').reminder).toBe('app');
+    expect(g.occurrences.find((o: Json) => o.key === 't_j5#0').reminder).toBe('aucun');
+  });
+
+  it('A4: done t1, withdrawn t2, done t3, withdrawn t4 -> t3 no longer counts', () => {
+    const r: Json = P.generateTasks(
+      mini(),
+      enr,
+      null,
+      [
+        { id: 'e1', key: 't_crit#0', state: 'fait', done_date: '2026-03-02', at: '2026-03-02T08:00:00Z' },
+        { id: 'e2', key: 't_crit#0', state: 'retire', reason: 'erreur_de_saisie', at: '2026-03-02T09:00:00Z' },
+        { id: 'e3', key: 't_crit#0', state: 'fait', done_date: '2026-03-03', at: '2026-03-03T08:00:00Z' },
+        { id: 'e4', key: 't_crit#0', state: 'retire', reason: 'erreur_de_saisie', at: '2026-03-03T09:00:00Z' },
+      ],
+      ctx,
+    );
+    const o = r.occurrences.find((x: Json) => x.key === 't_crit#0');
+    expect(o).toMatchObject({ realisation_retiree: true, status: 'en_cours' });
+    expect(o.done_date).toBeUndefined();
+  });
+
+  it('S2: an unreadable series or a non-integer adjusted day gives defaults, never an endless loop', () => {
+    const forged = (t: Record<string, unknown>): Json =>
+      P.generateTasks(bare(), enr, adjOf({ personal_tasks: [{ code: 'f_x', label: 'X', window: { before_days: 0, after_days: 0 }, category: 'autre', ...t }] }), [], ctx);
+    for (const t of [
+      { every_days: 0, from_day: 0, to_day: 9 },
+      { every_days: -1, from_day: 0, to_day: 9 },
+      { every_days: 366, from_day: 0, to_day: 9 },
+      { every_days: 'x', from_day: 0, to_day: 9 },
+      { every_days: 1, from_day: 'a', to_day: 9 },
+      { every_days: 1, from_day: 0, to_day: null },
+    ])
+      expect(forged(t).occurrences).toEqual([]);
+    // A huge range is cut to the path, keys keep their rank in the whole series.
+    expect(forged({ every_days: 4, from_day: -8, to_day: 1e9 }).occurrences.map((o: Json) => o.key)).toEqual(['f_x#2', 'f_x#3', 'f_x#4']);
+    const g: Json = P.generateTasks(mini(), enr, adjOf({ values: { p_day: '8' } }), [], ctx);
+    expect(g.occurrences.find((o: Json) => o.code === 't_param').day).toBe(7);
+  });
+});

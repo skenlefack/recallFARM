@@ -1453,9 +1453,17 @@ export function generateTasks(
     for (const m of entered) if (m.day <= d) k = m.shift;
     return k;
   };
-  const range = (from: number, to: number, every: number): number[] => {
-    const r: number[] = [];
-    for (let d = from; d <= to; d += every) r.push(d);
+  /**
+   * Days `[day, n]` of the series from, from + every... up to to, `n` = rank in the WHOLE series (stable key), kept to
+   * [start_day, last day]. Defensive (review S2): a series that is not readable (adjusted state forged by a caller:
+   * every_days outside 1..365, bounds not integers) gives no day, never an endless loop.
+   */
+  const series = (from: unknown, to: unknown, every: unknown): [number, number][] => {
+    if (!isInt(from) || !isInt(to) || !isInt(every) || every < 1 || every > 365) return [];
+    const r: [number, number][] = [];
+    const k0 = from >= b.sd ? 0 : Math.ceil((b.sd - from) / every);
+    const hi = Math.min(to, last);
+    for (let k = k0; from + k * every <= hi; k++) r.push([from + k * every, k]);
     return r;
   };
 
@@ -1463,12 +1471,12 @@ export function generateTasks(
   const push = (
     code: string,
     kind: OccurrenceKind,
-    days: number[],
+    days: [number, number][],
     win: ParcoursWindow | null | undefined,
     extra: Pick<RawOcc, 'late_limit' | 'critical' | 'category' | 'reminder' | 'ajuste'>,
   ): boolean => {
-    days.forEach((d, n) => {
-      if (d < b.sd || d > last) return;
+    for (const [d, n] of days) {
+      if (d < b.sd || d > last) continue;
       const due = b.day0 + d + shift(d);
       // B3: a window change (business date of its `at`) applies only to occurrences whose window was not closed at that
       // date; it never reopens a closed occurrence.
@@ -1478,7 +1486,7 @@ export function generateTasks(
         w = ev.window;
       }
       occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d).code, ...extra });
-    });
+    }
     return occ.length <= PARCOURS_MAX_OCCURRENCES;
   };
   const reminderOf = (t: ParcoursTask, critical: boolean): OccurrenceReminder => {
@@ -1489,11 +1497,13 @@ export function generateTasks(
 
   for (const t of d0.tasks ?? []) {
     const ph = has(t.phase) ? d0.phases.find((p) => p.code === t.phase)! : null;
-    let days: number[];
-    if (isInt(t.day)) days = [t.day];
+    let days: [number, number][];
+    if (isInt(t.day)) days = [[t.day, 0]];
     else if (has(t.day_param)) {
-      days = [(a.values[t.day_param!] ?? d0.params!.find((p) => p.code === t.day_param)!.default) as number];
-    } else days = range(t.from_day ?? (ph ? ph.from_day : -lead), t.to_day ?? (ph ? ph.to_day : last), t.every_days!);
+      // Defensive (S2): an adjusted value that is not an integer falls back to the parameter's default.
+      const v = a.values[t.day_param!];
+      days = [[isInt(v) ? v : (d0.params!.find((p) => p.code === t.day_param)!.default as number), 0]];
+    } else days = series(t.from_day ?? (ph ? ph.from_day : -lead), t.to_day ?? (ph ? ph.to_day : last), t.every_days);
     const critical = t.critical === true;
     const ok = push(t.code, 'tache', days, t.window, {
       late_limit: isInt(t.late_limit_days) ? t.late_limit_days : null,
@@ -1505,7 +1515,7 @@ export function generateTasks(
     if (!ok) return { ok: false, error: 'too_many_occurrences' };
   }
   for (const s of d0.health_steps ?? []) {
-    const ok = push(s.code, 'soin', [s.offset_days], s.window, {
+    const ok = push(s.code, 'soin', [[s.offset_days, 0]], s.window, {
       late_limit: isInt(s.late_limit_days) ? s.late_limit_days : null,
       critical: s.critical !== false || mandatory.has(s.disease),
       category: 'sante',
@@ -1515,7 +1525,7 @@ export function generateTasks(
     if (!ok) return { ok: false, error: 'too_many_occurrences' };
   }
   for (const t of a.personal_tasks) {
-    const days = isInt(t.day) ? [t.day] : range(t.from_day!, t.to_day!, t.every_days!);
+    const days: [number, number][] = isInt(t.day) ? [[t.day, 0]] : series(t.from_day, t.to_day, t.every_days);
     const ok = push(t.code, 'perso', days, t.window, { late_limit: null, critical: false, category: t.category, reminder: off.has(t.code) ? 'aucun' : 'app', ajuste: true });
     if (!ok) return { ok: false, error: 'too_many_occurrences' };
   }
