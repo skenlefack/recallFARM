@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://recallfarm.org/schemas/params/parcours.schema.json",
   "title": "Parcours d'elevage RecallFarm (D-17, ADR-023, ENGINES.md §9)",
-  "description": "Document d'un parcours (itineraire technique d'une production). Regle de SAISIE (studio, sources du depot), jamais appliquee en lecture d'une version publiee (ADR-007). Deux formes : document COMPLET (global, ou org en copie) et SURCHARGE org (presence de `base` : document partiel du meme code, resolu par ENGINES.md §1 sous les politiques `override` du parcours global). Les regles qui croisent les champs (phases contigues, jour d'une tache dans sa phase, cles de parametres uniques, references aux kpis et aux parametres, bornes et defauts) sont dans parcoursErrors (ENGINES.md §9.2, vecteurs packages/params/vectors/parcours.json, groupe structure) ; les references a la pile de la ferme (maladies, intrants, objets kpi, especes, sources citees) sont des controles du studio (§9.9). Aucun montant en flottant : unite mineure ISO 4217 par devise. Limites (SEC-PARC-20, Q-PARC-SEC-10) : contenu canonique <= 256 Kio, profondeur JSON <= 8, textes <= 2 000 caracteres (controles du studio et du chargement Dart, hors schema).",
+  "description": "Document d'un parcours (itineraire technique d'une production). Regle de SAISIE (studio, sources du depot), jamais appliquee en lecture d'une version publiee (ADR-007). Deux formes : document COMPLET (global, ou org en copie) et SURCHARGE org (presence de `base` : document partiel du meme code, resolu par ENGINES.md §1 sous les politiques `override` du parcours global). Les regles qui croisent les champs (phases contigues, jour d'une tache dans sa phase, cles de parametres uniques, references aux kpis et aux parametres, bornes et defauts) sont dans parcoursErrors (ENGINES.md §9.2, vecteurs packages/params/vectors/parcours.json, groupe structure) ; les references a la pile de la ferme (maladies, intrants, objets kpi, especes, sources citees) sont des controles du studio (§9.14). Aucun montant en flottant : unite mineure ISO 4217 par devise. Limites (SEC-PARC-20, Q-PARC-SEC-10) : contenu canonique <= 256 Kio, profondeur JSON <= 8, textes <= 2 000 caracteres (controles du studio et du chargement Dart, hors schema).",
   "type": "object",
   "required": [
     "kind",
@@ -69,6 +69,14 @@
       "maximum": 3650,
       "description": "Nombre de jours du parcours : jours 0 a duration_days - 1 ; le jour 0 est la date d'entree du sujet (mise en place, empoissonnement, naissance)."
     },
+    "difficulte": {
+      "enum": [
+        "facile",
+        "moyen",
+        "exigeant"
+      ],
+      "description": "Difficulte affichee au catalogue, renseignee par l'auteur du parcours ; facultative (D-17 P-13)."
+    },
     "lead_days": {
       "type": "integer",
       "minimum": 0,
@@ -134,7 +142,7 @@
         "max_days_after"
       ],
       "additionalProperties": false,
-      "description": "Bornes du deplacement de la date de demarrage par la ferme (D-17 P-12 : au plus 30 j avant, 90 j apres la date choisie a l'ouverture ; figee des la premiere tache realisee). Absent : non modifiable.",
+      "description": "Bornes du deplacement de la date de demarrage par la ferme, relatives a la date choisie a l'ouverture du lot. D-17 P-12 fixe les MAXIMA (30 jours avant, 90 apres) ; un parcours peut resserrer, jamais elargir. Figee des la premiere tache realisee ou la premiere fenetre close (ENGINES.md §9.4). Absent : non modifiable.",
       "properties": {
         "max_days_before": {
           "type": "integer",
@@ -465,6 +473,11 @@
                 "required": [
                   "to_day"
                 ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
               }
             ]
           }
@@ -513,6 +526,11 @@
                 "required": [
                   "day_param"
                 ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
               }
             ]
           }
@@ -534,6 +552,13 @@
           "$ref": "#/$defs/snake",
           "description": "Tache ponctuelle dont le jour est un parametre integer du parcours (ex. age de vente ajustable) ; recalculee quand la ferme l'ajuste."
         },
+        "day_param_offset": {
+          "type": "integer",
+          "minimum": -3649,
+          "maximum": 3649,
+          "default": 0,
+          "description": "Ecart ajoute a la valeur du parametre `day_param` (ex. controle du delai d'attente = jour de vente - 3) : jour = valeur ajustee + ecart ; toute valeur admise du parametre doit donner un jour du parcours (ENGINES.md §9.2, §9.6). Seulement avec `day_param`."
+        },
         "every_days": {
           "type": "integer",
           "minimum": 1,
@@ -542,7 +567,7 @@
         },
         "from_day": {
           "$ref": "#/$defs/day",
-          "description": "Recurrente : premier jour (defaut : debut de la phase, sinon 0)."
+          "description": "Recurrente : premier jour (defaut : debut de la phase, sinon -lead_days, c est-a-dire 0 sans preparation)."
         },
         "to_day": {
           "$ref": "#/$defs/day",
@@ -598,7 +623,6 @@
       "required": [
         "code",
         "disease",
-        "offset_days",
         "label_key",
         "sources"
       ],
@@ -614,6 +638,17 @@
         "offset_days": {
           "$ref": "#/$defs/day",
           "description": "Jour du parcours de l'acte (rappel du moteur §2, reference = jour 0)."
+        },
+        "day_param": {
+          "$ref": "#/$defs/snake",
+          "description": "Etape dont le jour suit un parametre integer du parcours (ex. traitement avant la vente) ; exclusif de offset_days."
+        },
+        "day_param_offset": {
+          "type": "integer",
+          "minimum": -3649,
+          "maximum": 3649,
+          "default": 0,
+          "description": "Ecart ajoute a la valeur du parametre `day_param` (ex. controle du delai d'attente = jour de vente - 3) : jour = valeur ajustee + ecart ; toute valeur admise du parametre doit donner un jour du parcours (ENGINES.md §9.2, §9.6). Seulement avec `day_param`."
         },
         "window": {
           "$ref": "#/$defs/window"
@@ -670,7 +705,38 @@
           "maximum": 365
         }
       },
-      "description": "Etape sanitaire propre au parcours : toujours sanitaire, rappels par le moteur §2 (jamais par la politique de suivi), fenetre non ajustable par la ferme."
+      "description": "Etape sanitaire propre au parcours : toujours sanitaire, rappels par le moteur §2 (jamais par la politique de suivi), fenetre non ajustable par la ferme.",
+      "oneOf": [
+        {
+          "required": [
+            "offset_days"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "day_param"
+                ]
+              },
+              {
+                "required": [
+                  "day_param_offset"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "day_param"
+          ],
+          "not": {
+            "required": [
+              "offset_days"
+            ]
+          }
+        }
+      ]
     },
     "feeding": {
       "type": "object",
@@ -1080,9 +1146,11 @@
           "$ref": "#/$defs/provenance"
         },
         "step": {
-          "type": "number",
-          "minimum": 0,
-          "description": "Pas de saisie (decimal) ; informatif pour l'ecran."
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000,
+          "default": 1,
+          "description": "Pas du + / - de l ecran (ME-PARC-02), entier >= 1, defaut 1 : integer -> en unites ; money -> en unite mineure de la devise (ex. 500 XAF = 500) ; decimal -> en milliemes (0,1 = 100). Informatif pour l ecran : le moteur ne l impose pas (les bornes min/max seules font foi)."
         },
         "sanitary": {
           "type": "boolean",
@@ -1443,7 +1511,7 @@
         "after_days"
       ],
       "additionalProperties": false,
-      "description": "Fenetre de realisation [echeance - before_days, echeance + after_days] (ENGINES.md §9.5). Absente : [echeance, echeance].",
+      "description": "Fenetre de realisation [echeance - before_days, echeance + after_days] (ENGINES.md §9.6). Absente : [echeance, echeance].",
       "properties": {
         "before_days": {
           "type": "integer",

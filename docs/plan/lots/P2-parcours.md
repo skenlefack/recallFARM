@@ -46,8 +46,10 @@ Synchronisees (champs de §0.1 de 03, `farm_id`, triggers `sync_version`) :
 - `parcours_adjustments` (id, farm_id, enrollment_id, type, payload jsonb, at, received_at, actor_id, device_id, outcome,
   reason, version_hash) — ajout seul (trigger refusant UPDATE/DELETE hors purge), index (enrollment_id, at), (farm_id,
   sync_version).
-- `parcours_task_logs` (id, farm_id, enrollment_id, log_date, entries jsonb) — UNIQUE (enrollment_id, log_date), index
-  (farm_id, sync_version) ; fusion par cle a la synchro.
+- `parcours_task_logs` (id = UUID v5 de (enrollment_id, log_date), farm_id, enrollment_id, log_date, entries jsonb
+  `{id d'entree: entree}`) — UNIQUE (enrollment_id, log_date), index (farm_id, sync_version) ; a la synchro : union des
+  entrees par id, jamais de remplacement ; id de ligne recalcule et verifie par le serveur (422 PARC-ID-LIGNE) ; contrat
+  `x-task-log` (B4).
 - `farm_baselines` (id, farm_id, speculation, production_type, attributes jsonb, period_months, param_version) — index
   (farm_id, speculation) partiel, (farm_id, sync_version).
 Serveur : `parcours` (id, code, level, organisation_id, speculation, subject_type, mode, title, derived_from jsonb ;
@@ -58,6 +60,20 @@ jsonb, status, suspended, author_id, editors uuid[], published_*, archived_at ; 
 `parcours_execution_stats` (index (organisation_id, period, speculation)). `reminders.source_type` admet
 `parcours_task`. Volumetrie : <= 5 M lignes/an de `parcours_task_logs`, ~100 000 inscriptions/an, ~0,3 M ajustements/an ;
 lectures de rapport et d'agregats par instantanes (p95 < 300 ms).
+
+## Revue independante des contrats (v2, 2026-12-10) : ce que les implementeurs doivent reprendre
+Contrat `parcours.openapi.json` 0.2.0, vecteurs `parcours.json` version 2 (CHANGELOG des vecteurs, 7 lignes du 2026-12-10),
+ENGINES.md §9.3, §9.4, §9.6, §9.6 bis, §9.8. Commits de `feat/P2-parcours-contrats-v2`, dans l'ordre : B4, B1, B2/B3/7/8/9/12,
+B5/1/2, 3/4/5/10/11, 6/16, 13/14/15.
+| Agent | A reprendre |
+|-------|-------------|
+| moteurs-parametrage (MP-PARC-01, 02) | entrees avec `id`, choix de l'entree **valide** au plus grand `at` puis plus grand `id` (B4) ; `taskLogId` UUID v5 (Dart : paquet `uuid` deja present) ; resserrement sur criticite effective et parametres (B1) ; `revert` = inverse a sa position, refus identiques (B2) ; `window_events` et regle « fenetre close jamais rouverte », date figee a la premiere fenetre close (B3) ; tri avec departage explicite, jamais `List.sort` suppose stable (B5) ; `businessDate`, `firstRealisationAt`, `remapEntries` ; `late_limit_days` des etapes ; `mandatory_diseases` ; report borne, antidatage ; `taskReminders(..., closed_on)` sans `trop_tard` ni escalade de tache personnelle |
+| donnees-interop (DI-PARC-01) | `parcours_task_logs.id` = UUID v5 verifie (422 `PARC-ID-LIGNE`), `entries` par id d'entree, fusion par union jamais par remplacement ; `parcours_enrollments.switched_at` ; table `expert_attestations` (11 tables nouvelles) |
+| backend-elevage (BE-PARC-01) | `POST task-entries` idempotent sur l'id (409 `PARC-ENTREE-CONFLIT`) ; `window_snapshot` recalcule a la reception, `received_at` journalise ; `utc_offset_minutes` du pays passe aux moteurs ; `first_realisation_at` derive des entrees |
+| backend-economie-reseau, web | cellules masquees sans aucune valeur, publiees >= 5 fermes ; montants en `Money` ; `difficulte` au catalogue |
+| Demandes WEB-PARC-02 (contrat 0.2.0, 38 operations) | MP-PARC-04 : `ExpertAttestationView` avec noms (sans justificatif), `revoke-preview` et `effects` du retrait, `POST /v1/admin/accounts/search` (terme dans le corps, jamais dans l URL ; platform_admin, 10 resultats, telephone masque, audit), `resolution` (OverlayResolution) des surcharges calculee a la lecture ; BE-PARC-01 et BB-PARC-01 : libelles resolus `x-labels`, aucun libelle sur une cellule masquee ; BB-PARC-01 : `GET`/`PUT /v1/organisations/{orgId}/parcours-messaging` (quotas P-12, budget et cout imputes, ecriture dans le brouillon du pack org, 422 `PARC-QUOTA-PLAFOND`) ; **F6** : chaque valeur agregee porte `contributors` (ou `on_time_contributors`) = fermes distinctes qui la fournissent ; sous 5, valeur et libelle nuls meme si `farms` >= 5 (mediane des seules fermes qui ont ajuste, indicateur connu de peu de fermes) ; DI-PARC-02 calcule ces comptes dans les instantanes |
+| D-17 P-14 (date de demarrage) | MP-PARC-01, 02 : `start_events` (evenements dates, `start_origin`), application par occurrence avec les evenements de fenetre, `start_frozen`, `previewStartDate`, `healthProtocol(..., closed_steps)` ; BE-PARC-01 : `POST .../start-date-preview`, rappels sanitaires sans les etapes `start_frozen` ; ME-PARC-02 : annoncer les taches qui se fermeraient avant de valider un deplacement |
+| D-17 P-13 (tous) | moteurs : champ `rattrapable` (vecteurs P-13) ; BE-PARC-01 : `budget_preview` aux prix moyens du pays (`price_basis`), `validator_display` nul sans accord, photo de preuve (`x-media` : 300 Ko, retour du reseau, 2 ans, purge) ; MP-PARC-06 (branche feat/P2-parcours-MP06) : formulaire `form` `applies_to: farm_baseline` de `filiere.volaille` = les 5 questions de M09 (morts sur 100 `integer` 0..100 relie a `mortalite_cumulee` ; poids de vente kg `decimal` 0,5..6 ; age de vente j `integer` 21..120 ; gain par sujet `money` ; bandes par an `integer` 1..12 ; « Je ne sais pas » = champ absent), le contrat ne porte plus aucune espece (`x-baseline` generique) ; objet `parcours_prices` dans `pays.CM` (prix moyens du pays du parcours poulet de chair, `docs/contracts/schemas/pack-objet-prix-parcours.schema.json`) a la publication du parcours, sinon la marge affiche « prix moyens par defaut » ; ME-PARC-01/02 : libelles `x-display` (« En retard » / « Pas faite »), marge laterale 16 dp ; WEB-PARC-01 : termes du dossier dans la console ; **WEB-PARC-03 (nouvelle, apres le pilote)** : appliquer les couleurs AA de la console au studio des packs existant (`apps/web/src/studio/**`) |
 
 ## Taches par agent
 « Dep. » = a finir avant de commencer (ou de fusionner, quand precise). Perimetres disjoints indiques entre parentheses.

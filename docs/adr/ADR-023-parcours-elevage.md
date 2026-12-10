@@ -1,6 +1,6 @@
 # ADR-023 — Parcours d'elevage : objet parametrable, moteur commun, taches generees, gouvernance, apport
 
-Statut : PROPOSE par l'architecte (2026-12-10, D-17 P-1 a P-11). Contrats : `packages/params/schemas/parcours.schema.json`,
+Statut : PROPOSE par l'architecte (2026-12-10, D-17 P-1 a P-12) ; revise apres la revue independante des contrats (v2 : B1 a B5, points 1 a 16). Contrats : `packages/params/schemas/parcours.schema.json`,
 `docs/contracts/schemas/pack-objet-suivi-taches.schema.json`, `packages/params/ENGINES.md` §9,
 `packages/params/vectors/parcours.json`, `docs/contracts/parcours.openapi.json`, tests `tests/contract/parcours/`.
 Lot : `docs/plan/lots/P2-parcours.md`. Questions : Q-PARC-01 et suivantes (`docs/plan/questions.md`).
@@ -63,7 +63,7 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    etapes sanitaires, taches personnelles) avec une **cle stable** `<code>#<n>` (n = rang de l'occurrence), une echeance
    (date metier du pays : jour 0 + jour de l'occurrence) et une fenetre `[echeance - avant, echeance + apres]`. Rien
    n'est materialise : la generation est recalculee a chaque lecture (memes entrees, memes cles) ; changer la date de
-   demarrage (seulement avant la premiere realisation, -30/+90 jours, D-17 P-12) ou un parametre (`day_param`)
+   demarrage (tant qu aucune tache n est realisee, -30/+90 jours au plus, D-17 P-12 et P-14 ; le deplacement ne touche que les occurrences encore ouvertes) ou un parametre (`day_param`)
    deplace les echeances sans changer les cles. Statuts fermes : `a_venir`, `en_cours`,
    `realisee_dans_les_delais`, `realisee_hors_delais`, `non_realisee`, `annulee`, `sans_objet`, et `reportee`
    (optionnel, active par la politique de suivi). Une realisation garde la fenetre **capturee au moment de la saisie**
@@ -73,7 +73,11 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    par le parcours, plus toute tache d'un protocole `mandatory` du pays, D-17 P-12) : ni annulation, ni rappel coupe,
    report seulement dans la fenetre (SEC-PARC-38).
 7. **Realisations** : une ligne synchronisee **par lot et par jour d'action** (`parcours_task_logs`, `entries` =
-   `{cle: realisation}`, fusion par cle a la synchro, la plus recente `at` l'emporte), avec qui, `at` (UTC),
+   `{id d'entree: entree}`). Entrees immuables (UUID client, POST idempotent sur l'id), **jamais remplacees** : la fusion
+   est une union, et le moteur retient par cle l'entree **valide** au plus grand `at` (B4 : une saisie invalide ne
+   masque jamais une realisation). Identifiant de ligne **deterministe** UUID v5 (`<enrollment_id>/<log_date>`) : deux
+   telephones hors ligne le meme jour ecrivent la meme ligne, sans violation d'unicite ; `log_date` = `done_date` d'une
+   realisation, sinon date metier de `at` (contrat `x-task-log`). Chaque entree porte qui, `at` (UTC),
    `done_date` (date metier saisie sur l'appareil dans le fuseau du pays), observation, mesure (`value`, lien
    `daily_log` / `health_event` / `weighing` / `stock_movement`), preuve facultative (`proof_ref`). <= 1 ligne par lot et
    par jour (~5 M/an au pire) au lieu de ~26 M lignes `tasks` ; la table `tasks` reste pour les taches hors parcours.
@@ -88,9 +92,10 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    par tache, heures calmes 20 h - 7 h, payes par la Structure qui les configure ; taches personnelles : application
    seulement). Un niveau org ne retire ni n'espace un rappel de tache critique (SEC-PARC-37). Libelles FR/EN par `i18n`.
 10. **Ajustements de la ferme** (P-3, P-11.3) : journal synchronise append-only `parcours_adjustments` (types `param`,
-   `start_date`, `task_window`, `task_add`, `task_remove`, `reminder_off`, `revert`), rejoue dans l'ordre par le moteur
-   (TS et Dart) ; refus fermes (`inconnu`, `non_ajustable`, `type`, `hors_bornes`, `devise`, `revert_invalide`, ...) ;
-   reversible (`revert`) ; reporter ou annuler une occurrence se fait par une realisation (`reporte`, `annule`, motif
+   `start_date`, `task_window`, `task_add`, `task_remove`, `reminder_off`, `reminder_on`, `milestone`, `revert`), rejoue
+   dans l'ordre par le moteur (TS et Dart) ; refus fermes (ENGINES §9.4) ; reversible : un `revert` applique l'inverse de
+   sa cible a sa position, avec son horodatage et les memes refus (une date figee ne se rouvre pas, une fenetre close ne
+   se rouvre pas : revue v2 B2, B3) ; reporter ou annuler une occurrence se fait par une realisation (`reporte`, `annule`, motif
    obligatoire). Tout element issu d'un ajustement porte `ajuste: true` (rapport, ecart au parcours de reference).
 11. **Lots en cours a la publication** : le lot garde sa version (RG-PAR-03). `upgrade` du document : `nouveaux_lots`
    (defaut) ; `proposee` (la ferme bascule si elle veut ; journal rejoue sur la nouvelle version, refus journalises) ;
@@ -121,14 +126,16 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    masquee sous 5 fermes distinctes (RG-SUR-02), relies aux resultats (mortalite, GMQ, marge) par classe d'observance.
 
 ## Consequences
-- 10 tables (migration reversible, index sur chaque cle de filtre) : 5 synchronisees avec les champs de synchro
-  (`parcours_enrollments`, `parcours_adjustments`, `parcours_task_logs`, `farm_baselines` ; `reminders` existante)
-  dont 4 nouvelles ; ordre de synchro `farms` -> sujets -> `parcours_enrollments` -> `parcours_adjustments` ->
-  `parcours_task_logs` ; `farm_baselines` apres `farms`. 6 serveur seulement (`parcours`, `parcours_versions`,
-  `parcours_reviews`, `parcours_transitions`, `parcours_impact_snapshots`, `parcours_execution_stats`). Documents
+- 11 tables nouvelles (migration reversible, index sur chaque cle de filtre) : 4 synchronisees avec les champs de synchro
+  (`parcours_enrollments`, `parcours_adjustments`, `parcours_task_logs` a identifiant deterministe UUID v5, `farm_baselines`),
+  plus `reminders` existante (`source_type = parcours_task`) ; ordre de synchro `farms` -> sujets -> `parcours_enrollments` -> `parcours_adjustments` ->
+  `parcours_task_logs` ; `farm_baselines` apres `farms`. 7 serveur seulement (`parcours`, `parcours_versions`,
+  `parcours_reviews`, `parcours_transitions`, `expert_attestations`, `parcours_impact_snapshots`, `parcours_execution_stats`). Documents
   publies servis par le manifeste `params` (signes) : la ferme ne recoit que les parcours de ses speculations et les
-  versions epinglees par ses lots ouverts (document <= 64 Ko, ~10 Ko compresse).
-- Nouveau role de plateforme `expert_elevage` ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
+  versions epinglees par ses lots ouverts (document <= 256 Kio canoniques, SEC-PARC-20 ; ~10 Ko compresse pour un parcours
+  courant).
+- Role d'expert = attestation active (`expert_attestations`), jamais une chaine de `platform_roles` ni `referent_sanitaire`
+  (role des packs) ; la console l'appelle « expert » (contrat `x-role-matrix.actor_definitions`) ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
   mobile a maquetter (aucune maquette n'existe).
 - Les statuts du studio de packs (`en_revue`, `teste`, `retire`) ne changent pas (Q-PARC-06).
 - Les parcours des 5 filieres restent des brouillons `a_valider` jusqu'a validation par des experts nommes.
