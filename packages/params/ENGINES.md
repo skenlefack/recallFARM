@@ -1015,7 +1015,12 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    `start_date` (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
    `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible (`date_invalide`) et dans
    `[date metier de at, day0 + duration_days - 1]` (`report_hors_bornes`, point 10), et pour une critique dans sa fenetre
-   (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
+   (`critique`) ; `retire` (retrait d'une realisation erronee,
+   contre-relecture v2 point 6) : motif de la liste fermee (`motif_requis`), permis sur une critique ; toute entree `fait`
+   de la cle anterieure au dernier `retire` valide est ecartee (`realisation_retiree: true` sur l'occurrence) ; ce n'est
+   pas une annulation : l'occurrence redevient non faite et son statut est recalcule ; une realisation posterieure au
+   retrait compte. `first_realisation_at` compte encore une realisation retiree (prudence : la date reste figee).
+   Autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
    celle dont l'`id` est le plus grand (ordre des unites de code) : le resultat ne depend pas de l'ordre des lignes ni de
    la liste. Une entree invalide ne masque jamais une entree valide anterieure.
 6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,
@@ -1055,7 +1060,8 @@ Pour les occurrences dont `reminder` vaut `app` ou `externe`, dont le statut est
 `fermeture` (fin de fenetre, si `at_close` et fenetre de plus d'un jour), `retard` (fin + `after_close_days` si > 0),
 `escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, jamais pour une tache personnelle (`kind: perso`, D-17 P-12, point 5), classe
 `externe`) ; `retard` et
-`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), sont rendues (une par
+`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]`, et jamais apres `closed_on` (lot clos, point 4), ni le jour
+meme de `closed_on` pour `retard` et `escalade` (contre-relecture v2 point 5), sont rendues (une par
 date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
 `reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
 
