@@ -88,6 +88,8 @@ const ENROLLMENT_SELECT = `SELECT e.*, e.start_date::text AS start_date, e.close
 export const ADVISORY_SPACE_PARCOURS = 4;
 /** An entry dated later than its reception plus this margin (phone clock ahead) is refused (review point 5). */
 export const FUTURE_AT_MARGIN_MS = 10 * 60 * 1000;
+/** Entries of one pushed task-log row judged at once (review A1: the judgement is per entry, bounded; contract alignment asked). */
+export const MAX_ENTRIES_PER_ROW = 200;
 /** Window of the closed enrollments whose kpi_finals make FarmImpactView.now (x-impact). */
 const IMPACT_MONTHS = 12;
 
@@ -660,6 +662,9 @@ export class ParcoursFarmService {
     if (!(await this.hasSwitchColumns())) throw Errors.conflict('La bascule de version arrive bientôt', { rule: 'PARC-BASCULE-INDISPONIBLE' });
     if (enr.version_id === versionId) return { enrollment: await this.enrollmentView(enr, farm), rejected: [] };
     return this.locked(id, async () => {
+      // Review A5: the enrollment is read again under the lock (a concurrent switch or closing).
+      const enr = (await this.enrollmentRow(id)) ?? (() => { throw Errors.notFound('Inscription'); })();
+      if (enr.version_id === versionId) return { enrollment: await this.enrollmentView(enr, farm), rejected: [] };
       const c = enr.status === 'en_cours' ? await this.loadCtx(enr, farm) : null;
       const siblings = c ? await this.versionsWhere(`v.parcours_id = $1 AND v.status = 'publie'`, [c.d.global.parcours_id]) : [];
       const offer = c ? this.offerFor(c.d.global, siblings, await this.activeOrg(farm)) : null;
@@ -760,7 +765,8 @@ export class ParcoursFarmService {
         if (!this.sameAdjustment(existing[0], enrollmentId, dto, payload)) throw Errors.conflict('Identifiant déjà utilisé pour un autre ajustement', { existing_id: dto.id });
         return { row: existing[0], replay: true, refusal: existing[0].outcome === 'refuse' ? { reason: existing[0].reason as string, current_value: null } : null };
       }
-      const c = await this.loadCtx(enr, farm);
+      const fresh = (await this.enrollmentRow(enrollmentId)) ?? enr;
+      const c = await this.loadCtx(fresh, farm);
       const now = new Date();
       const receivedAt = now.toISOString();
       const before = this.compute(c, { now });
@@ -769,7 +775,9 @@ export class ParcoursFarmService {
       if (!after.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${after.error})`);
       let reason: string | null = after.rejected.find((r) => r.id === dto.id)?.reason ?? null;
       // Review point 6: an entry inserted earlier in the journal must not turn an accepted entry into a refused one.
-      if (!reason && c.journal.some((j) => !after.accepted.includes(j.id))) reason = 'conflit_journal';
+      // Compared with the replay BEFORE the new entry (review N1), never with the stored outcomes: a Structure lock, a switch or a lower
+      // limit may already refuse an old entry; that must not block every new entry of the farm.
+      if (!reason && before.adj.accepted.some((id) => !after.accepted.includes(id))) reason = 'conflit_journal';
       const rows: Row[] = await this.db.query(
         `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, device_id, outcome, reason, version_hash,
            created_by, updated_by, client_rev, last_device_id, received_at)
@@ -865,7 +873,7 @@ export class ParcoursFarmService {
   async recordEntry(user: AuthUser, enrollmentId: string, dto: TaskEntryDto) {
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
     return this.locked(enrollmentId, async () => {
-      const c = await this.loadCtx(enr, farm);
+      const c = await this.loadCtx((await this.enrollmentRow(enrollmentId)) ?? enr, farm);
       const now = new Date();
       const found = c.stored.get(dto.id);
       if (found) {
@@ -894,19 +902,20 @@ export class ParcoursFarmService {
   }
 
   /** Enrollments of a farm that may have occurrences due in [from, to] (review point 7): start before to + preparation, not closed before from. */
-  private async farmEnrollments(farmId: string, range?: { from: string; to: string }): Promise<Row[]> {
+  private async farmEnrollments(farmId: string, range?: { from: string; to: string }, closedSince?: string): Promise<Row[]> {
     return this.db.query(
       `${ENROLLMENT_SELECT} WHERE e.farm_id = $1 AND e.deleted_at IS NULL
          AND ($2::date IS NULL OR e.start_date <= $2::date + 90) AND ($3::date IS NULL OR e.closed_on IS NULL OR e.closed_on >= $3::date)
+         AND ($4::date IS NULL OR e.status = 'en_cours' OR e.closed_on >= $4::date)
        ORDER BY e.start_date, e.id`,
-      [farmId, range?.to ?? null, range?.from ?? null],
+      [farmId, range?.to ?? null, range?.from ?? null, closedSince ?? null],
     );
   }
 
   /** States of the farm's batches (optionally of one speculation and one period). */
-  private async farmStates(farm: Farm, speculation?: string, range?: { from: string; to: string }): Promise<EnrollmentState[]> {
+  private async farmStates(farm: Farm, speculation?: string, range?: { from: string; to: string }, closedSince?: string): Promise<EnrollmentState[]> {
     const out: EnrollmentState[] = [];
-    for (const enr of await this.farmEnrollments(farm.id, range)) {
+    for (const enr of await this.farmEnrollments(farm.id, range, closedSince)) {
       let st: EnrollmentState;
       try {
         st = await this.state(enr, farm);
@@ -1005,14 +1014,15 @@ export class ParcoursFarmService {
       `SELECT * FROM farm_baselines WHERE farm_id = $1 AND speculation = $2 AND deleted_at IS NULL ORDER BY updated_at DESC, id LIMIT 1`,
       [farmId, speculation],
     );
-    const states = await this.farmStates(farm, speculation);
-    const resolved = await this.params.resolveFarm(farm);
     const tz = await this.params.countryTimezone(farm.country);
+    const since = parcoursDate((parcoursDay(todayIn(tz)) as number) - Math.round(IMPACT_MONTHS * 30.44));
+    // Review A4: batches in progress and those closed in the last IMPACT_MONTHS only.
+    const states = await this.farmStates(farm, speculation, undefined, since);
+    const resolved = await this.params.resolveFarm(farm);
     const execution = reportView(states.flatMap((s) => s.gen.occurrences), this.policyOf(resolved).grave_delay_days);
     const doc = states[states.length - 1]?.doc ?? (await this.catalogueItems(farm, { speculation }))[0]?.doc ?? null;
     const form = base[0] ? await this.baselineForm(farm, speculation) : null;
     const attrs = (base[0]?.attributes ?? {}) as Row;
-    const since = parcoursDate((parcoursDay(todayIn(tz)) as number) - Math.round(IMPACT_MONTHS * 30.44));
     const closed = states.filter((s) => s.enr.status !== 'en_cours' && typeof s.enr.closed_on === 'string' && (s.enr.closed_on as string) >= since);
     const indicators = (doc?.kpis ?? []).map((k) => {
       const field = form?.fields.find((f) => f.kpi === k.kpi || f.baseline === k.kpi);
@@ -1112,9 +1122,9 @@ export class ParcoursFarmService {
     const { enr, farm } = await this.enrollmentFor(user, enrollmentId, 'write');
     this.requireFarm(data, enr);
     const incoming = data.entries && typeof data.entries === 'object' && !Array.isArray(data.entries) ? (data.entries as Record<string, unknown>) : {};
-    if (Object.keys(incoming).length > 2000) throw Errors.validation({ entries: '2000 entrées au plus' });
+    if (Object.keys(incoming).length > MAX_ENTRIES_PER_ROW) throw Errors.validation({ entries: `${MAX_ENTRIES_PER_ROW} entrées au plus par ligne envoyée` });
     return this.locked(enrollmentId, async () => {
-      const c = await this.loadCtx(enr, farm);
+      const c = await this.loadCtx((await this.enrollmentRow(enrollmentId)) ?? enr, farm);
       const now = new Date();
       const keep: Record<string, Row> = {};
       const pending: Row[] = [];
@@ -1152,6 +1162,8 @@ export class ParcoursFarmService {
       // Nothing new (a replay, entries already stored, or all refused): no write at all. The union of entries already present is an
       // idempotent success, never a conflict; the result of an UPDATE (a no-op one is skipped by the trigger, rowCount 0) is never read.
       if (!Object.keys(keep).length) {
+        // Review A2: a row whose entries are ALL refused and that does not exist is an explicit refusal (never `applied` without state).
+        if (refused.length && !c.rows.some((r) => r.id === data.id)) throw reject('PARC-REALISATION', 'Aucune saisie retenue', { refused });
         await this.traceReception(user, farm, data.id as string, [], refused, now);
         return data.id as string;
       }

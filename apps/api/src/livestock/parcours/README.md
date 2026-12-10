@@ -26,7 +26,8 @@ Regles a retenir
 - Ecritures serialisees par inscription : transaction + `pg_advisory_xact_lock(4, ...)` (ADR-013, espace demande) ; rejeux concurrents 201/200.
 - Synchro : `farm_id` obligatoire (la garde de lecture seule le lit) ; pas de garde « revision perimee » pour ces 4 entites (union
   d entrees immuables) ; `last_device_id` suit la plus haute revision ; cle inconnue gardee en orpheline ; entree datee > reception
-  + 10 min non stockee ; aucune ligne vide ; un audit par ligne. Le veterinaire ne recoit ni la situation de depart ni le journal.
+  + 10 min non stockee ; aucune ligne vide ; un audit par ligne ; 200 entrees au plus par ligne envoyee ; ligne entierement refusee = refus explicite
+  `PARC-REALISATION` (`details.refused`) ; `conflit_journal` compare au rejeu AVANT la nouvelle entree (jamais aux issues stockees). Le veterinaire ne recoit ni la situation de depart ni le journal.
 - Bascule de version (`/upgrade`, `imposeSanitaryUpgrade`) et `kpi_finals` : actifs quand DI-PARC-01 a ajoute les colonnes
   (`switched_*`, `kpi_finals`), 409 `PARC-BASCULE-INDISPONIBLE` sinon. Jalons : evenements dates a leur date d effet (moteur J1), `at` obligatoire, refus `date_future` / `antidate` du moteur ; une occurrence close n est jamais deplacee. Journal trie par `canonicalJournal` avant chaque appel au moteur.
 - Questions ouvertes : `docs/plan/questions.md` Q-PARC-BE01-01 a 10.

@@ -738,10 +738,10 @@ describe('Synchronisation of the 4 entities (offline then replay, B4)', () => {
     const x = randomUUID();
     const rowId = taskLogId(e.id, today);
     const c = await push(W.stranger, 'tel-c', [{ entity: 'parcours_task_logs', op: 'upsert', id: rowId, client_rev: 1, data: { farm_id: W.S, enrollment_id: e.id, log_date: today, entries: { [x]: { id: x, key: 'controle#0', state: 'annule', reason: 'meteo', at: nowIso() } } } }]).expect(200);
-    expect(c.body.applied[0].id).toBe(rowId);
+    // Review A2: a row whose entries are all refused is an explicit refusal, never `applied` without state.
+    expect(c.body.applied).toEqual([]);
+    expect(c.body.rejected[0].error).toMatchObject({ code: 'BUSINESS_RULE', details: { rule: 'PARC-REALISATION', refused: [{ entry_id: x, reason: 'critique' }] } });
     expect(await sql(`SELECT 1 FROM parcours_task_logs WHERE id = $1`, [rowId])).toHaveLength(0);
-    const trace = await sql(`SELECT diff FROM audit_log WHERE entity = 'parcours_task_logs' AND entity_id = $1`, [rowId]);
-    expect(trace[0].diff.refused).toEqual([{ entry_id: x, reason: 'critique' }]);
     const del = await push(W.stranger, 'tel-c', [{ entity: 'parcours_adjustments', op: 'delete', id, client_rev: 2 }]).expect(200);
     expect(del.body.rejected[0].error.code).toBe('VALIDATION_ERROR');
     // Another farm's enrollment through the sync: refused, nothing written.
@@ -959,6 +959,61 @@ describe('Enrollments_startDatePreview (D-17 P-14)', () => {
   });
 });
 
+describe('counter-review: conflit_journal, conflit_entrees, replay without occurrence (N1, point 8)', () => {
+  const adjPost = (who: Who, enr: string, body: Record<string, unknown>) => http.post(`/v1/parcours-enrollments/${enr}/adjustments`).set(who.h).send({ id: randomUUID(), at: nowIso(), ...body });
+
+  it('N1 (2): an earlier-dated entry that would make an accepted entry refused -> 422 conflit_journal', async () => {
+    const e = await enroll(W.stranger, W.S);
+    const h = (n: number) => new Date(Date.now() - n * 3600000).toISOString();
+    await adjPost(W.stranger, e.id, { type: 'task_add', task: { code: 'f_x', label: 'Tache x', day: 12 }, at: h(3) }).expect(201);
+    await adjPost(W.stranger, e.id, { type: 'task_remove', code: 'f_x', at: h(0) }).expect(201);
+    const r = await adjPost(W.stranger, e.id, { type: 'task_remove', code: 'f_x', at: h(1) }).expect(422);
+    expect(err(r).details).toMatchObject({ reason: 'conflit_journal' });
+  });
+
+  it('N1 (3): an entry that would make a stored realisation ignored -> 422 conflit_entrees', async () => {
+    const e = await enroll(W.stranger, W.S);
+    // Start moved 2 days earlier (accepted: nothing realised yet), then a realisation on the new day 1.
+    await adjPost(W.stranger, e.id, { type: 'start_date', date: addDays(today, -5), at: new Date(Date.now() - 30 * 60000).toISOString() }).expect(201);
+    await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send({ id: randomUUID(), key: 'eau#0', state: 'fait', at: nowIso(), done_date: addDays(today, -4) }).expect(200);
+    // Dated BEFORE the move: it would freeze the start date (first realisation), so eau#0 (done before the original start) would be ignored.
+    const r = await http
+      .post(`/v1/parcours-enrollments/${e.id}/task-entries`)
+      .set(W.stranger.h)
+      .send({ id: randomUUID(), key: 'controle#0', state: 'fait', at: new Date(Date.now() - 5 * 60000).toISOString(), done_date: addDays(today, -3) })
+      .expect(422);
+    expect(err(r).details).toMatchObject({ rule: 'PARC-REALISATION', reason: 'conflit_entrees' });
+  });
+
+  it('point 8: replay of a stored entry whose occurrence no longer exists -> 422 cle_inconnue, never 500', async () => {
+    const e = await enroll(W.stranger, W.S);
+    await adjPost(W.stranger, e.id, { type: 'task_add', task: { code: 'f_y', label: 'Tache y', day: 3 } }).expect(201);
+    const entry = { id: randomUUID(), key: 'f_y#0', state: 'annule', reason: 'meteo', at: nowIso() };
+    await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send(entry).expect(200);
+    await adjPost(W.stranger, e.id, { type: 'task_remove', code: 'f_y' }).expect(201);
+    const r = await http.post(`/v1/parcours-enrollments/${e.id}/task-entries`).set(W.stranger.h).send(entry).expect(422);
+    expect(err(r).details).toMatchObject({ reason: 'cle_inconnue' });
+  });
+
+  it('N1 (1): a parameter adjusted, then locked by the Structure: the next entries of the farm are still accepted (201)', async () => {
+    const e = await enroll(W.owner, W.F, { subject_id: W.batchF, org_version_id: W.OV.versionId });
+    // The Structure publishes an overlay WITHOUT the lock, the farm adjusts, then an overlay WITH the lock.
+    const ovParcours = (await sql(`SELECT parcours_id FROM parcours_versions WHERE id = $1`, [W.OV.versionId]))[0].parcours_id;
+    await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [W.OV.versionId]);
+    const free = await publish(zetaOverlay({ version: '1.0.1', param_locks: [] }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge' });
+    try {
+      await adjPost(W.owner, e.id, { type: 'param', code: 'poids_cible', value: 2.5 }).expect(201);
+      await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [free.versionId]);
+      const locked = await publish(zetaOverlay({ version: '1.0.2' }), { parcoursId: ovParcours, orgId: W.O, mode: 'surcharge' });
+      await adjPost(W.owner, e.id, { type: 'reminder_off', task: 'pesee' }).expect(201);
+      await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE id = $1`, [locked.versionId]);
+    } finally {
+      await sql(`UPDATE parcours_versions SET status = 'archive', archived_at = now() WHERE parcours_id = $1 AND status = 'publie'`, [ovParcours]);
+      await sql(`UPDATE parcours_versions SET status = 'publie', archived_at = NULL WHERE id = $1`, [W.OV.versionId]);
+    }
+  });
+});
+
 // ---- Performance (measure before / after, review point 7) --------------------------------------------------------------------------
 
 describe('performance of the farm side (measure, review point 7)', () => {
@@ -978,7 +1033,7 @@ describe('performance of the farm side (measure, review point 7)', () => {
       .send({ device_id: 'perf', changes: [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e.id, today), client_rev: 1, data: { farm_id: W.S, enrollment_id: e.id, log_date: today, entries } }] })
       .expect(200);
     const push = Date.now() - t;
-    expect(Object.keys(r.body.applied[0].server_fields?.entries ?? {}).length + 0).toBeGreaterThanOrEqual(0);
+    expect(r.body.rejected).toEqual([]);
     const e2 = await enroll(W.stranger, W.S);
     t = Date.now();
     for (let i = 0; i < 10; i++) {
@@ -988,7 +1043,35 @@ describe('performance of the farm side (measure, review point 7)', () => {
     }
     const rest = Date.now() - t;
     // eslint-disable-next-line no-console
-    console.log(`PERF-PARC push40=${push}ms rest10=${rest}ms stored=${Object.keys((await sql(`SELECT entries FROM parcours_task_logs WHERE enrollment_id = $1`, [e.id]))[0]?.entries ?? {}).length}`);
+    // Review A1: 200 entries in one pushed row (the cap), and 201 refused at once.
+    const e3 = await enroll(W.stranger, W.S);
+    const big: Record<string, unknown> = {};
+    for (let i = 0; i < 200; i++) {
+      const id = randomUUID();
+      const at = new Date(base + i * 1000).toISOString();
+      big[id] = i % 2 === 0 ? { id, key: 'controle#0', state: 'fait', at, done_date: today } : { id, key: 'controle#0', state: 'retire', reason: 'erreur_de_saisie', at };
+    }
+    t = Date.now();
+    const r200 = await http.post('/v1/sync/push').set(W.stranger.h).send({ device_id: 'perf', changes: [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e3.id, today), client_rev: 1, data: { farm_id: W.S, enrollment_id: e3.id, log_date: today, entries: big } }] }).expect(200);
+    const push200 = Date.now() - t;
+    expect(r200.body.rejected).toEqual([]);
+    const id201 = randomUUID();
+    t = Date.now();
+    const r201 = await http
+      .post('/v1/sync/push')
+      .set(W.stranger.h)
+      .send({ device_id: 'perf', changes: [{ entity: 'parcours_task_logs', op: 'upsert', id: taskLogId(e3.id, today), client_rev: 2, data: { farm_id: W.S, enrollment_id: e3.id, log_date: today, entries: { ...big, [id201]: { id: id201, key: 'eau#1', state: 'annule', reason: 'meteo', at: nowIso() } } } }] })
+      .expect(200);
+    const push201 = Date.now() - t;
+    expect(r201.body.rejected[0].error).toMatchObject({ code: 'VALIDATION_ERROR', fields: { entries: expect.any(String) } });
+    // eslint-disable-next-line no-console
+    console.log(`PERF-PARC push40=${push}ms rest10=${rest}ms push200=${push200}ms push201_refused=${push201}ms`);
+    // Ceilings (dedicated test database, one runner): generous, they catch a return of the quadratic cost.
+    expect(push).toBeLessThan(5000);
+    expect(rest).toBeLessThan(20000);
+    expect(push200).toBeLessThan(30000);
+    expect(push201).toBeLessThan(2000);
+    expect(Object.keys((await sql(`SELECT entries FROM parcours_task_logs WHERE enrollment_id = $1`, [e.id]))[0].entries)).toHaveLength(40);
   });
 });
 
