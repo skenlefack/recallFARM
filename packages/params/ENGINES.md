@@ -1078,6 +1078,12 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    reportee?, rattrapable? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
    `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
 
+**`adj` n'est JAMAIS persiste ni accepte d'un client** (regle pour les appelants, contre-relecture des moteurs) : il est
+toujours obtenu par rejeu du journal `parcours_adjustments` avec `applyFarmAdjustments` (serveur a la reception et a la
+lecture ; mobile a partir de sa copie locale du journal). Un `adj` fourni par un client ou relu d'une base (sans
+`start_origin`, sans evenements dates) rouvrirait des occurrences : la lecture defensive ci-dessous n'est qu'une
+securite de dernier ressort, pas une maniere d'accepter un `adj` exterieur.
+
 **Lecture defensive de `adj`** (revue des moteurs (a), choix du moteur TS valide par l'orchestrateur ; `adj` peut venir
 d'une base locale modifiee, SEC-PARC-28) : forme invalide = valeur neutre, jamais d'exception ; `day_param` dont la
 valeur n'est pas un entier dans `[min, max]` du parametre -> **defaut du parametre** ; tache personnelle dont le code

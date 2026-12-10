@@ -56,12 +56,15 @@ export function buildCorpus(fixtures, seed = 20261210, count = 600) {
   const date = () => pick(['2026-02-27', '2026-03-01', '2026-03-03', '2026-03-04', '2026-03-06', '2026-03-09', '2026-03-12', '2026-02-30']);
   const instant = () => pick(['2026-03-01T07:00:00Z', '2026-03-01T09:00:00Z', '2026-03-03T08:00:00Z', '2026-03-05T08:00:00Z', '2026-03-08T23:30:00Z', '2026-03-10T08:00:00.5Z', 'BAD']);
   const docVariant = () => { const d = mini(); const n = int(4); for (let i = 0; i < n; i++) mutate(d); return d; };
-  const journal = () => {
+  // P-14 : la moitie des deplacements de date tombe dans les bornes du parcours (start_date_adjust de mini : -2 / +3), pour
+  // que le corpus couvre start_events, start_frozen et les fenetres fermees par une avance.
+  const nearDate = (origin) => { const o = O.dayNumber(origin); return o === null ? date() : O.dateOf(o + int(6) - 2); };
+  const journal = (origin = '2026-03-01') => {
     const out = []; const n = int(6);
     for (let i = 0; i < n; i++) {
       const id = `j${i}`; const kind = int(9);
       const e = kind === 0 ? { id, type: 'param', code: pick(['p_day', 'p_dec', 'p_ch', 'p_money', 'p_fixed', 'zz']), value: pick([6, 8, 9, 10, 2.5, 4.125, 'b', 'c', { amount_minor: 150, currency: 'XAF' }, { amount_minor: 150, currency: 'XOF' }]) }
-        : kind === 1 ? { id, type: 'start_date', date: date(), at: instant() }
+        : kind === 1 ? { id, type: 'start_date', date: int(2) ? nearDate(origin) : date(), at: instant() }
         : kind === 2 ? { id, type: 'task_window', task: pick(['t_j5', 't_crit', 's1', 'f_a']), before_days: int(4), after_days: int(5), at: instant() }
         : kind === 3 ? { id, type: 'task_add', task: { code: pick(['f_a', 'f_b', 'bad']), label: 'L', ...(int(2) ? { day: int(12) - 1 } : { every_days: int(5) }) } }
         : kind === 4 ? { id, type: 'task_remove', code: pick(['f_a', 'f_b', 't_j5']) }
@@ -72,6 +75,8 @@ export function buildCorpus(fixtures, seed = 20261210, count = 600) {
       if (int(6) === 0) e.received_at = instant();
       out.push(JSON.parse(JSON.stringify(e)));
     }
+    // P-14 : une fois sur deux, un deplacement de date dans les bornes, horodate apres quelques fermetures de fenetre.
+    if (int(2) === 0) out.splice(int(out.length + 1), 0, { id: `js${out.length}`, type: 'start_date', date: nearDate(origin), at: pick(['2026-03-03T08:00:00Z', '2026-03-04T08:00:00Z', '2026-03-05T08:00:00Z']) });
     return out;
   };
   const entries = () => {
@@ -84,7 +89,7 @@ export function buildCorpus(fixtures, seed = 20261210, count = 600) {
     return out;
   };
   const cases = [];
-  const fns = ['parcoursErrors', 'phaseOn', 'applyFarmAdjustments', 'generateTasks', 'taskReminders', 'executionReport', 'budget', 'resolveParcours', 'kpiGaps', 'alertsOn', 'healthProtocol', 'startFromTarget', 'degreeDaysEnd', 'withdrawalUntil', 'businessDate', 'firstRealisationAt'];
+  const fns = ['parcoursErrors', 'phaseOn', 'applyFarmAdjustments', 'generateTasks', 'taskReminders', 'executionReport', 'budget', 'resolveParcours', 'kpiGaps', 'alertsOn', 'healthProtocol', 'startFromTarget', 'degreeDaysEnd', 'withdrawalUntil', 'businessDate', 'firstRealisationAt', 'previewStartDate'];
   let guard = 0;
   while (cases.length < count && guard++ < count * 5) {
     const fn = fns[cases.length % fns.length];
@@ -96,8 +101,16 @@ export function buildCorpus(fixtures, seed = 20261210, count = 600) {
     switch (fn) {
       case 'parcoursErrors': args = [docRef(docVariant())]; break;
       case 'phaseOn': args = [docRef(doc), enr, date()]; break;
-      case 'applyFarmAdjustments': args = [docRef(doc), ctxA, journal()]; break;
-      case 'generateTasks': { const adj = O.applyFarmAdjustments(doc, ctxA, journal()); args = [docRef(doc), enr, adj.ok ? adj : null, entries(), ctxG]; break; }
+      case 'applyFarmAdjustments': args = [docRef(doc), ctxA, journal(ctxA.start_date)]; break;
+      case 'generateTasks': { const adj = O.applyFarmAdjustments(doc, ctxA, journal(ctxA.start_date)); args = [docRef(doc), adj.ok ? { ...enr, start_date: adj.start_date } : enr, adj.ok ? adj : null, entries(), ctxG]; break; }
+      case 'previewStartDate': {
+        const ctxP = int(4) === 0 ? ctxA : { ...ctxA, currency: 'XAF', first_realisation_at: undefined };
+        const j = journal(ctxP.start_date); const sid = j.find((e) => e.type === 'start_date')?.id;
+        const atP = pick(['2026-03-03T08:00:00Z', '2026-03-04T08:00:00Z', '2026-03-05T08:00:00Z', '2026-03-06T08:00:00Z']);
+        const o = O.dayNumber(ctxP.start_date);
+        args = [docRef(doc), JSON.parse(JSON.stringify(ctxP)), j, sid && int(3) === 0 ? { revert: sid, at: atP } : { date: o === null ? date() : O.dateOf(o - 2 + int(4)), at: atP }];
+        break;
+      }
       case 'taskReminders': case 'executionReport': {
         const adj = O.applyFarmAdjustments(mini(), { ...ctxA, currency: 'XAF', start_date: '2026-03-01', start_day: 0 }, journal());
         const g = O.generateTasks(mini(), { start_date: '2026-03-01', start_day: 0 }, adj.ok ? adj : null, entries(), ctxG);
@@ -119,6 +132,12 @@ export function buildCorpus(fixtures, seed = 20261210, count = 600) {
     }
     cases.push({ fn, args });
   }
+  // Cas fixe (revue du moteur TS) : adj forge a rangs egaux (seq 1 partout, meme date d'effet) : le departage par type
+  // (date de demarrage, jalon, fenetre) decide.
+  const forged = { ok: true, values: {}, start_origin: '2026-03-01', start_events: [{ date: '2026-03-04', day0: '2026-03-03', seq: 1 }],
+    milestone_events: [{ date: '2026-03-04', code: 'm1', value: '2026-03-07', seq: 1 }], window_events: { t_j5: [{ date: O.dayNumber('2026-03-04'), window: { before_days: 0, after_days: 5 }, seq: 1 }] },
+    milestones: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: ['t_j5'], start_date: true } };
+  cases.push({ fn: 'generateTasks', args: [docRef(mini()), { start_date: '2026-03-03', start_day: 0 }, forged, [], { today: '2026-03-04' }] });
   return { docs, cases };
 }
 
@@ -145,7 +164,7 @@ if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || proce
       try { kept.push({ ...c, result: runCase(docs, c) }); } catch (e) { throws.push(`${c.fn}: ${e.message}`); }
     }
     const rr = mulberry32(seed); const prng_check = [rr(), rr(), rr()].map((x) => Math.floor(x * 1e9));
-    writeFileSync(out, JSON.stringify({ version: 1, seed, count: kept.length, prng_check, generator: 'tests/contract/parcours/tools/make-corpus.mjs (mulberry32)', note: 'Corpus croise du moteur parcours : rejouer chaque cas (fn, args avec { $doc: i } = copie de docs[i]) et comparer a result (egalite profonde JSON). Regenerer par node tests/contract/parcours/tools/make-corpus.mjs packages/params/vectors/parcours-corpus.json ; toute modification passe au CHANGELOG des vecteurs.', docs, cases: kept }) + '\n');
+    writeFileSync(out, JSON.stringify({ version: 1, seed, random_count: count, count: kept.length, prng_check, generator: 'tests/contract/parcours/tools/make-corpus.mjs (mulberry32)', note: 'Corpus croise du moteur parcours : rejouer chaque cas (fn, args avec { $doc: i } = copie de docs[i]) et comparer a result (egalite profonde JSON). Regenerer par node tests/contract/parcours/tools/make-corpus.mjs packages/params/vectors/parcours-corpus.json ; toute modification passe au CHANGELOG des vecteurs.', docs, cases: kept }) + '\n');
     console.log(`${kept.length} cas ecrits ; exceptions de l oracle : ${throws.length}`);
     if (throws.length) { console.log([...new Set(throws)].slice(0, 20).join('\n')); process.exitCode = 1; }
   }
