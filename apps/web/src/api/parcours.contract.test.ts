@@ -58,7 +58,7 @@ describe('types du document = schema parcours', () => {
   });
 
   it('elements de liste : tache, phase, etape sanitaire, parametre, ligne de budget, source', () => {
-    expect(defProps('task')).toEqual(['a_valider', 'category', 'code', 'critical', 'day', 'day_param', 'every_days', 'field_sources', 'from_day', 'label_key', 'late_limit_days', 'measure', 'phase', 'provenance', 'reminder', 'sanitary', 'sources', 'to_day', 'window', 'window_adjust']);
+    expect(defProps('task')).toEqual(['a_valider', 'category', 'code', 'critical', 'day', 'day_param', 'day_param_offset', 'every_days', 'field_sources', 'from_day', 'label_key', 'late_limit_days', 'measure', 'phase', 'provenance', 'reminder', 'sanitary', 'sources', 'to_day', 'window', 'window_adjust']);
     expect(defProps('phase')).toEqual(['a_valider', 'code', 'field_sources', 'from_day', 'goal_key', 'label_key', 'provenance', 'sources', 'to_day']);
     expect(defProps('param')).toContain('by_currency');
     expect(defProps('money')).toEqual(['default', 'max', 'min']);
@@ -80,6 +80,34 @@ describe('types du document = schema parcours', () => {
     expect(m.required).toEqual(['amount_minor', 'currency']);
     expect(((m.properties as Json).amount_minor as Json).type).toBe('integer');
     expect(((schema.$defs.money.properties as Json).default as Json).type).toBe('integer');
+  });
+});
+
+describe('pas, marques et pagination (revue)', () => {
+  it('param.step : entier >= 1 (integer en unites, money en unite mineure, decimal en milliemes)', () => {
+    const step = (schema.$defs.param.properties as Json).step as Json;
+    expect(step.type).toBe('integer');
+    expect(step.minimum).toBe(1);
+    expect(String(step.description)).toMatch(/milliemes/);
+    expect(String(step.description)).toMatch(/unite mineure/);
+  });
+
+  it('marques : MarkerRef {list, code}, `markers` est un compte, `marked` la liste, acknowledged_markers = tous | MarkerRef[]', () => {
+    const S = openapi.components.schemas;
+    const ref = S.MarkerRef.properties as Json;
+    expect(Object.keys(ref).sort()).toEqual(['code', 'list']);
+    const lists = ((ref.list as Json).oneOf as Json[])[0].enum as string[];
+    expect(lists).toContain('milestones');
+    expect(((S.ParcoursVersionView.properties as Json).markers as Json).type).toBe('integer');
+    expect(Object.keys(S.ParcoursVersionView.properties as Json)).toContain('marked');
+    expect(JSON.stringify((S.TransitionDto.properties as Json).acknowledged_markers)).toContain('MarkerRef');
+  });
+
+  it('les listes du contrat sont paginees (data + next_cursor)', () => {
+    const op = openapi.paths['/v1/studio/parcours'].get as Json;
+    expect(((op.parameters as Json[]).map((p) => p.name) as string[])).toContain('cursor');
+    const h = openapi.paths['/v1/studio/parcours-versions/{versionId}/history'].get as Json;
+    expect(JSON.stringify(h.responses)).toContain('next_cursor');
   });
 });
 

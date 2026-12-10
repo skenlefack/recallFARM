@@ -7,6 +7,7 @@
  */
 import type {
   CreateParcoursDto,
+  MarkerRef,
   DiffView,
   Issue,
   ParcoursAction,
@@ -22,7 +23,7 @@ import type {
   TransitionRecord,
   ValidationResult,
 } from '../api/parcours';
-import { budgetPreview, countToValidate, lockViolations, SECTION_LIST } from '../studio/parcours/model';
+import { budgetPreview, countToValidate, SECTION_LIST } from '../studio/parcours/model';
 import { ORG_ID, addDays, uid, type MockUser } from './db';
 import { PARCOURS_MOCK_IDS, resetOrgParcoursMock } from './parcoursOrg';
 
@@ -81,6 +82,7 @@ function chairDoc(version: string, level: 'global' | 'org' = 'global'): Parcours
       { code: 'finition', from_day: 35, to_day: 44, label_key: 'phase.finition', sources: e },
       { code: 'vente_vide', from_day: 45, to_day: 59, label_key: 'phase.vente_vide', sources: e },
     ],
+    milestones: [{ code: 'jalon_vente', day: 45, max_shift_days: 3, label_key: 'jalon.vente', sources: e, a_valider: true }],
     tasks: [
       { code: 'lavage_desinfection', phase: 'preparation', day: -21, window: { before_days: 7, after_days: 3 }, category: 'biosecurite', critical: true, reminder: { enabled: true, channel_class: 'externe' }, measure: { type: 'texte' }, label_key: 'tache.lavage', sources: e, a_valider: true },
       { code: 'prechauffage', phase: 'preparation', day: -1, window: { before_days: 0, after_days: 0 }, category: 'ambiance', critical: true, reminder: { enabled: true }, measure: { type: 'decimal', unit: '°C', min: 0, max: 45 }, label_key: 'tache.prechauffage', sources: ['cobb_guide_2022'] },
@@ -139,6 +141,7 @@ function chairDoc(version: string, level: 'global' | 'org' = 'global'): Parcours
         'phase.croissance': 'Croissance',
         'phase.finition': 'Finition',
         'phase.vente_vide': 'Vente et vide sanitaire',
+        'jalon.vente': 'Jalon de vente',
         'tache.lavage': 'Laver et désinfecter le bâtiment',
         'tache.prechauffage': 'Préchauffer le bâtiment 24 h',
         'tache.reception': 'Recevoir et compter les poussins',
@@ -319,15 +322,32 @@ function actions(v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursAction[
   if (v.status === 'archive' && isPublisher(u) && v.attestation) out.push('retour_arriere');
   return out;
 }
+/** Controle des verrous du MOCK, ecrit a part du code teste (model.lockViolations) : pas de circularite. */
+function mockLockRejects(parentParams: NonNullable<ParcoursDocument['params']>, locks: NonNullable<ParcoursDocument['param_locks']>): { code: string; reason: 'inconnu' | 'desserrement' }[] {
+  const out: { code: string; reason: 'inconnu' | 'desserrement' }[] = [];
+  for (const l of locks) {
+    const p = parentParams.find((x) => x.code === l.code);
+    if (!p) {
+      out.push({ code: l.code, reason: 'inconnu' });
+      continue;
+    }
+    const bounds = p.by_currency ? Object.values(p.by_currency)[0] : p;
+    const lo = bounds?.min;
+    const hi = bounds?.max;
+    if ((l.min !== undefined && lo !== undefined && l.min < lo) || (l.max !== undefined && hi !== undefined && l.max > hi)) out.push({ code: l.code, reason: 'desserrement' });
+  }
+  return out;
+}
+
 /** Resolution de la surcharge avec le parent global publie (bornes du parent lisibles ; rejets du moteur). */
 function resolve(v: ParcoursVersionView, rec: Rec): ParcoursVersionView['resolution'] {
   if (rec.summary.level !== 'org' || !v.content.base) return null;
   const parent = recs.find((r) => r.summary.level === 'global' && r.summary.code === v.content.base?.code)?.versions.find((x) => x.status === 'publie');
   if (!parent) return { base_version_id: null, base_stamp: null, base_incompatible: true, content: v.content, stamp: `org:${v.content.code}@${v.version}`, rejected: [] };
-  const rejected = lockViolations(parent.content.params ?? [], v.content.param_locks ?? []).map((x) => ({ property: `params.${x.code}`, reason: x.reason === 'hors_bornes' ? ('desserrement' as const) : x.reason === 'inconnu' ? ('inconnu' as const) : ('verrouillee' as const) }));
+  const rejected = mockLockRejects(parent.content.params ?? [], v.content.param_locks ?? []).map((x) => ({ property: `param_locks.${x.code}`, reason: x.reason }));
   return { base_version_id: parent.id, base_stamp: `global:${parent.content.code}@${parent.version}`, base_incompatible: false, content: { ...parent.content, param_locks: v.content.param_locks }, stamp: `global:${parent.content.code}@${parent.version}+org:${v.content.code}@${v.version}`, rejected };
 }
-const view = (v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursVersionView => ({ ...v, markers: countToValidate(v.content), allowed_actions: actions(v, rec, u), resolution: resolve(v, rec) });
+const view = (v: ParcoursVersionView, rec: Rec, u: MockUser): ParcoursVersionView => ({ ...v, markers: countToValidate(v.content), marked: markerRefs(v.content), allowed_actions: actions(v, rec, u), resolution: resolve(v, rec) });
 
 /* ----------------------------------------------------------------- moteur */
 
@@ -367,18 +387,21 @@ export function checkDocument(doc: ParcoursDocument): ValidationResult {
 }
 
 type Item = { code: string; a_valider?: boolean };
+const LIST_KEYS = [...(Object.values(SECTION_LIST) as string[]), 'milestones'];
 function lists(doc: ParcoursDocument): [string, Item[]][] {
-  return Object.entries(SECTION_LIST).map(([, k]) => [k as string, ((doc as unknown as Record<string, Item[] | undefined>)[k as string] ?? [])]);
+  return LIST_KEYS.map((k) => [k, (doc as unknown as Record<string, Item[] | undefined>)[k] ?? []]);
 }
-function markerIds(doc: ParcoursDocument): string[] {
-  const out: string[] = doc.a_valider ? ['version'] : [];
-  for (const [k, items] of lists(doc)) for (const it of items) if (it.a_valider) out.push(`${k}[${it.code}]`);
+/** Marques a_valider restantes, dans l'ordre du document : MarkerRef (marque du document : { list: null, code: null }). */
+export function markerRefs(doc: ParcoursDocument): MarkerRef[] {
+  const out: MarkerRef[] = doc.a_valider ? [{ list: null, code: null }] : [];
+  for (const [k, items] of lists(doc)) for (const it of items) if (it.a_valider) out.push({ list: k as MarkerRef['list'], code: it.code });
   return out;
 }
-function clearMarkers(doc: ParcoursDocument, ids: Set<string>): ParcoursDocument {
+const same = (a: MarkerRef, b: MarkerRef) => a.list === b.list && a.code === b.code;
+function clearMarkers(doc: ParcoursDocument, refs: MarkerRef[]): ParcoursDocument {
   const next = structuredClone(doc) as ParcoursDocument & Record<string, unknown>;
-  if (ids.has('version')) next.a_valider = false;
-  for (const [k, items] of lists(next)) for (const it of items) if (ids.has(`${k}[${it.code}]`)) it.a_valider = false;
+  if (refs.some((r) => r.list === null)) next.a_valider = false;
+  for (const [k, items] of lists(next)) for (const it of items) if (refs.some((r) => r.list === k && r.code === it.code)) it.a_valider = false;
   return next;
 }
 
@@ -436,10 +459,18 @@ export function simulate(doc: ParcoursDocument, dto: SimulateDto): SimulationVie
   const reminders = out
     .filter((o) => o.window_start >= dto.today && o.window_start <= addDays(dto.today, 7))
     .map((o) => ({ date: o.window_start, code: o.code, kind: 'ouverture', channel: o.critical ? 'externe' : 'app' }));
-  return { phase: { code: phase?.code ?? null, day }, occurrences: out, budget: { currency: dto.currency, costs: b.costs, revenues: b.revenues, margin: b.margin, margin_per_subject: b.perSubject }, reminders, adjustments: { ignored: 0, orphan: 0 } };
+  return { phase: { code: phase?.code ?? null, day }, occurrences: out, budget: { currency: dto.currency, costs: b.costs ?? 0, revenues: b.revenues ?? 0, margin: b.margin ?? 0, margin_per_subject: b.perSubject }, reminders, adjustments: { ignored: 0, orphan: 0 } };
 }
 
 /* --------------------------------------------------------------- routes */
+
+/** Pagination par curseur (decalage) : `limit` (50 par defaut) et `cursor` du contrat. */
+function paginate<T>(all: T[], query: URLSearchParams): { data: T[]; next_cursor: string | null } {
+  const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 50));
+  const start = Number(query.get('cursor')) || 0;
+  const data = all.slice(start, start + limit);
+  return { data, next_cursor: start + limit < all.length ? String(start + limit) : null };
+}
 
 export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (u: MockUser | null) => MockUser): void {
   const E = (s: number, c: string, m: string, details?: Record<string, unknown>) => new HttpError(s, c, m, undefined, details);
@@ -482,7 +513,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
       .filter((r) => (!level || r.summary.level === level) && (!spec || r.summary.speculation === spec))
       .filter((r) => !status || r.versions.some((v) => v.status === status))
       .map((r) => r.summary);
-    return { data, next_cursor: null };
+    return paginate(data, query);
   });
 
   on('POST', '/studio/parcours', ({ body, user }) => {
@@ -493,6 +524,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     const same = recs.find((r) => r.summary.id === dto.id);
     if (same) return same.versions[0];
     if (!/^[a-z0-9_]{1,50}$/.test(dto.code)) throw E(422, 'VALIDATION_ERROR', 'Code invalide.');
+    if (dto.level === 'org' && !u.memberships.some((m) => m.organisation_id === dto.organisation_id && m.role === 'admin')) throw E(422, 'VALIDATION_ERROR', 'organisation_id : la Structure de l’appelant est requise.', { organisation_id: 'requis' });
     let src: ParcoursVersionView | undefined;
     if (dto.source_version_id) src = findVer(dto.source_version_id, u).v;
     if (dto.mode === 'surcharge' && recs.some((r) => r.summary.level === 'org' && r.summary.code === dto.code && r.summary.organisation_id === ORG_ID)) throw E(409, 'PARC-CODE-PRIS', 'Ce parcours est déjà adapté par votre Structure.');
@@ -563,24 +595,18 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     if (!writer) throw E(403, 'PARC-ROLE', 'Rôle insuffisant.');
     if (v.status !== 'brouillon') throw E(422, 'PARC-IMMUABLE', 'Une version figée ne se modifie pas : créez une nouvelle version.');
     if (dto.expected_content_hash !== v.content_hash) throw E(409, 'PARC-EMPREINTE', 'Ce brouillon a changé depuis votre ouverture.');
-    // SEC-PARC-23 : l'auteur ne retire jamais une marque « a valider »
-    const before = new Set(markerIds(v.content));
-    const after = new Set(markerIds(dto.content));
-    const stillThere = new Set([...before].filter((id) => !id.startsWith('version')));
-    for (const id of stillThere) {
-      const [k, rest] = id.split('[');
-      const code = rest.slice(0, -1);
-      const item = lists(dto.content).find(([n]) => n === k)?.[1].find((x) => x.code === code);
-      if (item && !after.has(id)) throw E(422, 'PARC-A-VALIDER', 'Seul l’expert efface une marque « à valider ».', { rule: 'marqueur_non_effacable' });
+    // SEC-PARC-23 : l'auteur ne retire jamais une marque « a valider » (contrat : 422 PARC-PROVENANCE)
+    const after = markerRefs(dto.content);
+    if (markerRefs(v.content).some((m) => !after.some((x) => same(x, m)) && (m.list === null || lists(dto.content).some(([k, items]) => k === m.list && items.some((x) => x.code === m.code))))) {
+      throw E(422, 'PARC-PROVENANCE', 'Seul l’expert efface une marque « à valider ».', { rule: 'marqueur_non_effacable' });
     }
-    if (before.has('version') && !after.has('version')) throw E(422, 'PARC-A-VALIDER', 'Seul l’expert efface une marque « à valider ».', { rule: 'marqueur_non_effacable' });
     if (JSON.stringify(dto.content).length > 256 * 1024) throw E(413, 'PARC-TAILLE', 'Le parcours est trop volumineux.');
     // surcharge : un verrou qui desserre ou inconnu est rejete (ENGINES §9.3) ; le brouillon est enregistre sans lui
     let rejectedOut: { property: string; reason: 'desserrement' | 'inconnu' | 'verrouillee' }[] = [];
     if (r.summary.level === 'org' && dto.content.param_locks) {
       const parent = recs.find((x) => x.summary.level === 'global' && x.summary.code === dto.content.base?.code)?.versions.find((x) => x.status === 'publie');
-      const bad = lockViolations(parent?.content.params ?? [], dto.content.param_locks);
-      rejectedOut = bad.map((x) => ({ property: `param_locks.${x.code}`, reason: x.reason === 'hors_bornes' ? 'desserrement' : x.reason === 'inconnu' ? 'inconnu' : 'verrouillee' }));
+      const bad = mockLockRejects(parent?.content.params ?? [], dto.content.param_locks);
+      rejectedOut = bad.map((x) => ({ property: `param_locks.${x.code}`, reason: x.reason }));
       dto.content = { ...dto.content, param_locks: dto.content.param_locks.filter((l) => !bad.some((x) => x.code === l.code)) };
     }
     const prev = v.content_hash;
@@ -635,11 +661,11 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
         break;
       case 'valider': {
         if (!check.valid) throw E(422, 'PARC-INVALIDE', 'Le contrôle du moteur échoue.', { issues: check.errors });
-        const all = markerIds(v.content);
+        const all = markerRefs(v.content);
         const ack = dto.acknowledged_markers === 'tous' ? all : (dto.acknowledged_markers ?? []);
-        const left = all.filter((m) => !ack.includes(m));
+        const left = all.filter((m) => !ack.some((x) => same(x, m)));
         if (left.length > 0) throw E(422, 'PARC-A-VALIDER', `${left.length} points « à valider » restent ouverts.`, { rule: 'a_valider_ouverts' });
-        v.content = clearMarkers(v.content, new Set(all));
+        v.content = clearMarkers(v.content, all);
         v.content_hash = hashOf(v.content);
         v.markers = 0;
         v.attestation = { validator_display: has(u, 'platform_admin') ? null : u.name, quality: 'veterinaire', validated_at: new Date().toISOString(), content_hash: v.content_hash };
@@ -652,7 +678,7 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
         v.attestation = null;
         break;
       case 'publier': {
-        if (markerIds(v.content).length > 0) throw E(422, 'PARC-A-VALIDER', 'Des points « à valider » restent.', { rule: 'a_valider_ouverts' });
+        if (markerRefs(v.content).length > 0) throw E(422, 'PARC-A-VALIDER', 'Des points « à valider » restent.', { rule: 'a_valider_ouverts' });
         for (const o of r.versions) if (o.status === 'publie') o.status = 'archive';
         v.status = 'publie';
         v.upgrade = dto.upgrade ?? 'nouveaux_lots';
@@ -681,10 +707,10 @@ export function registerParcoursRoutes(on: On, HttpError: HttpErrorCtor, need: (
     return view(v, r, u);
   });
 
-  on('GET', '/studio/parcours-versions/:versionId/history', ({ user }, p) => {
+  on('GET', '/studio/parcours-versions/:versionId/history', ({ user, query }, p) => {
     const u = need(user);
     findVer(p.versionId, u);
-    return { data: [...(history.get(p.versionId) ?? [])].reverse(), next_cursor: null };
+    return paginate([...(history.get(p.versionId) ?? [])].reverse(), query);
   });
 
   on('POST', '/studio/parcours-versions/:versionId/simulate', ({ body, user }, p) => {

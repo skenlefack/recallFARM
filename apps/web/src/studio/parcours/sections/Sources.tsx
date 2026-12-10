@@ -4,17 +4,20 @@ import type { SourceDoc } from '../../../api/parcours';
 import { EmptyState } from '../../../components/ui';
 import { t } from '../../../lib/i18n';
 import { moveItem, removeAt, safeSourceHost, uniqueCode } from '../model';
-import { Heading, RowActions, SelectField, TextField } from '../parts';
+import { Heading, NumField, RowActions, SelectField, TextField } from '../parts';
 import { useEditor } from '../useDraft';
-import { NumField } from '../parts';
 
 const KINDS: SourceDoc['kind'][] = ['fao', 'minepia', 'omsa', 'institut', 'fabricant', 'structure', 'autre'];
 const LISTS = ['phases', 'tasks', 'health_steps', 'feeding', 'biosecurity', 'kpis', 'alerts', 'params', 'budget_lines'] as const;
 
-/** Nombre d'elements du document qui citent cette source. */
+/** Nombre d'elements du document qui citent cette source : sources de l'element, sources par valeur (`field_sources`) et jalons. */
 export function citations(doc: Record<string, unknown>, code: string): number {
   let n = 0;
-  for (const k of LISTS) for (const it of (doc[k] as { sources?: string[] }[] | undefined) ?? []) if (it.sources?.includes(code)) n++;
+  for (const k of [...LISTS, 'milestones'] as const) {
+    for (const it of (doc[k] as { sources?: string[]; field_sources?: Record<string, string[]> }[] | undefined) ?? []) {
+      if (it.sources?.includes(code) || Object.values(it.field_sources ?? {}).some((l) => l.includes(code))) n++;
+    }
+  }
   return n;
 }
 
@@ -23,7 +26,7 @@ export default function Sources() {
   const list = doc.sources ?? [];
   const [msg, setMsg] = useState('');
   const set = (i: number, part: Partial<SourceDoc>) => update((d) => ({ ...d, sources: (d.sources ?? []).map((s, k) => (k === i ? { ...s, ...part } : s)) }));
-  const add = () => update((d) => ({ ...d, sources: [...(d.sources ?? []), { code: uniqueCode((d.sources ?? []).map((s) => s.code), 'nouvelle_source'), kind: 'autre', title: t('parc.src.add'), publisher: '—', year: new Date().getFullYear() }] }));
+  const add = () => update((d) => ({ ...d, sources: [...(d.sources ?? []), { code: uniqueCode((d.sources ?? []).map((s) => s.code), 'nouvelle_source'), kind: 'autre', title: t('parc.src.add'), publisher: t('parc.src.unknownPublisher'), year: new Date().getFullYear() }] }));
   const del = (i: number) => {
     const n = citations(doc as unknown as Record<string, unknown>, list[i].code);
     if (n > 0) return setMsg(t('parc.src.inUse', { n: String(n) }));

@@ -5,7 +5,7 @@ import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../api/client';
 import { parcoursApi, type Issue, type ParcoursVersionView, type ValidationResult } from '../../api/parcours';
 import { useAuth } from '../../admin/auth';
-import { ErrorState, SkeletonRows, useToast } from '../../components/ui';
+import { Dialog, ErrorState, SkeletonRows, useToast } from '../../components/ui';
 import { dateShort } from '../../lib/format';
 import { t } from '../../lib/i18n';
 import { useDocumentTitle } from '../../pages/public/SiteChrome';
@@ -75,28 +75,76 @@ function NotFound({ error, onRetry }: { error: unknown; onRetry?: () => void }) 
 }
 
 function SaveStatus() {
-  const { save, retry, reload } = useEditor();
+  const { save, retry, reload, localCopy } = useEditor();
   const [, tick] = useState(0);
+  const [confirm, setConfirm] = useState(false);
+  const toast = useToast();
   useEffect(() => {
     const i = setInterval(() => tick((n) => n + 1), 30_000);
     return () => clearInterval(i);
   }, []);
+  const reloadDialog = confirm && (
+    <Dialog
+      open
+      onClose={() => setConfirm(false)}
+      title={t('parc.ed.reload.title')}
+      size="sm"
+      footer={
+        <>
+          <button type="button" className="btn btn-ghost" onClick={() => setConfirm(false)}>
+            {t('parc.ed.reload.keep')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={() => {
+              setConfirm(false);
+              reload();
+            }}
+          >
+            {t('parc.ed.reload.go')}
+          </button>
+        </>
+      }
+    >
+      <p>{t('parc.ed.reload.body')}</p>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => {
+          void navigator.clipboard?.writeText(localCopy()).then(() => toast(t('parc.ed.reload.copied')));
+        }}
+      >
+        {t('parc.ed.reload.copy')}
+      </button>
+    </Dialog>
+  );
   if (save.kind === 'conflict')
     return (
       <span className="pc-save pc-save-bad" role="alert">
         {t('parc.ed.conflict')}{' '}
-        <button type="button" className="pc-link" onClick={reload}>
+        <button type="button" className="pc-link" onClick={() => setConfirm(true)}>
           {t('parc.ed.conflict.see')}
         </button>
+        {reloadDialog}
       </span>
     );
   if (save.kind === 'failed')
     return (
       <span className="pc-save pc-save-bad" role="alert">
-        {t('parc.ed.saveFailed')}{' '}
+        {t('parc.ed.saveFailed')} {save.message}{' '}
         <button type="button" className="pc-link" onClick={retry}>
           {t('parc.ed.retry')}
         </button>
+        {save.status === 413 || save.status === 422 ? (
+          <>
+            {' '}
+            <button type="button" className="pc-link" onClick={() => setConfirm(true)}>
+              {t('parc.ed.reload.action')}
+            </button>
+          </>
+        ) : null}
+        {reloadDialog}
       </span>
     );
   if (save.kind === 'saving') return <span className="pc-save" role="status">{t('parc.ed.saving')}</span>;
@@ -128,15 +176,17 @@ function IssuesBanner({ issues, onClose }: { issues: Issue[]; onClose?: () => vo
 
 function Header({ parcoursTitle }: { parcoursTitle: string }) {
   const { version, doc, readOnly, flush, setIssues, issues } = useEditor();
+  const { me } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
   const [check, setCheck] = useState<ValidationResult | null>(null);
   const [err, setErr] = useState<string>('');
   const validate = useMutation({
     mutationFn: async () => {
-      await flush();
+      await flush(); // rejette si le brouillon n'est pas enregistre : on ne controle pas une ancienne version
       return parcoursApi.validate(version.id);
     },
+    onError: (e) => setErr(e instanceof ApiError ? e.message : t('parc.ed.flushFailed')),
     onSuccess: (r) => {
       setCheck(r);
       setIssues(r.errors);
@@ -144,9 +194,8 @@ function Header({ parcoursTitle }: { parcoursTitle: string }) {
   });
   const submit = useMutation({
     mutationFn: async () => {
-      const saved = await flush();
-      const hash = (saved ?? version).content_hash;
-      return parcoursApi.transition(version.id, { action: 'soumettre', content_hash: hash });
+      const saved = await flush(); // rejette si non enregistre : jamais de soumission sur une empreinte perimee
+      return parcoursApi.transition(version.id, { action: 'soumettre', content_hash: saved.content_hash });
     },
     onSuccess: () => {
       toast(t('parc.ed.submitted'));
@@ -157,7 +206,7 @@ function Header({ parcoursTitle }: { parcoursTitle: string }) {
         const found = e.details?.issues as Issue[] | undefined;
         if (found) setIssues(found);
         setErr(e.message);
-      }
+      } else setErr(t('parc.ed.flushFailed'));
     },
   });
   const canSubmit = (version.allowed_actions ?? []).includes('soumettre');
@@ -166,7 +215,7 @@ function Header({ parcoursTitle }: { parcoursTitle: string }) {
   return (
     <header className="pc-head">
       <p className="pc-meta mono">
-        {t('parc.ed.meta', { scope, spec: doc.speculation ?? '—', subject: doc.subject?.type ?? '—', days: String(doc.duration_days ?? '—') })}
+        {t('parc.ed.meta', { scope, spec: doc.speculation ? doc.speculation.replace(/_/g, ' ') : '—', subject: doc.subject ? t(`entity.type.${doc.subject.type}`) : '—', days: String(doc.duration_days ?? '—') })}
         {doc.derived_from ? ` · ${t('parc.ed.meta.derived', { version: doc.derived_from.version })}` : ''}
       </p>
       <h1>{parcoursTitle}</h1>
@@ -174,7 +223,7 @@ function Header({ parcoursTitle }: { parcoursTitle: string }) {
         <StatusBadge status={version.status} suspended={version.suspended} />
         <span className="pc-ver mono">{version.version}</span>
         {total > 0 && <ToValidate n={total} />}
-        <span className="pc-muted">{t('parc.ed.author', { name: version.editors[0] ?? version.author_id ?? '—' })}</span>
+        <span className="pc-muted">{t('parc.ed.author', { name: version.author_id && version.author_id === me?.id ? me.name : t('parc.ed.authorOther') })}</span>
         <SaveStatus />
         <span className="pc-grow" />
         <button type="button" className="btn btn-ghost" onClick={() => validate.mutate()} disabled={validate.isPending}>

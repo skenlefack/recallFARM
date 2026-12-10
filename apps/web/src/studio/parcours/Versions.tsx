@@ -333,15 +333,15 @@ export default function Versions({ family, parcoursId }: { family: ParcoursVersi
 
 export function History() {
   const { version } = useEditor();
-  const q = useQuery({ queryKey: ['parcours-history', version.id, version.content_hash, version.status], queryFn: () => parcoursApi.history(version.id) });
-  const rows: TransitionRecord[] = Array.isArray(q.data) ? q.data : (q.data?.data ?? []);
+  const q = useQuery({ queryKey: ['parcours-history', version.id, version.content_hash, version.status], queryFn: () => parcoursApi.historyAll(version.id) });
+  const rows: TransitionRecord[] = q.data ?? [];
   const exportLog = () => {
     const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `journal-${version.version}.json`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   return (
     <section className="pc-section" aria-labelledby="sec-history">
@@ -368,7 +368,7 @@ export function History() {
                   · {r.from ? t(`parc.status.${r.from}`) : '—'} → {t(`parc.status.${r.to}`)}
                 </span>
               )}
-              <span className="pc-sub">{t('parc.ver.history.by', { who: r.actor_name ?? r.actor_id, when: dateTime(r.at) })}</span>
+              <span className="pc-sub">{t('parc.ver.history.by', { who: r.actor_name ?? t('parc.ed.authorOther'), when: dateTime(r.at) })}</span>
               {r.reason && <span className="pc-sub">« {r.reason} »</span>}
               <span className="pc-sub pc-mono">{t('parc.ver.history.hash', { hash: short(r.content_hash_after) })}</span>
             </li>

@@ -1,21 +1,10 @@
 /** C03 · Phases (frise, duplication d'une phase avec ses taches). */
 import type { ParcoursDocument, PhaseDoc } from '../../../api/parcours';
 import { t } from '../../../lib/i18n';
-import { duplicatePhase, labelOf, uniqueCode } from '../model';
+import { duplicatePhase, labelOf, phaseProblems, uniqueCode, type PhaseProblem } from '../model';
 import { ListEditor, sourcesColumn } from '../ListEditor';
 import { NumField, TextField } from '../parts';
 import { useEditor } from '../useDraft';
-
-/** Ecarts de contiguite entre phases triees par jour de debut. */
-export function phaseProblems(phases: readonly PhaseDoc[]): string[] {
-  const s = [...phases].sort((a, b) => a.from_day - b.from_day);
-  const out: string[] = [];
-  s.forEach((p, i) => {
-    if (p.to_day < p.from_day) out.push(`${p.code} : J${p.from_day} → J${p.to_day}`);
-    if (i > 0 && p.from_day <= s[i - 1].to_day) out.push(`${s[i - 1].code} / ${p.code}`);
-  });
-  return out;
-}
 
 function Frise({ doc }: { doc: ParcoursDocument }) {
   const phases = [...(doc.phases ?? [])].sort((a, b) => a.from_day - b.from_day);
@@ -46,9 +35,22 @@ function Frise({ doc }: { doc: ParcoursDocument }) {
   );
 }
 
+const problemText = (p: PhaseProblem): string => {
+  switch (p.kind) {
+    case 'reversed':
+      return t('parc.phase.problem.reversed', { code: p.code, from: String(p.from), to: String(p.to) });
+    case 'overlap':
+      return t('parc.phase.problem.overlap', { a: p.a, b: p.b });
+    case 'gap':
+      return t('parc.phase.problem.gap', { a: p.a, b: p.b, from: String(p.from), to: String(p.to) });
+    case 'start':
+      return t('parc.phase.problem.start', { code: p.code, from: String(p.from), expected: String(p.expected) });
+  }
+};
+
 export default function Phases() {
   const { doc, readOnly, update } = useEditor();
-  const problems = phaseProblems(doc.phases ?? []);
+  const problems = phaseProblems(doc.phases ?? [], doc.lead_days);
   const first = (doc.phases ?? [])[0];
   return (
     <>
@@ -107,9 +109,7 @@ export default function Phases() {
             ) : (
               <ul className="pc-err-list" role="alert">
                 {problems.map((p) => (
-                  <li key={p}>
-                    {t('parc.phase.contiguous')} <code>{p}</code>
-                  </li>
+                  <li key={JSON.stringify(p)}>{problemText(p)}</li>
                 ))}
               </ul>
             )}

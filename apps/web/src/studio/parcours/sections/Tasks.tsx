@@ -16,7 +16,7 @@ const win = (w: TaskDoc['window']) => `${w && w.before_days > 0 ? `−${w.before
 
 export function whenText(x: TaskDoc): string {
   if (x.every_days !== undefined) return `${t('parc.task.everyShort', { n: String(x.every_days), from: String(x.from_day ?? 0) })}${x.to_day !== undefined ? ` → J${x.to_day}` : ''}`;
-  if (x.day_param !== undefined) return t('parc.task.paramDay', { param: x.day_param });
+  if (x.day_param !== undefined) return `${t('parc.task.paramDay', { param: x.day_param })}${x.day_param_offset ? ` ${x.day_param_offset > 0 ? '+' : '−'} ${Math.abs(x.day_param_offset)}` : ''}`;
   return `J${x.day ?? 0}`;
 }
 
@@ -75,7 +75,7 @@ export default function Tasks() {
       renderForm={(x, patch) => {
         const trig = triggerOf(x);
         const setTrigger = (v: Trigger) => {
-          const base: Partial<TaskDoc> = { day: undefined, day_param: undefined, every_days: undefined, from_day: undefined, to_day: undefined };
+          const base: Partial<TaskDoc> = { day: undefined, day_param: undefined, day_param_offset: undefined, every_days: undefined, from_day: undefined, to_day: undefined };
           patch(v === 'day' ? { ...base, day: 0 } : v === 'every' ? { ...base, every_days: 7, from_day: 0 } : { ...base, day_param: params[0]?.code ?? '' });
         };
         const w = x.window ?? { before_days: 0, after_days: 0 };
@@ -85,6 +85,7 @@ export default function Tasks() {
           <>
             <SelectField<Trigger> label={t('parc.task.trigger')} value={trig} disabled={readOnly} onChange={(v) => v && setTrigger(v)} options={[{ value: 'day', label: t('parc.task.trigger.day') }, { value: 'every', label: t('parc.task.trigger.every') }, { value: 'param', label: t('parc.task.trigger.param') }]} />
             {trig === 'day' && <NumField label={t('parc.task.day')} integer min={-90} max={3649} value={x.day} disabled={readOnly} onChange={(v) => patch({ day: v ?? 0 })} />}
+            {trig === 'param' && <NumField label={t('parc.task.dayParamOffset')} integer min={-3649} max={3649} value={x.day_param_offset} disabled={readOnly} onChange={(v) => patch({ day_param_offset: v })} />}
             {trig === 'param' && <SelectField label={t('parc.task.dayParam')} value={x.day_param ?? ''} disabled={readOnly} onChange={(v) => patch({ day_param: v })} options={[{ value: '', label: '—' }, ...params.map((p) => ({ value: p.code, label: p.code }))]} />}
             {trig === 'every' && (
               <>

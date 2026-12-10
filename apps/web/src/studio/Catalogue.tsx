@@ -7,6 +7,8 @@ import type { PackLevel, StudioPack } from '../api/types';
 import { IconBack, IconFarm, IconGlobe, IconPackages, IconPaw, IconUsers } from '../components/icons';
 import { EmptyState, ErrorState, Pill, SkeletonRows } from '../components/ui';
 import { num, since } from '../lib/format';
+import { t } from '../lib/i18n';
+import './parcours/i18n';
 import { StudioShell, STATUS_CHIP } from './StudioShell';
 import { NewDraftDialog } from './NewDraftDialog';
 import { useDocumentTitle } from '../pages/public/SiteChrome';
@@ -93,7 +95,7 @@ export default function Catalogue() {
             <span className="tile-icon">
               <IconPaw />
             </span>
-            <span className="tile-label">Parcours d'élevage</span>
+            <span className="tile-label">{t('parc.list.title')}</span>
           </Link>
         </li>
         <li className="span2">

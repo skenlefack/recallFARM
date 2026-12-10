@@ -3,13 +3,9 @@
  * Aucune espece, aucun pays, aucune devise n'est ecrit ici : tout vient du document ou de la reponse de l'API.
  */
 import type {
-  BudgetLineDoc,
-  Issue,
   ParamDoc,
   ParamLock,
-  ParcoursAction,
   ParcoursDocument,
-  ParcoursStatus,
   ParcoursVersionView,
   TaskDoc,
 } from '../../api/parcours';
@@ -63,7 +59,9 @@ export function sectionCounts(doc: ParcoursDocument): Record<SectionKey, { n: nu
 /** Libelle d'une cle i18n du document (texte brut : jamais interprete comme du HTML, SEC-PARC-19). */
 export function labelOf(doc: ParcoursDocument, key: string | undefined, lang = 'fr'): string {
   if (!key) return '';
-  return doc.i18n?.[lang]?.[key] ?? doc.i18n?.fr?.[key] ?? key;
+  const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+  const get = (l: string) => (doc.i18n && own(doc.i18n, l) && own(doc.i18n[l], key) ? doc.i18n[l][key] : undefined);
+  return get(lang) ?? get('fr') ?? key;
 }
 
 /** Ecrit un libelle dans la langue donnee sans toucher aux autres (cles interdites refusees : SEC-PARC-19). */
@@ -160,7 +158,7 @@ export function duplicatePhase(doc: ParcoursDocument, phaseCode: string): Parcou
 /** Nombre de points « a valider » a tous les niveaux du document (version, listes, valeurs). */
 export function countToValidate(doc: ParcoursDocument): number {
   let n = doc.a_valider ? 1 : 0;
-  for (const k of Object.values(SECTION_LIST)) for (const it of (doc[k as ListKey] as { a_valider?: boolean }[] | undefined) ?? []) if (isToValidate(it)) n++;
+  for (const k of [...Object.values(SECTION_LIST), 'milestones' as const]) for (const it of ((doc as unknown as Record<string, { a_valider?: boolean }[] | undefined>)[k as string] ?? [])) if (isToValidate(it)) n++;
   return n;
 }
 
@@ -181,13 +179,22 @@ export function fmtMoney(amountMinor: number | null | undefined, currency: strin
 
 export interface BudgetPreview {
   currency: string;
-  costs: number;
-  revenues: number;
-  margin: number;
+  count: number;
+  finalCount: number;
+  /** null si un prix ou une quantite manque dans cette devise (ENGINES §9.10 : totaux nuls). */
+  costs: number | null;
+  revenues: number | null;
+  margin: number | null;
   perSubject: number | null;
   /** Lignes dont un prix ou une quantite manque dans cette devise. */
   missing: string[];
+  lines: { code: string; kind: 'cout' | 'recette'; quantityMilli: number | null; baseCount: number; amountMinor: number | null }[];
+  error?: 'invalid_count' | 'invalid_loss' | 'invalid_quantity' | 'overflow';
 }
+
+/** Arrondi « au demi superieur » en valeur absolue (-33,5 -> -34), comme le moteur. */
+const roundHalf = (x: number): number => (x < 0 ? -Math.round(-x) : Math.round(x));
+const SAFE = Number.MAX_SAFE_INTEGER;
 
 function paramValue(p: ParamDoc | undefined, currency: string): number | null {
   if (!p) return null;
@@ -196,42 +203,50 @@ function paramValue(p: ParamDoc | undefined, currency: string): number | null {
 }
 
 /**
- * Apercu du budget en entiers d'unite mineure (ENGINES.md §9.10) : jamais de flottant dans les montants.
- * Le nombre de sujets finaux applique la perte du parametre `budget_loss_param` (en %), arrondie a l'entier.
+ * Budget en entiers d'unite mineure, exactement ENGINES.md §9.10 : final = count - arrondi(count x round(pertes x 100) / 10000) ;
+ * q_milli = round(q x 1000) ; montant = arrondi(q_milli x base x prix / 1000) ; produit controle avant multiplication (overflow) ;
+ * prix absent ou d'une autre devise : ligne nulle, code dans `missing`, totaux nuls. Verifie sur packages/params/vectors/parcours.json (groupe budget).
  */
 export function budgetPreview(doc: ParcoursDocument, currency: string, count: number): BudgetPreview {
+  const empty = (error: BudgetPreview['error']): BudgetPreview => ({ currency, count, finalCount: 0, costs: null, revenues: null, margin: null, perSubject: null, missing: [], lines: [], error });
+  if (!Number.isInteger(count) || count < 1 || count > 10_000_000) return empty('invalid_count');
   const params = new Map((doc.params ?? []).map((p) => [p.code, p]));
-  const lossPct = doc.budget_loss_param ? (paramValue(params.get(doc.budget_loss_param), currency) ?? 0) : 0;
-  const final = Math.round((count * Math.round((100 - lossPct) * 100)) / 10000);
+  const lossPct = doc.budget_loss_param ? paramValue(params.get(doc.budget_loss_param), currency) : 0;
+  if (lossPct === null || lossPct < 0 || lossPct > 100) return empty('invalid_loss');
+  const lossBp = Math.round(lossPct * 100);
+  const final = count - roundHalf((count * lossBp) / 10000);
   let costs = 0;
   let revenues = 0;
   const missing: string[] = [];
+  const lines: BudgetPreview['lines'] = [];
   for (const l of doc.budget_lines ?? []) {
     const price = paramValue(params.get(l.price_param), currency);
-    const qty = l.quantity ?? paramValue(l.quantity_param ? params.get(l.quantity_param) : undefined, currency);
-    if (price === null || qty === null) {
+    const q = l.quantity ?? (l.quantity_param ? paramValue(params.get(l.quantity_param), currency) : null);
+    const base = l.basis === 'sujet_initial' ? count : l.basis === 'sujet_final' ? final : 1;
+    if (q !== null && (!Number.isFinite(q) || q < 0)) return empty('invalid_quantity');
+    if (price === null || q === null) {
       missing.push(l.code);
+      lines.push({ code: l.code, kind: l.kind, quantityMilli: q === null ? null : Math.round(q * 1000), baseCount: base, amountMinor: null });
       continue;
     }
-    const base = l.basis === 'sujet_initial' ? count : l.basis === 'sujet_final' ? final : 1;
-    // quantites decimales (ex. 4,25 kg) : on arrondit le montant final, pas le prix
-    const amount = Math.round(base * qty * price);
+    const qMilli = Math.round(q * 1000);
+    if (qMilli > 0 && base > Math.floor(SAFE / qMilli)) return empty('overflow');
+    const qb = qMilli * base;
+    if (qb > 0 && price > Math.floor(SAFE / qb)) return empty('overflow');
+    const amount = roundHalf((qb * price) / 1000);
     if (l.kind === 'cout') costs += amount;
     else revenues += amount;
+    lines.push({ code: l.code, kind: l.kind, quantityMilli: qMilli, baseCount: base, amountMinor: amount });
   }
+  if (missing.length > 0) return { currency, count, finalCount: final, costs: null, revenues: null, margin: null, perSubject: null, missing, lines };
   const margin = revenues - costs;
-  return { currency, costs, revenues, margin, perSubject: final > 0 && missing.length === 0 ? Math.round(margin / final) : null, missing };
+  return { currency, count, finalCount: final, costs, revenues, margin, perSubject: roundHalf(margin / count), missing, lines };
 }
 
 export function budgetCurrencies(doc: ParcoursDocument): string[] {
   const set = new Set<string>();
   for (const p of doc.params ?? []) for (const c of Object.keys(p.by_currency ?? {})) set.add(c);
   return [...set].sort();
-}
-
-export function lineFormula(l: BudgetLineDoc): string {
-  const q = l.quantity !== undefined ? String(l.quantity) : (l.quantity_param ?? '');
-  return `${q} × ${l.price_param}`;
 }
 
 /* ----------------------------------------------------------------- locks */
@@ -267,13 +282,15 @@ function firstBound(p: ParamDoc, k: 'min' | 'max'): number | undefined {
 
 /* --------------------------------------------------------------- droits */
 
-/** Roles de portee plateforme lus sur /me. Les droits reels sont rendus par `allowed_actions` : le serveur revalide toujours. */
-export function parcoursRoles(me: Me | undefined): { author: boolean; publisher: boolean; expert: boolean; platformAdmin: boolean; orgAdmin: boolean } {
+/**
+ * Roles de plateforme lus sur /me. « Expert » n'est PAS un role : c'est une attestation active (x-role-matrix.actor_definitions), connue du seul
+ * serveur ; les droits reels sont rendus par `allowed_actions` et le serveur revalide toujours.
+ */
+export function parcoursRoles(me: Me | undefined): { author: boolean; publisher: boolean; platformAdmin: boolean; orgAdmin: boolean } {
   const r: string[] = me?.platform_roles ?? [];
   return {
     author: r.includes('param_author') || r.includes('param_publisher'),
     publisher: r.includes('param_publisher'),
-    expert: r.includes('param_reviewer') || r.includes('referent_sanitaire'),
     platformAdmin: r.includes('platform_admin'),
     orgAdmin: (me?.memberships ?? []).some((m) => m.role === 'admin'),
   };
@@ -286,23 +303,12 @@ export function canEditVersion(v: Pick<ParcoursVersionView, 'status'> & { conten
   return v.content.level === 'org' ? r.orgAdmin : r.author;
 }
 
-export function canDo(v: Pick<ParcoursVersionView, 'allowed_actions'>, a: ParcoursAction): boolean {
-  return (v.allowed_actions ?? []).includes(a);
-}
-
 /** Auteur ou editeur : ne peut ni valider ni publier (quatre yeux, SEC-PARC-10/11). */
 export function isEditor(v: Pick<ParcoursVersionView, 'editors' | 'author_id'>, meId: string | undefined): boolean {
   return !!meId && (v.author_id === meId || v.editors.includes(meId));
 }
 
-export const STATUS_ORDER: ParcoursStatus[] = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
-
 /* ---------------------------------------------------------------- erreurs */
-
-/** Erreurs du moteur rattachees a un chemin `tasks[vente].day_param` ou `tasks[3].day` : retrouve celles d'une ligne. */
-export function issuesFor(issues: readonly Issue[], list: string, code: string, index?: number): Issue[] {
-  return issues.filter((i) => i.path.startsWith(`${list}[${code}]`) || (index !== undefined && i.path.startsWith(`${list}[${index}]`)));
-}
 
 /** Hote d'une URL de source : seul `https:` est accepte (SEC-PARC-19). */
 export function safeSourceHost(url: string | undefined): string | null {
@@ -313,4 +319,31 @@ export function safeSourceHost(url: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/* ----------------------------------------------------------------- phases */
+
+export type PhaseProblem =
+  | { kind: 'reversed'; code: string; from: number; to: number }
+  | { kind: 'overlap'; a: string; b: string }
+  | { kind: 'gap'; a: string; b: string; from: number; to: number }
+  | { kind: 'start'; code: string; from: number; expected: number };
+
+/**
+ * Controles de contiguite des phases : fin avant debut, chevauchement, trou entre deux phases et depart different de -lead_days
+ * (les rappels de preparation commencent `lead_days` avant le jour 0). Le serveur revalide toujours.
+ */
+export function phaseProblems(phases: readonly { code: string; from_day: number; to_day: number }[], leadDays?: number): PhaseProblem[] {
+  const s = [...phases].sort((a, b) => a.from_day - b.from_day);
+  const out: PhaseProblem[] = [];
+  s.forEach((p, i) => {
+    if (p.to_day < p.from_day) out.push({ kind: 'reversed', code: p.code, from: p.from_day, to: p.to_day });
+    if (i > 0) {
+      const prev = s[i - 1];
+      if (p.from_day <= prev.to_day) out.push({ kind: 'overlap', a: prev.code, b: p.code });
+      else if (p.from_day > prev.to_day + 1) out.push({ kind: 'gap', a: prev.code, b: p.code, from: prev.to_day + 1, to: p.from_day - 1 });
+    }
+  });
+  if (s.length > 0 && leadDays !== undefined && s[0].from_day !== -leadDays) out.push({ kind: 'start', code: s[0].code, from: s[0].from_day, expected: -leadDays });
+  return out;
 }

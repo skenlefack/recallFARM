@@ -154,15 +154,16 @@ function Icon({ d }: { d: string }) {
 
 /** Poignee (souris) + fleches Monter / Descendre (clavier et lecteurs d'ecran) + dupliquer + supprimer. */
 export function RowActions({ name, index, total, readOnly, onMove, onDuplicate, onDelete }: { name: string; index: number; total: number; readOnly: boolean; onMove: (dir: -1 | 1) => void; onDuplicate?: () => void; onDelete: () => void }) {
+  // `index` et `total` sont ceux de la liste VISIBLE (filtre applique) : les fleches se desactivent en bout de liste visible
   return (
     <span className="pc-actions" role="group" aria-label={name}>
       <span className="pc-handle" aria-hidden="true" title={t('parc.row.reorderHelp')}>
         <Icon d="M5 4h.01M5 8h.01M5 12h.01M11 4h.01M11 8h.01M11 12h.01" />
       </span>
-      <button type="button" className="pc-ib" aria-label={t('parc.row.up', { name })} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
+      <button type="button" className="pc-ib" data-move="-1" aria-label={t('parc.row.up', { name })} disabled={readOnly || index === 0} onClick={() => onMove(-1)}>
         <Icon d="M4 10l4-4 4 4" />
       </button>
-      <button type="button" className="pc-ib" aria-label={t('parc.row.down', { name })} disabled={readOnly || index === total - 1} onClick={() => onMove(1)}>
+      <button type="button" className="pc-ib" data-move="1" aria-label={t('parc.row.down', { name })} disabled={readOnly || index === total - 1} onClick={() => onMove(1)}>
         <Icon d="M4 6l4 4 4-4" />
       </button>
       {onDuplicate && (

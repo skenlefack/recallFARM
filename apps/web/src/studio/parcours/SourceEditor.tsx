@@ -1,4 +1,5 @@
 /** « Sources par valeur » : sources de l'element et, champ par champ, celles qui etayent une valeur precise (D-17 P-11.1). */
+import { useState } from 'react';
 import type { ParcoursDocument, Sourced } from '../../api/parcours';
 import { t } from '../../lib/i18n';
 import { SourceTags } from './parts';
@@ -11,9 +12,12 @@ function toggle(list: readonly string[], code: string): string[] {
 
 export function SourceEditor({ item, fieldKeys, doc, disabled, onChange }: { item: Sourced & { code: string }; fieldKeys: string[]; doc: ParcoursDocument; disabled: boolean; onChange: (part: Partial<Sourced>) => void }) {
   const all = doc.sources ?? [];
+  const [msg, setMsg] = useState('');
   const setItem = (code: string) => {
     const next = toggle(item.sources, code);
-    if (next.length === 0 || next.length > SOURCE_MAX) return; // au moins une source, dix au plus (contrat)
+    // au moins une source, dix au plus (contrat) : le refus est annonce, il n'est pas silencieux
+    if (next.length === 0 || next.length > SOURCE_MAX) return setMsg(t(next.length === 0 ? 'parc.src.leastOne' : 'parc.src.atMost'));
+    setMsg('');
     onChange({ sources: next });
   };
   const setField = (field: string, code: string) => {
@@ -35,6 +39,9 @@ export function SourceEditor({ item, fieldKeys, doc, disabled, onChange }: { ite
   return (
     <div className="pc-srcbox">
       <h4>{t('parc.panel.sources')}</h4>
+      <p className="pc-hint" role="status">
+        {msg}
+      </p>
       <fieldset className="pc-fs">
         <legend>{t('parc.src.pick')}</legend>
         {all.map((s) => (

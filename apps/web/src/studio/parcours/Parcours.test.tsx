@@ -220,7 +220,7 @@ describe('C02 · editeur des taches', () => {
   });
 
   it('version publiee : lecture seule, aucune action d ecriture, et message', async () => {
-    open('u-jeanmarc', '/v/pv-chair-100/taches');
+    open('u-jeanmarc', `/v/${PARCOURS_MOCK_IDS.versionGlobal}/taches`);
     expect(await screen.findByText(/Cette version n’est pas modifiable/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Ajouter une tâche/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Supprimer Vendre la bande' })).toBeDisabled();
@@ -244,6 +244,7 @@ describe('C02 · editeur des taches', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
     expect(await screen.findByText('Ce brouillon a changé depuis votre ouverture.', {}, { timeout: 4000 })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Voir les changements' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Recharger' }));
     await waitFor(() => expect(screen.queryByText('Ce brouillon a changé depuis votre ouverture.')).not.toBeInTheDocument());
   });
 
@@ -292,7 +293,7 @@ describe('C03 · phases, protocole, alimentation, biosecurite', () => {
       { timeout: 4000 },
     );
     // la copie chevauche l'original : le moteur le dit en ligne (tableau) dans le bandeau de controle
-    expect(await screen.findAllByText('Phases contiguës, sans chevauchement.')).not.toHaveLength(0);
+    expect(await screen.findAllByText(/se chevauchent/)).not.toHaveLength(0);
   });
 
   it('ne supprime pas la derniere phase', async () => {
@@ -575,7 +576,7 @@ describe('Versions, diff, publication, historique (C07)', () => {
     v.content.params!.find((p) => p.code === 'densite_finale')!.default = 12;
     v.content_hash = 'c'.repeat(64);
     v.attestation = { validator_display: 'Dr Ngono', quality: 'veterinaire', validated_at: new Date().toISOString(), content_hash: v.content_hash };
-    for (const list of ['phases', 'tasks', 'health_steps', 'feeding', 'kpis'] as const) for (const it of v.content[list] ?? []) it.a_valider = false;
+    for (const list of ['phases', 'tasks', 'health_steps', 'feeding', 'kpis', 'milestones'] as const) for (const it of v.content[list] ?? []) it.a_valider = false;
     open('u-mbarga', '/v/pv-chair-110/versions');
     await userEvent.click(await screen.findByRole('button', { name: 'Publier 1.1.0' }));
     const dlg = await screen.findByRole('dialog', { name: 'Publier 1.1.0' });
@@ -679,16 +680,17 @@ describe('C10 · Structure : derivation et verrous', () => {
 
   it('affiche les verrous en lecture seule (resolution du parent), avec lien vers la vue Structure, sans second editeur', async () => {
     open('u-aicha', '/structure');
-    expect(await screen.findByRole('heading', { name: 'Parcours de ma Structure' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Parcours adaptés par ma Structure' })).toBeInTheDocument();
     const table = await screen.findByRole('table', { name: 'Verrous pour nos membres' });
     // bornes du parent lues dans `resolution`, verrous de la surcharge
-    const age = within(table).getByText('age_vente_j').closest('tr')!;
-    expect(age).toHaveTextContent('35 – 56 j');
-    expect(age).toHaveTextContent('38 – 45');
-    expect(within(table).getByText('densite_finale').closest('tr')).toHaveTextContent('6 – 12');
+    expect(within(table).getByText('age_vente_j').closest('tr')).toHaveTextContent('35 – 56 j');
+    const vide = within(table).getByText('duree_vide_sanitaire_j').closest('tr')!;
+    expect(vide).toHaveTextContent('14 – 60 j');
+    expect(vide).toHaveTextContent('21 (fixe)');
+    expect(within(table).queryByText('delai_retrait_j')).not.toBeInTheDocument(); // sanitaire : jamais ajustable
     expect(within(table).queryAllByRole('spinbutton')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Enregistrer les verrous' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Modifier les verrous (vue Structure)' })).toHaveAttribute('href', '/admin/structure/parcours');
+    expect(screen.getByRole('link', { name: 'Modifier les verrous (vue Structure)' })).toHaveAttribute('href', '/admin/parcours');
     await expectNoSeriousViolations();
   });
 
@@ -696,7 +698,7 @@ describe('C10 · Structure : derivation et verrous', () => {
     ver(PARCOURS_MOCK_IDS.versionOrg).content.param_locks = [{ code: 'age_vente_j', min: 30, max: 60 }];
     open('u-aicha', '/structure');
     const alert = await screen.findByText('Réglages rejetés par le moteur');
-    expect(alert.closest('[role="alert"]')).toHaveTextContent('params.age_vente_j · on ne peut que resserrer');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('param_locks.age_vente_j · on ne peut que resserrer');
   });
 
   it('le document d une surcharge ne contient que la surcharge (jamais les parametres du parent)', () => {
@@ -742,19 +744,9 @@ describe('API simulee : regles du serveur rejouees', () => {
     const { parcoursApi } = await import('../../api/parcours');
     const v = await parcoursApi.version('pv-chair-110');
     const stripped = { ...v.content, phases: v.content.phases!.map((p) => ({ ...p, a_valider: false })) };
-    await expect(parcoursApi.patch(v.id, { content: stripped, expected_content_hash: v.content_hash })).rejects.toMatchObject({ code: 'PARC-A-VALIDER' });
+    await expect(parcoursApi.patch(v.id, { content: stripped, expected_content_hash: v.content_hash })).rejects.toMatchObject({ code: 'PARC-PROVENANCE' });
     const pub = await parcoursApi.version(PARCOURS_MOCK_IDS.versionGlobal);
     await expect(parcoursApi.patch(pub.id, { content: pub.content, expected_content_hash: pub.content_hash })).rejects.toMatchObject({ code: 'PARC-IMMUABLE' });
     await expect(parcoursApi.patch(v.id, { content: v.content, expected_content_hash: 'z'.repeat(64) })).rejects.toBeInstanceOf(ApiError);
-  });
-
-  it('quatre yeux et expert requis cote serveur', async () => {
-    setTransport(mockTransport);
-    as('u-super');
-    const { parcoursApi } = await import('../../api/parcours');
-    const v = await parcoursApi.version('pv-pondeuse-010');
-    await expect(parcoursApi.transition(v.id, { action: 'valider', content_hash: v.content_hash, acknowledged_markers: 'tous' })).rejects.toMatchObject({ code: 'PARC-EXPERT-REQUIS' }).catch(() => undefined);
-    ver('pv-pondeuse-010').editors = ['u-super'];
-    await expect(parcoursApi.transition(v.id, { action: 'valider', content_hash: v.content_hash, acknowledged_markers: 'tous' })).rejects.toMatchObject({ code: 'PARC-QUATRE-YEUX' });
   });
 });

@@ -2,14 +2,14 @@
  * Editeur de liste generique : tableau, ajout, suppression confirmee, reordonnancement (poignee + fleches), duplication,
  * panneau d'edition a droite (portail) avec sources par valeur. Chaque section n'apporte que ses colonnes et son formulaire.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router';
 import type { ParcoursDocument, Sourced } from '../../api/parcours';
 import { Dialog, EmptyState } from '../../components/ui';
 import { t } from '../../lib/i18n';
 import { Heading, RowActions, SourceTags, ToValidate } from './parts';
-import { freshCode, labelOf, moveItem, removeAt, uniqueCode, withLabel } from './model';
+import { freshCode, labelOf, removeAt, uniqueCode, withLabel } from './model';
 import { useEditor } from './useDraft';
 import { SourceEditor } from './SourceEditor';
 import type { Issue } from '../../api/parcours';
@@ -54,6 +54,8 @@ export function ListEditor<T extends Item>(p: ListEditorProps<T>) {
   const [params, setParams] = useSearchParams();
   const [toDelete, setToDelete] = useState<number | null>(null);
   const [live, setLive] = useState('');
+  const focusAfter = useRef<{ code: string; dir: -1 | 1 } | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const list = ((doc as unknown as Record<string, T[] | undefined>)[p.listKey] ?? []) as T[];
   const selected = params.get('edit');
   const selIndex = selected ? list.findIndex((x) => x.code === selected) : -1;
@@ -78,10 +80,40 @@ export function ListEditor<T extends Item>(p: ListEditorProps<T>) {
     });
     open(code);
   };
+  // Reordonner dans une liste FILTREE : echange avec le voisin VISIBLE, a partir de l'etat courant du document (pas d'une copie de rendu).
   const move = (i: number, dir: -1 | 1) => {
-    update((d) => setList(d, moveItem(list, i, dir)));
-    setLive(t('parc.row.moved', { name: nameAt(list[i]), pos: String(i + dir + 1), total: String(list.length) }));
+    const code = list[i].code;
+    const visible = (l: T[]) => l.map((x, k) => ({ x, k })).filter(({ x }) => !p.filter || p.filter(x));
+    let pos = 0;
+    let total = 0;
+    update((d) => {
+      const cur = ((d as unknown as Record<string, T[] | undefined>)[p.listKey] ?? []).slice();
+      const vis = visible(cur);
+      const at = vis.findIndex(({ x }) => x.code === code);
+      const to = at + dir;
+      if (at < 0 || to < 0 || to >= vis.length) return d;
+      const a = vis[at].k;
+      const b = vis[to].k;
+      [cur[a], cur[b]] = [cur[b], cur[a]];
+      pos = to + 1;
+      total = vis.length;
+      return setList(d, cur);
+    });
+    if (pos > 0) {
+      focusAfter.current = { code, dir };
+      setLive(t('parc.row.moved', { name: nameAt(list[i]), pos: String(pos), total: String(total) }));
+    }
   };
+  // le focus reste sur la ligne deplacee : si la fleche utilisee devient inactive (bout de liste), il passe a l'autre fleche
+  useEffect(() => {
+    const f = focusAfter.current;
+    if (!f) return;
+    focusAfter.current = null;
+    const row = tableRef.current?.querySelector<HTMLElement>(`tr[data-code="${CSS.escape(f.code)}"]`);
+    const same = row?.querySelector<HTMLButtonElement>(`button[data-move="${f.dir}"]`);
+    const other = row?.querySelector<HTMLButtonElement>(`button[data-move="${-f.dir}"]`);
+    (same && !same.disabled ? same : other)?.focus();
+  });
   const dup = (i: number) => {
     update((d) => {
       if (p.duplicate) return p.duplicate(d, i);
@@ -134,7 +166,7 @@ export function ListEditor<T extends Item>(p: ListEditorProps<T>) {
         </EmptyState>
       ) : (
         <div className="pc-table-wrap">
-          <table className="pc-table">
+          <table className="pc-table" ref={tableRef}>
             <caption className="sr-only">{p.title}</caption>
             <thead>
               <tr>
@@ -147,11 +179,11 @@ export function ListEditor<T extends Item>(p: ListEditorProps<T>) {
               </tr>
             </thead>
             <tbody>
-              {shown.map(({ it, i }) => {
+              {shown.map(({ it, i }, vi) => {
                 const bad = rowIssues(it, i);
                 const name = nameAt(it);
                 return (
-                  <tr key={it.code} className={`${it.code === selected ? 'pc-sel' : ''}${bad.length ? ' pc-row-bad' : ''}`} aria-current={it.code === selected ? 'true' : undefined}>
+                  <tr key={it.code} data-code={it.code} className={`${it.code === selected ? 'pc-sel' : ''}${bad.length ? ' pc-row-bad' : ''}`} aria-current={it.code === selected ? 'true' : undefined}>
                     {p.columns.map((c, ci) => (
                       <td key={c.header}>
                         {ci === 0 ? (
@@ -174,7 +206,7 @@ export function ListEditor<T extends Item>(p: ListEditorProps<T>) {
                       </td>
                     ))}
                     <td>
-                      <RowActions name={name} index={i} total={list.length} readOnly={readOnly} onMove={(d) => move(i, d)} onDuplicate={() => dup(i)} onDelete={() => (list.length <= (p.minItems ?? 0) ? setLive(t('parc.phase.lastOne')) : setToDelete(i))} />
+                      <RowActions name={name} index={vi} total={shown.length} readOnly={readOnly} onMove={(d) => move(i, d)} onDuplicate={() => dup(i)} onDelete={() => (list.length <= (p.minItems ?? 0) ? setLive(t('parc.phase.lastOne')) : setToDelete(i))} />
                       {p.extraActions?.(it, doc)}
                     </td>
                   </tr>

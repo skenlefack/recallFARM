@@ -4,6 +4,9 @@
  * le client n'envoie jamais un statut, seulement une action (x-transitions). Teste par parcours.contract.test.ts.
  */
 import { http } from './client';
+import type { Money, OverlayResolution as ConsoleOverlay, Page, ParamLock } from './parcoursConsole';
+
+export type { Money, Page, ParamLock };
 
 export type UUID = string;
 export type Semver = string;
@@ -17,11 +20,6 @@ export type Difficulty = 'facile' | 'moyen' | 'exigeant';
 export type SubjectType = 'batch' | 'dog' | 'animal';
 export type ParcoursLevel = 'global' | 'org';
 export type ParcoursMode = 'nouveau' | 'surcharge' | 'copie' | 'duplication';
-
-export interface Money {
-  amount_minor: number;
-  currency: string;
-}
 
 export interface Issue {
   path: string;
@@ -80,6 +78,8 @@ export interface TaskDoc extends Sourced {
   phase?: string;
   day?: number;
   day_param?: string;
+  /** Ecart ajoute a la valeur du parametre (jour = valeur + ecart) ; seulement avec `day_param`. */
+  day_param_offset?: number;
   every_days?: number;
   from_day?: number;
   to_day?: number;
@@ -97,6 +97,9 @@ export interface HealthStepDoc extends Sourced {
   code: string;
   disease: string;
   offset_days: number;
+  /** Variante : jour donne par un parametre (exclusif de offset_days) ; non editee par la console pour l'instant. */
+  day_param?: string;
+  day_param_offset?: number;
   window?: Window;
   route?: string;
   stock_item?: string;
@@ -168,6 +171,7 @@ export interface ParamDoc extends Sourced {
   adjustable: boolean;
   unit?: string;
   label_key: string;
+  /** Entier >= 1 : integer en unites, money en unite mineure, decimal en milliemes (schema). */
   step?: number;
   sanitary?: boolean;
 }
@@ -190,14 +194,6 @@ export interface SourceDoc {
   url?: string;
   note?: string;
 }
-export interface ParamLock {
-  code: string;
-  adjustable?: false;
-  min?: number;
-  max?: number;
-  value?: number | string;
-}
-
 export interface ParcoursDocument {
   kind: 'parcours';
   code: string;
@@ -212,6 +208,7 @@ export interface ParcoursDocument {
   difficulte?: Difficulty;
   lead_days?: number;
   anchor?: { type: 'debut' | 'cible'; target_day?: number; label_key?: string };
+  milestones?: MilestoneDoc[];
   upgrade?: UpgradeMode;
   a_valider?: boolean;
   start_date_adjust?: { max_days_before: number; max_days_after: number };
@@ -261,13 +258,35 @@ export interface ParcoursSummary {
 }
 
 /** Surcharge d'une Structure : document resolu avec le parent, calcule a la lecture, jamais stocke ni editable (contrat 0.2.x). */
-export interface OverlayResolution {
-  base_version_id: UUID | null;
-  base_stamp: string | null;
-  base_incompatible: boolean;
+export type OverlayResolution = Omit<ConsoleOverlay, 'content' | 'rejected'> & {
   content: ParcoursDocument;
-  stamp: string;
   rejected: { property: string; reason: 'verrouillee' | 'bornee' | 'ajout_seulement' | 'desserrement' | 'inconnu' }[];
+};
+
+/** Identifiant d'une marque a_valider : liste du document et code ; la marque du document lui-meme est { list: null, code: null }. */
+export interface MarkerRef {
+  list: 'phases' | 'tasks' | 'health_steps' | 'feeding' | 'biosecurity' | 'kpis' | 'alerts' | 'params' | 'budget_lines' | 'milestones' | null;
+  code: string | null;
+}
+
+export interface MilestoneDoc {
+  code: string;
+  day: number;
+  max_shift_days: number;
+  label_key: string;
+  sources?: string[];
+  provenance?: Provenance;
+  a_valider?: boolean;
+}
+
+export interface MilestoneDoc {
+  code: string;
+  day: number;
+  max_shift_days: number;
+  label_key: string;
+  sources?: string[];
+  provenance?: Provenance;
+  a_valider?: boolean;
 }
 
 export interface ParcoursVersionView {
@@ -280,7 +299,9 @@ export interface ParcoursVersionView {
   content_hash: string;
   author_id: UUID | null;
   editors: UUID[];
+  /** COMPTE des marques restantes ; la liste est `marked`. */
   markers: number;
+  marked?: MarkerRef[];
   attestation?: Attestation | null;
   stamp?: string;
   upgrade?: UpgradeMode;
@@ -327,7 +348,7 @@ export interface TransitionDto {
   content_hash: string;
   comment?: string;
   reason?: string;
-  acknowledged_markers?: 'tous' | string[];
+  acknowledged_markers?: 'tous' | MarkerRef[];
   to_version_id?: UUID;
   upgrade?: UpgradeMode;
 }
@@ -407,11 +428,6 @@ export interface SimulationView {
   adjustments: { ignored: number; orphan: number };
 }
 
-export interface Page<T> {
-  data: T[];
-  next_cursor: string | null;
-}
-
 export interface ListFilters {
   level?: ParcoursLevel;
   speculation?: string;
@@ -420,9 +436,24 @@ export interface ListFilters {
   cursor?: string;
 }
 
+/** Suit `next_cursor` jusqu'au bout (au plus `maxPages` pages) : aucune liste n'est tronquee en silence. */
+export async function allPages<T>(fetchPage: (cursor?: string) => Promise<Page<T> | T[]>, maxPages = 100): Promise<T[]> {
+  const out: T[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await fetchPage(cursor);
+    if (Array.isArray(page)) return page;
+    out.push(...page.data);
+    if (!page.next_cursor) return out;
+    cursor = page.next_cursor;
+  }
+  return out;
+}
+
 /** Une ligne par appel du contrat (studio). */
 export const parcoursApi = {
   list: (f: ListFilters = {}) => http.get<Page<ParcoursSummary>>('/studio/parcours', { ...f }),
+  listAll: (f: Omit<ListFilters, 'cursor'> = {}) => allPages((cursor) => parcoursApi.list({ ...f, ...(cursor ? { cursor } : {}) })),
   create: (dto: CreateParcoursDto) => http.post<ParcoursVersionView>('/studio/parcours', dto),
   get: (parcoursId: UUID) => http.get<{ parcours: ParcoursSummary; versions: ParcoursVersionView[] }>(`/studio/parcours/${parcoursId}`),
   newVersion: (parcoursId: UUID, dto: NewVersionDto) => http.post<ParcoursVersionView>(`/studio/parcours/${parcoursId}/versions`, dto),
@@ -432,6 +463,7 @@ export const parcoursApi = {
   remove: (versionId: UUID) => http.del<void>(`/studio/parcours-versions/${versionId}`),
   validate: (versionId: UUID) => http.post<ValidationResult>(`/studio/parcours-versions/${versionId}/validate`, {}),
   transition: (versionId: UUID, dto: TransitionDto) => http.post<ParcoursVersionView>(`/studio/parcours-versions/${versionId}/transitions`, dto),
-  history: (versionId: UUID) => http.get<Page<TransitionRecord> | TransitionRecord[]>(`/studio/parcours-versions/${versionId}/history`),
+  history: (versionId: UUID, cursor?: string) => http.get<Page<TransitionRecord>>(`/studio/parcours-versions/${versionId}/history`, cursor ? { cursor } : undefined),
+  historyAll: (versionId: UUID) => allPages((cursor) => parcoursApi.history(versionId, cursor)),
   simulate: (versionId: UUID, dto: SimulateDto) => http.post<SimulationView>(`/studio/parcours-versions/${versionId}/simulate`, dto),
 };

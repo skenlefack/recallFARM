@@ -572,7 +572,6 @@ on('POST', '/admin/payments/:id/manual-refund', ({ user, body }, p) => {
 /* ------------------------------------------- agregateurs de paiement */
 
 registerAggregatorRoutes(on, HttpError, platformRole);
-registerParcoursRoutes(on, HttpError, platformRole);
 registerSignupRoutes(on, HttpError);
 registerParcoursRoutes(on, HttpError, need);
 registerOrgParcoursRoutes(on, HttpError, platformRole);

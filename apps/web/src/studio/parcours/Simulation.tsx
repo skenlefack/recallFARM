@@ -11,7 +11,8 @@ import { NumField, SelectField, TextField } from './parts';
 import { useEditor } from './useDraft';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** Jour calendaire LOCAL (et non UTC) : le « aujourd'hui » de l'utilisateur ne change pas a 23 h en Afrique de l'Ouest et du Centre. */
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export function stats(occ: readonly TaskOccurrence[]) {
   const done = occ.filter((o) => o.status === 'realisee_dans_les_delais' || o.status === 'realisee_hors_delais');
@@ -25,11 +26,12 @@ export function stats(occ: readonly TaskOccurrence[]) {
   };
 }
 
-const csvCell = (v: string) => (/^[=+\-@]/.test(v) ? `'${v}` : v).replace(/"/g, '""');
+/** Cellule CSV : une valeur qui commencerait par un caractere de formule (= + - @ tab retour) est neutralisee par une apostrophe. */
+const csvCell = (v: string) => (/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""');
 export function toCsv(rows: readonly TaskOccurrence[], label: (o: TaskOccurrence) => string): string {
-  const head = ['echeance', 'occurrence', 'cle', 'phase', 'fenetre_debut', 'fenetre_fin', 'statut', 'critique'];
-  const body = rows.map((o) => [o.due_date, label(o), o.key, o.phase ?? '', o.window_start, o.window_end, o.status, o.critical ? 'oui' : 'non'].map((c) => `"${csvCell(String(c))}"`).join(','));
-  return [head.join(','), ...body].join('\n');
+  const head = [t('parc.csv.due'), t('parc.csv.occurrence'), t('parc.csv.key'), t('parc.csv.phase'), t('parc.csv.windowStart'), t('parc.csv.windowEnd'), t('parc.csv.status'), t('parc.csv.critical')];
+  const body = rows.map((o) => [o.due_date, label(o), o.key, o.phase ?? '', o.window_start, o.window_end, t(`parc.occ.${o.status}`), o.critical ? t('parc.csv.yes') : t('parc.csv.no')].map((c) => `"${csvCell(String(c))}"`).join(','));
+  return [head.map((h) => `"${csvCell(h)}"`).join(','), ...body].join('\n');
 }
 
 export default function Simulation() {
@@ -56,7 +58,7 @@ export default function Simulation() {
     a.href = URL.createObjectURL(new Blob([toCsv(sim.occurrences, label)], { type: 'text/csv' }));
     a.download = `simulation-${version.version}.csv`;
     a.click();
-    URL.revokeObjectURL(a.href);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const phaseName = (code: string | null | undefined) => (code ? labelOf(doc, (doc.phases ?? []).find((p) => p.code === code)?.label_key) || code : '—');
 

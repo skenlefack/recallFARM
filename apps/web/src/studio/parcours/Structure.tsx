@@ -30,7 +30,7 @@ function bounds(p: ParamDoc): { lo?: number; hi?: number; def?: number } {
 }
 const fmt = (n: number | undefined) => (n === undefined ? '—' : num(n, Number.isInteger(n) ? 0 : 2));
 
-function Derive({ globals, onDone }: { globals: ParcoursSummary[]; onDone: (v: ParcoursVersionView) => void }) {
+function Derive({ globals, orgId, onDone }: { globals: ParcoursSummary[]; orgId: string | null; onDone: (v: ParcoursVersionView) => void }) {
   const [sourceId, setSourceId] = useState(globals[0]?.id ?? '');
   const [mode, setMode] = useState<'surcharge' | 'copie'>('surcharge');
   const [code, setCode] = useState('');
@@ -43,7 +43,9 @@ function Derive({ globals, onDone }: { globals: ParcoursSummary[]; onDone: (v: P
       const detail = await parcoursApi.get(src.id);
       const pub = detail.versions.find((v) => v.status === 'publie');
       if (!pub) throw new ApiError(422, 'PARC-BASE-INCOMPATIBLE', t('parc.org.adapt.none'));
-      return parcoursApi.create({ id: newId(), version_id: newId(), level: 'org', mode, code: mode === 'surcharge' ? src.code : code, title: src.title, speculation: src.speculation, source_version_id: pub.id });
+      // la Structure est celle de l'appelant (adhesion admin), jamais une valeur par defaut
+      if (!orgId) throw new ApiError(422, 'VALIDATION_ERROR', t('parc.org.denied'));
+      return parcoursApi.create({ id: newId(), version_id: newId(), level: 'org', organisation_id: orgId, mode, code: mode === 'surcharge' ? src.code : code, title: src.title, speculation: src.speculation, source_version_id: pub.id });
     },
     onSuccess: onDone,
     onError: (e) => setError(e instanceof ApiError ? e.message : t('parc.ed.saveFailed')),
@@ -89,7 +91,7 @@ function Derive({ globals, onDone }: { globals: ParcoursSummary[]; onDone: (v: P
           {error}
         </p>
       )}
-      <button type="submit" className="btn btn-primary" disabled={m.isPending || copyBad}>
+      <button type="submit" className="btn btn-primary" disabled={m.isPending || copyBad || !orgId}>
         {t('parc.org.create')}
       </button>
     </form>
@@ -97,7 +99,7 @@ function Derive({ globals, onDone }: { globals: ParcoursSummary[]; onDone: (v: P
 }
 
 /** Verrous de la surcharge en LECTURE (OverlayResolution) : leur edition est dans la vue Structure (WEB-PARC-02, LocksCard). */
-export const STRUCTURE_LOCKS_PATH = '/admin/structure/parcours';
+export const STRUCTURE_LOCKS_PATH = '/admin/parcours';
 
 function Locks({ summary }: { summary: ParcoursSummary }) {
   const nav = useNavigate();
@@ -183,12 +185,13 @@ function Locks({ summary }: { summary: ParcoursSummary }) {
 
 export default function Structure() {
   useDocumentTitle(`${t('parc.org.title')} · Studio RecallFarm`);
-  const { me } = useAuth();
+  const { me, membership } = useAuth();
   const nav = useNavigate();
   const roles = parcoursRoles(me);
-  const q = useQuery({ queryKey: ['parcours-list', '', ''], queryFn: () => parcoursApi.list({}), enabled: roles.orgAdmin });
+  const orgId = membership?.role === 'admin' ? membership.organisation_id : (me?.memberships.find((m) => m.role === 'admin')?.organisation_id ?? null);
+  const q = useQuery({ queryKey: ['parcours-list', '', ''], queryFn: () => parcoursApi.listAll({}), enabled: roles.orgAdmin });
   const [pick, setPick] = useState('');
-  const all = q.data?.data ?? [];
+  const all = q.data ?? [];
   const mine = all.filter((p) => p.level === 'org');
   const globals = all.filter((p) => p.level === 'global' && p.published_version);
   const current = mine.find((p) => p.id === pick) ?? mine[0];
@@ -225,7 +228,7 @@ export default function Structure() {
       </div>
       <section className="pc-section" aria-labelledby="org-adapt">
         <h2 id="org-adapt">{t('parc.org.adapt')}</h2>
-        <Derive globals={globals} onDone={(v) => nav(`/admin/studio/parcours/v/${v.id}/general`)} />
+        <Derive globals={globals} orgId={orgId} onDone={(v) => nav(`/admin/studio/parcours/v/${v.id}/general`)} />
       </section>
       {mine.length === 0 ? (
         <EmptyState title={t('parc.org.empty.title')}>{t('parc.org.empty')}</EmptyState>

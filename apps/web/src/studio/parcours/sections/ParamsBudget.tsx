@@ -134,9 +134,9 @@ export function Params() {
                 <NumField label={t('parc.param.col.default')} integer={int} value={typeof x.default === 'number' ? x.default : undefined} disabled={readOnly} error={msg ?? undefined} onChange={(v) => patch({ default: v ?? 0 })} />
                 <NumField label={t('parc.param.col.min')} integer={int} value={x.min} disabled={readOnly} onChange={(v) => patch({ min: v ?? 0 })} />
                 <NumField label={t('parc.param.col.max')} integer={int} value={x.max} disabled={readOnly} onChange={(v) => patch({ max: v ?? 0 })} />
-                <NumField label={t('parc.param.step')} min={0} value={x.step} disabled={readOnly} onChange={(v) => patch({ step: v })} />
               </>
             )}
+            {x.type !== 'choice' && <NumField label={t('parc.param.step')} integer min={1} max={1_000_000_000} value={x.step} hint={t(`parc.param.step.${x.type}`)} disabled={readOnly} onChange={(v) => patch({ step: v })} />}
             {x.type === 'money' && <MoneyEditor p={x} patch={patch} disabled={readOnly} />}
             {x.type === 'choice' && (
               <>
@@ -181,8 +181,8 @@ export function Budget() {
   const moneyParams = (doc.params ?? []).filter((p) => p.type === 'money');
   const amountOf = (l: BudgetLineDoc) => {
     if (!active) return null;
-    const b = budgetPreview({ ...doc, budget_lines: [l] }, active, Math.max(1, n));
-    return b.missing.length ? null : l.kind === 'cout' ? b.costs : b.revenues;
+    const b = budgetPreview(doc, active, Math.max(1, n));
+    return b.lines.find((x) => x.code === l.code)?.amountMinor ?? null;
   };
 
   return (
@@ -208,7 +208,7 @@ export function Budget() {
         { header: t('parc.budget.col.line'), cell: (x, d) => sourcesColumn<BudgetLineDoc>(d).cell(x, d) },
         { header: t('parc.budget.col.kind'), cell: (x) => t(`parc.budget.kind.${x.kind}`) },
         { header: t('parc.budget.col.calc'), cell: (x) => <span className="pc-mono">{lineText(x)}</span> },
-        { header: t('parc.budget.col.amount', { cur: active }), cell: (x) => <span className="pc-mono pc-num">{amountOf(x) === null ? '—' : fmtMoney(amountOf(x), active)}</span> },
+        { header: t('parc.budget.col.amount', { cur: active }), cell: (x) => <span className="pc-mono pc-num">{fmtMoney(amountOf(x), active)}</span> },
       ]}
       renderForm={(x, patch) => (
         <>
@@ -241,8 +241,13 @@ export function Budget() {
                   <dt>{t('parc.budget.margin')}</dt>
                   <dd className="pc-strong">{fmtMoney(prev.margin, prev.currency)}</dd>
                   <dt>{t('parc.budget.perSubject')}</dt>
-                  <dd>{prev.perSubject === null ? '—' : fmtMoney(prev.perSubject, prev.currency)}</dd>
+                  <dd>{fmtMoney(prev.perSubject, prev.currency)}</dd>
                 </dl>
+              )}
+              {prev && prev.error && (
+                <p className="pc-banner pc-banner-err" role="alert">
+                  {t(`parc.budget.err.${prev.error}`)}
+                </p>
               )}
               {prev && prev.missing.length > 0 && (
                 <p className="pc-banner pc-banner-err" role="alert">

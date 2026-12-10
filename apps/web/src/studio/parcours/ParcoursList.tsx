@@ -31,8 +31,8 @@ function skeletonDoc(code: string, speculation: string): CreateParcoursDto['cont
     title_key: 'parcours.titre',
     duration_days: 30,
     phases: [{ code: 'phase_1', from_day: 0, to_day: 29, label_key: 'phase.phase_1', sources: ['a_preciser'] }],
-    sources: [{ code: 'a_preciser', kind: 'autre', title: 'À préciser', publisher: '—', year }],
-    i18n: { fr: { 'phase.phase_1': 'Phase 1' } },
+    sources: [{ code: 'a_preciser', kind: 'autre', title: t('parc.new.srcTitle'), publisher: t('parc.src.unknownPublisher'), year }],
+    i18n: { fr: { 'phase.phase_1': t('parc.new.phase1') } },
   };
 }
 
@@ -129,9 +129,9 @@ export default function ParcoursList() {
   const apiStatus = status && status !== 'suspendu' ? (status as ParcoursStatus) : undefined;
   const q = useQuery({
     queryKey: ['parcours-list', level, apiStatus ?? ''],
-    queryFn: () => parcoursApi.list({ ...(level ? { level: level as 'global' | 'org' } : {}), ...(apiStatus ? { status: apiStatus } : {}) }),
+    queryFn: () => parcoursApi.listAll({ ...(level ? { level: level as 'global' | 'org' } : {}), ...(apiStatus ? { status: apiStatus } : {}) }),
   });
-  const all = useMemo(() => q.data?.data ?? [], [q.data]);
+  const all = useMemo(() => q.data ?? [], [q.data]);
   // le nombre de points « a valider » n'est pas dans la liste : lu sur la version ouverte (une requete par parcours en cours)
   const openOnes = useMemo(() => all.filter((p) => p.open_version && (p.open_version.status === 'brouillon' || p.open_version.status === 'en_revision')), [all]);
   const versions = useQueries({ queries: openOnes.map((p) => ({ queryKey: ['parcours-version', p.open_version?.id], queryFn: () => parcoursApi.version(p.open_version?.id as string), staleTime: 30_000 })) });
