@@ -237,7 +237,7 @@ export interface ParcoursLite {
 export const parcoursConsole = {
   attestations: (q: { status?: AttestationStatus; cursor?: string | null } = {}) =>
     http.get<Page<ExpertAttestationView>>('/admin/expert-attestations', { status: q.status, cursor: q.cursor ?? undefined, limit: 50 }),
-  searchAccounts: (q: string) => http.get<{ data: AccountHit[] }>('/admin/accounts/search', { q }),
+  searchAccounts: (q: string) => http.post<{ data: AccountHit[] }>('/admin/accounts/search', { q }), // terme dans le corps, jamais dans l URL
   revokePreview: (id: UUID, fraud: boolean) => http.get<RevokeEffects>(`/admin/expert-attestations/${id}/revoke-preview`, { fraud }),
   attest: (dto: ExpertAttestationDto) => http.post<ExpertAttestationView>('/admin/expert-attestations', dto),
   revoke: (id: UUID, dto: RevokeDto) => http.post<ExpertAttestationView>(`/admin/expert-attestations/${id}/revoke`, dto),
