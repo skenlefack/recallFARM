@@ -256,8 +256,8 @@ class FakeParcoursRepository implements ParcoursRepository {
       firstTaskDate: startDate ?? targetDate,
       subjectNoun: 'poussins',
       anchor: target ? ParcoursAnchor.cible : ParcoursAnchor.debut,
-      // Ancre cible : le jour 0 vient du moteur (startFromTarget), ici cible - 119 jours.
-      day0Date: target ? Dates.addDays(targetDate, -119) : startDate,
+      // Ancre cible : le jour 0 vient du moteur (startFromTarget), ici cible - 10 jours (dans -30 / +90 de aujourd'hui).
+      day0Date: target ? Dates.addDays(targetDate, -10) : startDate,
     );
   }
 

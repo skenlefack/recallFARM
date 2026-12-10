@@ -172,6 +172,7 @@ class _CompleteState extends ConsumerState<CompleteTaskScreen> {
             if (!t.canComplete) ...[
               // Lecture seule (ouvert par un lien ou une notification) : le dépôt dit que rien n'est permis ici.
               const SizedBox(height: RfSpace.gap),
+              if (!t.canPostpone)
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Icon(Icons.lock_outline, size: 18, color: RfColors.textMuted),
                 const SizedBox(width: 8),

@@ -312,7 +312,7 @@ class TaskRow extends StatelessWidget {
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(child: main),
       IconButton(
-        tooltip: context.tr('parcours_task_options'),
+        tooltip: context.tr(task.canCancel && !task.critical ? 'parcours_task_options' : 'parcours_sheet_postpone'),
         onPressed: onMore,
         icon: const Icon(Icons.more_vert, color: RfColors.chevron),
       ),
