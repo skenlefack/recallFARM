@@ -2060,27 +2060,36 @@
    }
   },
   "/v1/admin/accounts/search": {
-   "get": {
+   "post": {
     "operationId": "AdminAccounts_search",
-    "summary": "Rechercher un compte par nom ou telephone pour attester un expert (R-WEB02-03)",
+    "summary": "Rechercher un compte par nom ou telephone pour attester un expert (R-WEB02-03). POST : le terme est dans le CORPS, jamais dans l URL (ni journaux d acces nginx, ni historique du navigateur, ni en-tete Referer) ; aucune ecriture",
     "security": [
      {
       "bearer": []
      }
     ],
-    "parameters": [
-     {
-      "name": "q",
-      "in": "query",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "minLength": 3,
-       "maxLength": 60
-      },
-      "description": "Au moins 3 caracteres : debut du nom, ou chiffres du telephone (au moins 6 chiffres pour une recherche par numero)."
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "q"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "q": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "Au moins 3 caracteres : debut du nom, ou chiffres du telephone (au moins 6 chiffres pour une recherche par numero). Jamais journalise en clair."
+         }
+        }
+       }
+      }
      }
-    ],
+    },
     "x-roles": [
      "platform_admin"
     ],
@@ -2088,7 +2097,8 @@
     "x-rules": [
      "10 resultats au plus, jamais de pagination (pas d enumeration)",
      "minimisation : nom affiche, telephone masque, pays ; jamais l e-mail, l adresse, les fermes ni les roles",
-     "chaque recherche ecrit audit_log (acteur, longueur de la requete, nombre de resultats ; jamais la requete en clair)"
+     "chaque recherche ecrit audit_log (acteur, longueur de la requete, nombre de resultats ; jamais la requete en clair)",
+     "le corps de cette route n est jamais journalise (application, proxy) ; tranche par l architecte (question de la revue WEB-PARC-02) : POST plutot qu un masquage dans les journaux nginx"
     ],
     "responses": {
      "200": {
@@ -3414,6 +3424,145 @@
       },
       "x-error-codes": [
        "PARC-PAS-DE-PROPOSITION"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/parcours-enrollments/{enrollmentId}/start-date-preview": {
+   "post": {
+    "operationId": "Enrollments_startDatePreview",
+    "summary": "Apercu AVANT validation d un deplacement de la date de demarrage : occurrences encore ouvertes qui se fermeraient, ou refus (D-17 P-14) ; aucune ecriture",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "enrollmentId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "date"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "date": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+         },
+         "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$",
+          "description": "Defaut : maintenant."
+         }
+        }
+       }
+      }
+     }
+    },
+    "x-roles": [
+     "proprietaire",
+     "membre",
+     "agent"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StartDatePreview"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
       ]
      },
      "429": {
@@ -6488,6 +6637,58 @@
      }
     }
    },
+   "StartDatePreview": {
+    "type": "object",
+    "required": [
+     "accepted",
+     "closing"
+    ],
+    "additionalProperties": false,
+    "description": "previewStartDate (ENGINES.md §9.4 bis) : l ecran annonce les fenetres qui se fermeraient (avancer la date peut les fermer d un coup) avant que la ferme valide.",
+    "properties": {
+     "accepted": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "Refus que le journal donnerait (fige, hors_bornes, jalon, antidate, non_ajustable, type)."
+     },
+     "closing": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "key",
+        "due_date_before",
+        "due_date_after",
+        "critical"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "due_date_before": {
+         "type": "string",
+         "format": "date",
+         "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "due_date_after": {
+         "type": "string",
+         "format": "date",
+         "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "critical": {
+         "type": "boolean"
+        }
+       }
+      }
+     }
+    }
+   },
    "RevokeEffects": {
     "type": "object",
     "required": [
@@ -7620,6 +7821,10 @@
      },
      "reportee": {
       "type": "boolean"
+     },
+     "start_frozen": {
+      "type": "boolean",
+      "description": "Occurrence close avant un deplacement de la date de demarrage : garde son echeance d origine (D-17 P-14) ; pour un soin, le moteur de rappels §2 l ignore."
      },
      "realisation_retiree": {
       "type": "boolean",
@@ -9142,6 +9347,7 @@
   },
   "rule": "non_realisee + rattrapable vrai -> non_realisee_rattrapable (« En retard ») ; non_realisee sinon -> « Pas faite »",
   "console": "statuts du dossier tels quels (a_venir, en_cours, realisee_dans_les_delais, realisee_hors_delais, non_realisee, annulee, sans_objet, reportee)",
+  "param_step": "Pas du + / - d un parametre ajustable = champ `step` du parametre dans le document du parcours (schema parcours, entier >= 1, defaut 1) : integer -> unites ; money -> unite mineure de la devise (500 XAF = 500) ; decimal -> milliemes (0,1 = 100). Informatif : seules les bornes min/max font foi (ENGINES.md §9.4).",
   "validator_without_consent": "Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)"
  },
  "x-labels": {
@@ -9160,7 +9366,8 @@
  },
  "x-baseline": {
   "rule": "La situation de depart d une speculation est le formulaire `form` applies_to: farm_baseline du pack filiere de cette speculation (moteur de formulaires) : questions, types, bornes et indicateurs relies sont du CONTENU DE PACK, jamais du contrat (aucune espece ici). Chaque question accepte « Je ne sais pas » : champ absent, jamais 0. BaselineDto.attributes est valide par ce formulaire.",
-  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours)."
+  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours).",
+  "margin": "Q-PARC-MP06-03 (architecte) : la marge n est PAS un objet kpi de pack (aucune expression de pack ne voit ventes et depenses). Un champ money du formulaire farm_baseline se rattache a la marge par la propriete `baseline: \"marge_par_sujet\"` (valeur reservee, sans champ `kpi`) ; le \"maintenant\" est la marge REALISEE par sujet, calcul generique du serveur (DI-PARC-02) : (ventes - depenses affectees au lot) / effectif initial, en unite mineure de la devise de la ferme, sur les cycles clos ; aucune espece dans ce calcul."
  },
  "x-changelog": [
   {

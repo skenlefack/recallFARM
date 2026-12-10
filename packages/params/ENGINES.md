@@ -974,7 +974,7 @@ etat precedent ; `milestone` -> date precedente ou jalon efface. Le retour d'une
 | type | champs | refus (dans cet ordre) |
 |---|---|---|
 | `param` | `code`, `value` | `inconnu`, `verrouille_structure` ou `non_ajustable`, `type`, `devise`, `hors_bornes` |
-| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`) ; `type` (`date` ou `at` illisible) ; `antidate` ; `fige` si l'instant d'effet `>= first_realisation_at` (D-17 P-12) **ou** si la date d'effet est posterieure a la premiere fin de fenetre **effective** des occurrences du calendrier en vigueur (une fenetre est deja close : B3, revue du moteur B1) ; `hors_bornes` (`date` hors de `[origine - max_days_before, origine + max_days_after]`) ; `jalon` (un jalon deja saisi sortirait de son `max_shift_days`, point 12) |
+| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`) ; `type` (`date` ou `at` illisible) ; `antidate` ; `fige` si l'instant d'effet `>= first_realisation_at` (D-17 P-12 ; **depuis D-17 P-14, plus jamais par la seule fermeture d'une fenetre**) ; `hors_bornes` (`date` hors de `[origine - max_days_before, origine + max_days_after]`) ; `jalon` (un jalon deja saisi sortirait de son `max_shift_days`, point 12) |
 | `task_window` | `task`, `before_days`, `after_days`, `at` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type` (dont `at` illisible), `antidate`, `hors_bornes` (personnelle : 0..30). Accepte : evenement `{ date: date d'effet, window }` ajoute a `window_events[task]` |
 | `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
 | `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
@@ -983,13 +983,20 @@ etat precedent ; `milestone` -> date precedente ou jalon efface. Le retour d'une
 | `revert` | `target`, `at` | `id_invalide`, `revert_invalide`, puis les refus de l'inverse |
 | autre | | `type_inconnu` |
 
-Premiere fin de fenetre effective (revue du moteur B1, remplace le calcul « fenetre en vigueur, jalons non comptes »,
-qui laissait elargir une fenetre deja close puis deplacer le demarrage) : minimum des `window_end` des occurrences que
-`generateTasks` produirait avec l'etat courant du journal, c'est-a-dire avec la fenetre de chaque occurrence calculee
-comme au §9.6 regle 3 (fenetre de la source, puis evenements appliques seulement tant que l'occurrence n'est pas close),
-les **jalons** saisis (un jalon qui avance une echeance la ferme plus tot) et les taches personnelles **retirees** (avec
-leurs evenements : un retrait suivi d'un retour arriere ne rouvre pas une occurrence close). Le meme calcul sert la regle
-de Q-PARC-21 si le PO l'adopte (occurrence close ou non a une date).
+**Date de demarrage = suite d'evenements dates (D-17 P-14, Q-PARC-21 decidee par le PO).** Une entree `start_date`
+acceptee (ou l'inverse d'un `revert`) ajoute a `start_events` l'evenement `{ date: date d'effet, day0: date du jour 0 qui
+en resulte, seq: rang dans le journal }` ; `start_origin` = date choisie a l'ouverture. Le deplacement ne s'applique qu'aux
+occurrences dont la fenetre **effective** n'est pas close a sa date d'effet (§9.6 regle 3) : les occurrences deja closes
+gardent echeance et fenetre d'origine (B3, aucune requalification, `start_frozen: true`) ; avancer la date peut fermer
+d'un coup des fenetres encore ouvertes (elles deviennent `non_realisee`) : l'ecran l'annonce avant validation par
+`previewStartDate` (§9.4 bis). Sortie : `start_date` = dernier jour 0 demande (affichage), `start_origin`,
+`start_events`.
+
+### 9.4 bis `previewStartDate(doc, ctx, journal, candidate)`
+`candidate` = `{ date, at, received_at? }`. Rend `{ ok, accepted, reason?, closing }` : refus que le journal donnerait a
+cette entree (`accepted: false`, `reason`), sinon la liste des occurrences ouvertes a la date d'effet qui seraient
+`non_realisee` apres le deplacement (`{ key, due_date_before, due_date_after, critical }`, ordre de la generation).
+Aucun effet. Vecteurs `start_preview`.
 
 Sortie : `{ ok, values (tous les parametres ; money = { amount_minor, currency } dans la devise de la ferme, `null` si le
 parcours ne la prevoit pas), start_date, windows (derniere fenetre par tache, affichage), window_events, milestones,
@@ -1020,9 +1027,12 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
 2. Jours `< start_day` non generes (entree en cours de parcours). Au-dela de 10 000 occurrences : `too_many_occurrences`.
 3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
    prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre : depart = `window` de la source, sinon
-   `{0, 0}` ; puis, dans l'ordre, chaque evenement de `adj.window_events[code]` s'applique **seulement si la fenetre en
-   cours n'est pas close a sa date** (`echeance + after_days >= date`), sinon on s'arrete (B3 : un ajustement ne rouvre
-   jamais une occurrence close) ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
+   `{0, 0}` ; jour 0 de depart = `start_origin - start_day` s'il y a des `start_events`, sinon `day0`. Puis les evenements
+   de fenetre de la source (`adj.window_events[code]`) et de date (`adj.start_events`), tries par date d'effet puis `seq`,
+   s'appliquent un a un **seulement si l'occurrence n'est pas close a leur date** (`echeance + after_days >= date`, avec
+   le jour 0 et la fenetre en cours) ; a la premiere occurrence close, on s'arrete (B3 et D-17 P-14 : rien ne rouvre ni
+   ne deplace une occurrence close ; `start_frozen: true` si un deplacement de date ne s'est pas applique). Le decalage
+   des jalons se calcule avec le jour 0 de l'occurrence ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
 4. Tri par echeance puis par **rang de generation** (position dans l'ordre de l'etape 1), departage ecrit explicitement
    dans le comparateur : ne jamais compter sur un tri stable (`List.sort` du Dart ne l'est pas au-dela de 32 elements ;
    revue v2 B5, vecteur de 60 occurrences a echeances egales).
@@ -1080,7 +1090,9 @@ rendues a part, intactes, dans `orphan_entries` (revue du moteur S6). Le serveur
 Objet `{ kind: vaccination_protocol, code: parcours.<code>, species, production_type?, reference: start_date, mandatory:
 false, steps: [{ code, disease, offset_days, route?, withdrawal_*_days? }] }` passe au moteur de rappels §2 avec le sujet
 `{ start_date: day0 }` (regles 1 a 8 inchangees). `diseases` (codes de la pile, ou `null` = pas de controle) : etape
-d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`.
+d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`. Troisieme argument `closed_steps` (D-17
+P-14) : codes des etapes dont l'occurrence porte `start_frozen` (close avant un deplacement de la date) : ecartees
+(`reason: close`), pour que le moteur de rappels, qui ne connait qu'une date de reference, ne les deplace pas.
 
 ### 9.8 `taskReminders(occurrences, policy, today, closed_on?)`
 Pour les occurrences dont `reminder` vaut `app` ou `externe`, dont le statut est `a_venir`, `en_cours`, `reportee` ou
