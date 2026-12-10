@@ -4816,6 +4816,139 @@
     }
    }
   },
+  "/v1/organisations/{orgId}/parcours-execution": {
+   "get": {
+    "operationId": "Execution_org",
+    "summary": "Execution agregee des parcours pour la Structure (taux et medianes, k >= 5 proprietaires consentants)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "orgId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "period",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
+      }
+     },
+     {
+      "name": "speculation",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9_]{1,50}$"
+      }
+     }
+    ],
+    "x-roles": [
+     "admin",
+     "veterinaire"
+    ],
+    "x-scope": "membre actif de l organisation ; consentement partage_organisation lu a chaque calcul (SEC-PARC-32)",
+    "x-rules": [
+     "instantane nocturne parcours_execution_stats (DI-PARC-02), periodes et filtres fixes ; aucune ligne par ferme ; aucune somme absolue (x-impact.org_no_sums) ; refus de mesure exclu"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrgExecutionView"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
   "/v1/organisations/{orgId}/parcours-impact": {
    "get": {
     "operationId": "Impact_org",
@@ -8516,10 +8649,9 @@
       "pattern": "^[a-z0-9_]{1,50}$"
      },
      "parcours": {
-      "type": [
-       "string",
-       "null"
-      ]
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$",
+      "description": "Toujours renseigne : seules les lignes de classe sont servies, jamais les lignes englobantes (observance_class nulle) que DI-PARC-02 garde pour la suppression complementaire (x-impact.org_rollups, Q-PARC-DI02-06)."
      },
      "parcours_label": {
       "type": [
@@ -8661,6 +8793,384 @@
      }
     ],
     "description": "Point 14 et revue DI-PARC-02 : masquee -> aucune valeur ; publiee -> au moins 5 proprietaires ; aucune somme absolue (total, by_status, critical_missed, grave, adjusted), seulement des taux arrondis et des medianes robustes."
+   },
+   "ExecutionStats": {
+    "type": "object",
+    "required": [
+     "on_time_bp",
+     "on_time_contributors",
+     "late_mean_tenths",
+     "late_contributors",
+     "share_contributors",
+     "critical_missed_bp",
+     "grave_bp",
+     "adjusted_bp",
+     "by_status_bp"
+    ],
+    "additionalProperties": false,
+    "description": "Execution vue par une Structure (DI-PARC-02, parcours_execution_stats.stats) : taux au pas de 500 bp et mediane robuste, chacun avec ses proprietaires distincts >= 5 ; AUCUNE somme absolue (x-impact.org_no_sums). Nul sous 5 proprietaires.",
+    "properties": {
+     "on_time_bp": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Taux poole dans les delais (x-impact.org_rate) : 10000 * somme(dans les delais) / somme(comptees), sur les proprietaires qui ont des occurrences comptees."
+     },
+     "on_time_contributors": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "late_mean_tenths": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Mediane robuste (x-impact.org_median) des retards moyens des proprietaires, en dixiemes de jour."
+     },
+     "late_contributors": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "share_contributors": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Proprietaires distincts derriere critical_missed_bp, adjusted_bp et by_status_bp."
+     },
+     "critical_missed_bp": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Part des proprietaires ayant au moins une tache critique non faite."
+     },
+     "grave_bp": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Part des proprietaires ayant au moins un retard grave ; base propre : proprietaires dont la politique de suivi est valide (>= 5), sinon null."
+     },
+     "grave_contributors": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Base de grave_bp. FACULTATIF tant que DI-PARC-02 ne le rend pas (Q-PARC-DI02-07) ; requis a terme."
+     },
+     "adjusted_bp": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Part des occurrences ajustees par les fermes."
+     },
+     "by_status_bp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "a_venir": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "en_cours": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "reportee": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "realisee_dans_les_delais": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "realisee_hors_delais": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "non_realisee": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "annulee": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       "sans_objet": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       }
+      },
+      "description": "Part de chaque statut parmi les occurrences ; objet VIDE quand share_contributors est nul."
+     }
+    },
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "share_contributors": {
+         "type": "null"
+        }
+       },
+       "required": [
+        "share_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "critical_missed_bp": {
+         "type": "null"
+        },
+        "adjusted_bp": {
+         "type": "null"
+        },
+        "by_status_bp": {
+         "maxProperties": 0
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "on_time_contributors": {
+         "type": "null"
+        }
+       },
+       "required": [
+        "on_time_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "on_time_bp": {
+         "type": "null"
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "late_contributors": {
+         "type": "null"
+        }
+       },
+       "required": [
+        "late_contributors"
+       ]
+      },
+      "then": {
+       "properties": {
+        "late_mean_tenths": {
+         "type": "null"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "OrgExecutionRow": {
+    "type": "object",
+    "required": [
+     "period",
+     "speculation",
+     "parcours",
+     "masked",
+     "contributors",
+     "stats"
+    ],
+    "additionalProperties": false,
+    "description": "Ligne de parcours_execution_stats : par speculation (parcours null) et par parcours, sans classe d observance. Les deux niveaux sont servis : la suppression complementaire iterative de DI-PARC-02 masque un 2e enfant quand un seul l est, et aucune valeur absolue ne permet de deduire un enfant masque (x-impact.org_rollups).",
+    "properties": {
+     "period": {
+      "type": "string",
+      "pattern": "^\\d{4}-(Q[1-4]|S[12])$"
+     },
+     "speculation": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,50}$"
+     },
+     "parcours": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "parcours_label": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "maxLength": 200,
+      "description": "Libelle resolu (x-labels) ; null si masquee ou ligne de speculation."
+     },
+     "masked": {
+      "type": "boolean"
+     },
+     "contributors": {
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 5
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Proprietaires distincts (x-impact.org_k)."
+     },
+     "stats": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/ExecutionStats"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "masked": {
+         "const": true
+        }
+       },
+       "required": [
+        "masked"
+       ]
+      },
+      "then": {
+       "properties": {
+        "contributors": {
+         "type": "null"
+        },
+        "stats": {
+         "type": "null"
+        },
+        "parcours_label": {
+         "type": "null"
+        }
+       }
+      },
+      "else": {
+       "properties": {
+        "contributors": {
+         "type": "integer",
+         "minimum": 5
+        },
+        "stats": {
+         "$ref": "#/components/schemas/ExecutionStats"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "OrgExecutionView": {
+    "type": "object",
+    "required": [
+     "organisation_id",
+     "k_min",
+     "generated_at",
+     "rows"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "organisation_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "k_min": {
+      "const": 5
+     },
+     "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$"
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/OrgExecutionRow"
+      }
+     }
+    }
    },
    "OrgImpactView": {
     "type": "object",
@@ -9427,7 +9937,9 @@
   "org_no_sums": "Aucune vue de Structure ne rend de somme ou de compte absolu d objets (total, by_status, critical_missed, grave, adjusted, nombre de lots, de taches, de sujets) ; ExecutionReport n est servi qu a la ferme et a ses agents ou veterinaire. Seuls sont rendus des taux en points de base arrondis au pas de 500 et des medianes robustes, chacun avec son nombre de contributeurs (proprietaires distincts) >= 5, et le nombre de proprietaires de la cellule >= 5.",
   "org_rate": "Taux = 10000 * numerateur / denominateur, arrondi au multiple de 500 le plus proche (a egale distance : vers le haut) ; publie seulement si numerateur et denominateur proviennent d au moins 5 proprietaires distincts.",
   "org_median": "Mediane robuste = moyenne des 3 valeurs centrales : valeurs (une par proprietaire : moyenne de ses fermes, n >= 5) triees par ordre croissant, indices 0-bases i0 = floor((n - 3) / 2), i0 + 1, i0 + 2 ; moyenne arrondie a l entier le plus proche (a egale distance : loin de zero) pour un montant mineur, a 1 decimale pour un nombre. Exemples : [1,2,3,4,100] -> 3 ; [1,2,3,4,5,6] -> 3 ; montants [100,200,250,300,10000] mineurs -> 250.",
-  "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires ; une suppression complementaire masque une 2e classe quand une seule est masquee et qu une cellule englobante (parcours null) publie ses contributeurs, ce qui permettrait de la deduire."
+  "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires ; une suppression complementaire (iterative, DI-PARC-02) masque une 2e classe quand une seule est masquee.",
+  "org_rollups": "Q-PARC-DI02-06 (architecte, 2026-12-10). Apport (OrgImpactCell) : les lignes englobantes (observance_class nulle, par parcours et par speculation) restent en base pour la suppression complementaire mais ne sont JAMAIS servies a une Structure : avec leur nombre de proprietaires et ceux des classes publiees, elles donneraient l effectif d une classe masquee, et leurs medianes croisees avec celles des classes approcheraient ses valeurs. Seules les 3 lignes de classe sont servies. Execution (OrgExecutionRow, sans classes) : lignes par speculation et par parcours servies, sous suppression complementaire iterative ; uniquement des taux arrondis et des medianes.",
+  "org_observance_thresholds": "Classe d un proprietaire selon SON taux dans les delais (on_time_bp sur ses occurrences comptees) : faible < 5000 bp ; moyenne de 5000 a 7999 ; forte >= 8000 (50 % / 80 %, arbitrage delegue par le PO, architecte 2026-12-10, D-17 P-10). Proprietaire sans occurrence comptee : dans aucune classe. Les seuils sont ceux de DI-PARC-02 (OBSERVANCE_MEDIUM_FROM_BP, OBSERVANCE_HIGH_FROM_BP) ; les changer exige une nouvelle decision."
  },
  "x-signature": {
   "envelope": "SignedParcoursEnvelope",

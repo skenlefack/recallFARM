@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 39 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 40 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 39);
+  assert.equal(OPS.length, 40);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -150,7 +150,7 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
-  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, observance_class: 'moyenne', ...c }] });
+  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'poulet_chair_45j', observance_class: 'moyenne', ...c }] });
   assert.deepEqual(V.errors(cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
   assert.ok(V.errors(cell({ masked: false, contributors: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
   // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
@@ -351,6 +351,7 @@ test('revue DI-PARC-02 : aucune somme absolue dans les vues de Structure ; taux 
   };
   walk(C.OrgImpactView, 'OrgImpactView');
   walk(C.OrgAdjustmentsView.properties.aggregate, 'OrgAdjustmentsView.aggregate');
+  walk(C.OrgExecutionView, 'OrgExecutionView');
   const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
   const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', observance_class: 'forte', masked: false, contributors: 9, indicators: [], ...c }] });
   assert.deepEqual(V.errors(cell({ on_time_bp: 8500, on_time_contributors: 9 }), S('OrgImpactView')), []);
@@ -384,4 +385,33 @@ test('revue DI-PARC-02 : aucune somme absolue dans les vues de Structure ; taux 
   assert.equal(rate(3, 8), 4000);
   assert.match(X.org_rate, /multiple de 500/);
   assert.match(F.paths['/v1/organisations/{orgId}/parcours-impact'].get['x-rules'].join(' '), /me-analytics-opt-out/);
+});
+
+test('Q-PARC-DI02-06 : execution de Structure alignee sur DI-PARC-02, lignes englobantes non servies, seuils 50 / 80 %', () => {
+  const C = F.components.schemas;
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  assert.deepEqual(C.ExecutionStats.required, ['on_time_bp', 'on_time_contributors', 'late_mean_tenths', 'late_contributors', 'share_contributors', 'critical_missed_bp', 'grave_bp', 'adjusted_bp', 'by_status_bp']);
+  const stats = { on_time_bp: 7500, on_time_contributors: 8, late_mean_tenths: 23, late_contributors: 6, share_contributors: 8, critical_missed_bp: 1000, grave_bp: 500, adjusted_bp: 2000, by_status_bp: { realisee_dans_les_delais: 7500, realisee_hors_delais: 1500, non_realisee: 1000 } };
+  const view = (r) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', rows: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: false, contributors: 8, stats, ...r }] });
+  assert.deepEqual(V.errors(view({}), S('OrgExecutionView')), []);
+  assert.deepEqual(V.errors(view({ parcours: 'poulet_chair_45j', parcours_label: 'Poulet' }), S('OrgExecutionView')), [], 'ligne de parcours servie');
+  assert.deepEqual(V.errors(view({ masked: true, contributors: null, stats: null }), S('OrgExecutionView')), []);
+  assert.ok(V.errors(view({ masked: true, contributors: null }), S('OrgExecutionView')).length > 0, 'masquee avec statistiques refusee');
+  assert.ok(V.errors(view({ contributors: 4 }), S('OrgExecutionView')).length > 0, '4 proprietaires refuse');
+  assert.ok(V.errors(view({ stats: { ...stats, adjusted_bp: 2100 } }), S('OrgExecutionView')).length > 0, 'taux hors pas de 500 refuse');
+  assert.ok(V.errors(view({ stats: { ...stats, by_status_bp: { realisee_dans_les_delais: 7400 } } }), S('OrgExecutionView')).length > 0, 'part de statut hors pas refusee');
+  assert.ok(V.errors(view({ stats: { ...stats, total: 40 } }), S('OrgExecutionView')).length > 0, 'somme absolue refusee');
+  assert.ok(V.errors(view({ stats: { ...stats, share_contributors: null } }), S('OrgExecutionView')).length > 0, 'parts sans base refusees');
+  assert.deepEqual(V.errors(view({ stats: { ...stats, share_contributors: null, critical_missed_bp: null, adjusted_bp: null, by_status_bp: {} } }), S('OrgExecutionView')), []);
+  assert.ok(V.errors(view({ stats: { ...stats, late_contributors: null } }), S('OrgExecutionView')).length > 0, 'mediane sans contributeurs refusee');
+  assert.ok(V.errors(view({ stats: { ...stats, on_time_contributors: 4 } }), S('OrgExecutionView')).length > 0, 'taux de 4 proprietaires refuse');
+  assert.ok(F.paths['/v1/organisations/{orgId}/parcours-execution'].get, 'route d execution de Structure');
+  // Lignes englobantes : jamais servies dans l apport.
+  const cell = { period: '2026-Q4', speculation: 'volaille', parcours: null, observance_class: 'forte', masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null };
+  assert.ok(V.errors({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [cell] }, S('OrgImpactView')).length > 0, 'cellule sans parcours refusee');
+  assert.ok(V.errors({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ ...cell, parcours: 'p', observance_class: null }] }, S('OrgImpactView')).length > 0, 'ligne englobante (classe nulle) refusee');
+  assert.match(F['x-impact'].org_rollups, /JAMAIS servies/);
+  const T = F['x-impact'].org_observance_thresholds;
+  assert.match(T, /faible < 5000 bp ; moyenne de 5000 a 7999 ; forte >= 8000/);
+  assert.match(T, /arbitrage delegue/);
 });
