@@ -61,6 +61,11 @@
   aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
   (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
   closed_steps)` ecarte les etapes closes (`close`).
+### Modifie (revue J1 et complements, spec feat/P2-parcours-contrats-v2 489aa98d a d86ab81f)
+- Un jalon est un evenement date (`at` obligatoire, refus `type`, `antidate`, `date_future`, `milestone_events`) applique
+  seulement aux occurrences ouvertes a sa date d'effet ; decalage calcule avec le jour 0 de l'occurrence et ses seuls
+  jalons appliques ; boucle d'evenements par tache a trois types (date de demarrage, jalon, fenetre a rang egal).
+  `firstRealisationAt` = min(at, received_at) ; `previewStartDate` accepte le candidat `{ revert: id }` ; corpus de 601 cas.
 ### Modifie (`day_param_offset`, main 7c0a03f0)
 - Jour d'une tache ou d'une etape sanitaire = valeur d'un parametre ajustable + `day_param_offset` (une etape porte soit
   `offset_days`, soit `day_param` + ecart) ; codes `step_day_param_invalid` et `task_day_param_invalid` etendu ; la
