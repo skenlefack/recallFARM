@@ -855,3 +855,200 @@ affichée. À mesurer sur l'appareil de référence du pilote (MS-01 ou QA).
   à 1.3.0 (fixture `packs-published/global.core@1.3.0.json`) : rien à recalculer.
 
 Contre-signature de l'architecte : à demander (requests.md, MP-04).
+
+## 9. Parcours d'elevage (`parcours`, D-17 P-1 a P-12, ADR-023, TS et Dart)
+
+Implementations a ecrire : `apps/api/src/params/engine/parcours.ts` et `apps/mobile/lib/core/params/parcours_engine.dart`,
+fonctions **pures** (sans espece, sans pays, sans E/S, sans horloge : « aujourd'hui » est une entree). Vecteurs :
+`vectors/parcours.json` (version 1 ; groupes `structure`, `phase`, `adjustments`, `generation`, `reminders`, `report`,
+`budget`, `targets`, `alerts`, `resolution`, `degree_days`, `withdrawal`, `anchor`, `health` ; regles de lecture dans son
+champ `note`). Oracle de reference de l'architecte : `tests/contract/parcours/lib/parcours-oracle.mjs` (il fait foi en
+cas de doute sur ce texte ; tout ecart entre les deux est un defaut a signaler). Schema de saisie :
+`schemas/parcours.schema.json` ; politique de suivi : `docs/contracts/schemas/pack-objet-suivi-taches.schema.json`.
+Exemple non servi : `examples/parcours.poulet_chair_45j.json`.
+
+### 9.1 Conventions
+- Dates metier `YYYY-MM-DD` (grammaire stricte d'EXPRESSIONS.md, partie date) dans le fuseau du pays (§6) ; calcul en
+  jours UTC entiers ; jamais `Date.parse` ni `DateTime.parse`. Instants `YYYY-MM-DDTHH:MM:SS[.fff]Z` (UTC seulement),
+  compares apres normalisation a la milliseconde.
+- Jour du parcours `d` : entier de `-lead_days` a `duration_days - 1` ; jour 0 = entree du sujet. Inscription
+  (`enrollment`) : `{ start_date, start_day }` (`start_day` defaut 0, de `-lead_days` a `duration_days - 1`) ; date du
+  jour 0 `day0 = start_date - start_day`.
+- « Valide » = `parcoursErrors(doc)` vide ; toute fonction qui recoit un document invalide rend `invalid_parcours`.
+- Arrondi « demi vers le haut » d'un rationnel positif `n/d` en entiers exacts (`q = n div d`, `r = n - q*d`, `+1` si
+  `2r >= d`) ; pour un negatif, signe applique au resultat de la valeur absolue (demi loin de zero).
+- Un `decimal` a au plus 3 decimales (`|v*1000 - round(v*1000)| < 1e-6`) ; un pourcentage de pertes au plus 2.
+
+### 9.2 `parcoursErrors(doc)` -> `[{ path, code }]`
+Ordre de controle : `not_object` (seul) ; `duration_invalid` ; `lead_days_invalid` ; phases (`phases_invalid` : pas une
+liste, vide ou plus de 60 ; puis par phase `phase_invalid`, `phase_code_invalid`, `phase_duplicate`, `phase_bounds`,
+`phase_gap` (la premiere commence a `-lead_days`, chaque suivante au lendemain de la precedente)) puis `phase_end` (la
+derniere finit a `duration_days - 1`) ; taches (`tasks_invalid` au-dela de 1 000 ; `task_invalid`, `task_code_invalid`,
+`task_code_reserved` (prefixe `f_` reserve a la ferme), `task_duplicate` (codes uniques entre taches ET etapes
+sanitaires), `task_phase_unknown`, `task_schedule` (exactement un de `day`, `day_param`, `every_days` ; `from_day` et
+`to_day` seulement en recurrence), `task_day_invalid`, `task_day_outside_phase`, `task_day_param_invalid` (parametre
+`integer` valide dont `[min, max]` tient dans le parcours, et dans la phase sinon `task_day_outside_phase`),
+`task_every_invalid` (1..365), `task_range_invalid`, `task_window_invalid`, `task_late_limit_invalid`,
+`task_window_adjust_forbidden` (tache critique ou sanitaire), `task_window_adjust_invalid` (fenetre par defaut hors des
+bornes ajustables)) ; etapes sanitaires (`health_steps_invalid` au-dela de 200 ; `step_invalid`, `step_code_invalid`,
+`step_duplicate`, `step_disease_invalid`, `step_offset_invalid`, `step_window_invalid`) ; parametres (`params_invalid`
+au-dela de 50 ; `param_invalid`, `param_code_invalid`, `param_duplicate`, `param_type_invalid`, `param_bounds`,
+`param_values`, `param_money`, `param_adjustable_invalid`, `param_sanitary_adjustable`) ; indicateurs (`kpi_invalid`,
+`kpi_code_invalid`, `kpi_duplicate`, `kpi_ref_invalid`, `kpi_direction_invalid`, `kpi_target_invalid`,
+`kpi_curve_invalid` (au moins 2 points, jours strictement croissants), `kpi_tolerance_invalid`) ; alertes
+(`alert_invalid`, `alert_code_invalid`, `alert_duplicate`, `alert_kpi_unknown` (code d'un indicateur valide du
+parcours), `alert_op_invalid`, `alert_threshold_invalid` (exactement un de `threshold`, `threshold_curve`),
+`alert_severity_invalid`, `alert_phase_unknown`) ; budget (`budget_loss_param_invalid` (parametre `decimal`),
+`line_invalid`, `line_code_invalid`, `line_duplicate`, `line_kind_invalid`, `line_basis_invalid`, `line_loss_missing`
+(base `sujet_final` sans parametre de pertes valide), `line_quantity_invalid`, `line_price_invalid` (parametre
+`money`)) ; jalons (`milestone_invalid`, `milestone_day_invalid` (jours strictement croissants),
+`milestone_shift_invalid`) ; `anchor_invalid` ; `start_adjust_invalid` (`max_days_before` 0..30, `max_days_after` 0..90,
+D-17 P-12). Un element dont le code est invalide n'est pas examine plus loin. Les references a la pile (maladies,
+intrants, objets `kpi`, especes, sources) sont des controles du studio (§9.14), pas du moteur.
+
+### 9.3 `resolveParcours(global, overlay)` -> `{ doc, stamp, rejected, base_incompatible }`
+- Sans surcharge : `doc` = global, `stamp` = `<level>:<code>@<version>`.
+- `overlay.base.code` different, ou `overlay.base.version_range` (`^`, `~`, `=` ou nu, semantique npm sur
+  MAJOR.MINOR.PATCH stricts) non satisfaite par la version globale : `base_incompatible: true`, `doc` = global (la
+  surcharge n'est plus servie, le studio le signale).
+- Sinon : resolution generique §1 au niveau `org` (politiques `override` declarees par le global ; niveau org `libre`
+  par defaut ; listes a `code` en `ajout_seulement` champ par champ ; `kind`, `code`, `version`, `level`, `base`,
+  `override`, `param_locks`, `derived_from` jamais fusionnes ; `i18n` fusionne cle par cle). Rejets
+  `{ property, reason }` (`<prop>` ou `<liste>.<code>.<champ>`).
+- Puis **resserrement sanitaire**, quelles que soient les politiques (SEC-PARC-36) : pour une tache ou une etape du
+  global, `critical` ou `sanitary` vrai ne redevient jamais faux, et la fenetre d'une etape ou d'une tache critique ou
+  sanitaire ne s'elargit pas (valeur du global restauree, rejet `desserrement`).
+- Puis **verrous de la Structure** (`param_locks`, SEC-PARC-41), dans l'ordre, chacun entier ou rien : parametre inconnu
+  -> `inconnu` ; `min` qui baisse, `max` qui monte, `value` hors des bornes (ou hors `values`), `adjustable` autre que
+  `false`, borne sur un `money` ou un `choice` -> `desserrement`. Accepte : bornes resserrees, `value` devient le defaut et
+  fige le parametre, defaut ramene dans les nouvelles bornes, `locked_by_org: true`.
+- `stamp` = `global:<code>@<v>+org:<code>@<v>`, enregistre sur l'inscription du lot (RG-PAR-03).
+
+### 9.4 `applyFarmAdjustments(doc, ctx, journal)` -> etat ajuste
+`ctx` : `{ currency, start_date (date choisie a l'ouverture), start_day?, first_realisation_at?, max_personal_tasks?
+(defaut 20, politique de suivi) }`. Journal : liste ordonnee d'entrees `{ id, type, ..., at? }` (table
+`parcours_adjustments`, ajout seul). Un `revert` valide (cible anterieure existante qui n'est pas un `revert`) annule
+sa cible ; sinon `revert_invalide`. Les autres entrees sont rejouees dans l'ordre, chacune acceptee ou refusee ; un
+refus ne change rien.
+
+| type | champs | refus (dans cet ordre) |
+|---|---|---|
+| `param` | `code`, `value` | `inconnu`, `verrouille_structure` ou `non_ajustable`, `type`, `devise`, `hors_bornes` |
+| `start_date` | `date`, `at` | `non_ajustable` (sans `start_date_adjust`), `type`, `fige` (`at` >= `first_realisation_at`, D-17 P-12), `hors_bornes` |
+| `task_window` | `task`, `before_days`, `after_days` | `inconnu` ou `non_ajustable` (etape, critique, sanitaire, sans `window_adjust`), `type`, `hors_bornes` (personnelle : 0..30) |
+| `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
+| `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
+| `reminder_off`, `reminder_on` | `task` | `inconnu` ou `non_ajustable` (critique, sans rappel, `farm_can_disable: false`) |
+| `milestone` | `code`, `date` | `inconnu`, `type`, `hors_bornes` (ecart a la date prevue > `max_shift_days`) |
+| autre | | `type_inconnu` ; entree sans `id` texte : `id_invalide` (id rendu `#<index>`) |
+
+Sortie : `{ ok, values (tous les parametres ; money = { amount_minor, currency } dans la devise de la ferme, `null` si le
+parcours ne la prevoit pas), start_date, windows, milestones, personal_tasks, reminders_off, accepted (ids, ordre du
+journal), rejected [{ id, reason }], adjusted { params, tasks, start_date } }`. Erreurs : `invalid_parcours`,
+`invalid_currency`, `invalid_date`. Le serveur rejoue le journal **a la reception** avec le document en vigueur (verrous
+de Structure compris, Q-PARC-SEC-13) et la version suivie par le lot (SEC-PARC-27) ; le mobile fait de meme hors ligne
+et ignore une valeur hors bornes deja presente en base locale (SEC-PARC-28).
+
+### 9.5 `phaseOn(doc, enrollment, date)`
+`{ ok, day, day0_date, status: avant | en_cours | termine, phase, phase_index, day_in_phase, days_left_in_phase }` ;
+`avant` si `date < start_date`, `termine` si `day >= duration_days`. Erreurs `invalid_parcours`, `invalid_date`,
+`invalid_start_day`. Limite : les jalons (§9.6) ne deplacent pas la phase du jour.
+
+### 9.6 `generateTasks(doc, enrollment, adj, entries, ctx)` -> occurrences (P-10)
+`enrollment` : `{ start_date (effective : adj.start_date), start_day, closed_on? }` ; `adj` : sortie de §9.4 ; `entries` :
+realisations `{ key, state: fait | annule | reporte, at, done_date?, new_date?, reason?, window_snapshot? { start, end,
+due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspended? }`.
+1. Sources dans l'ordre : taches du parcours, etapes sanitaires (`kind: soin`), taches personnelles (`kind: perso`).
+   Jours : `day` ; `day_param` -> valeur ajustee du parametre ; recurrence de `from_day` (defaut : debut de la phase,
+   sinon `-lead_days`) a `to_day` (defaut : fin de la phase, sinon `duration_days - 1`) par pas de `every_days` ; etape :
+   `offset_days`. **Cle stable** `<code>#<n>` (`n` = rang du jour dans cette liste, calcule avant tout filtre).
+2. Jours `< start_day` non generes (entree en cours de parcours). Au-dela de 10 000 occurrences : `too_many_occurrences`.
+3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
+   prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre = `adj.windows[code]`, sinon `window`,
+   sinon `{0, 0}` : `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
+4. Tri stable par echeance (a egalite : ordre de generation).
+5. Entrees : `key` texte (`cle_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
+   perdue) ; `fait` : `done_date` lisible (`date_invalide`), pas dans le futur (`date_future`), pas avant `start_date`
+   (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
+   `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible, et pour une critique dans sa fenetre
+   (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree valide au plus grand `at` l'emporte (a egalite : la
+   derniere de la liste).
+6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,
+   SEC-PARC-39), sinon fenetre courante ; `ecart_jours` = 0 dans la fenetre, negatif avant, positif apres ;
+   `realisee_dans_les_delais` si 0, sinon `realisee_hors_delais`, puis `non_realisee` + `trop_tard: true` si
+   `ecart_jours > late_limit_days`. `annule` -> `annulee` (+ `reason`). `reporte` -> echeance `new_date`, meme largeur de
+   fenetre, `reportee: true`. Sinon, dans l'ordre : lot clos et fin de fenetre `>= closed_on` -> `sans_objet`
+   (`lot_cloture`) ; version suspendue et soin dont la fenetre n'est pas ouverte -> `sans_objet` (`version_suspendue`) ;
+   avant l'ouverture -> `a_venir` (`reportee` si reportee) ; dans la fenetre -> `en_cours` ; apres -> `non_realisee`.
+7. Occurrence : `{ key, code, n, kind, day, due_date, window_start, window_end, phase, critical (etape : vrai sauf
+   `critical: false`), category (etape : `sante`), reminder (aucun | app | externe | protocole ; critique sans rappel
+   declare : app ; jamais coupe pour une critique), ajuste, status, reason?, done_date?, ecart_jours?, trop_tard?,
+   reportee? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
+   `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
+
+Idempotence : memes entrees, meme sortie (aucun identifiant aleatoire ; le serveur stocke les realisations par cle).
+
+### 9.7 `healthProtocol(doc, diseases)`
+Objet `{ kind: vaccination_protocol, code: parcours.<code>, species, production_type?, reference: start_date, mandatory:
+false, steps: [{ code, disease, offset_days, route?, withdrawal_*_days? }] }` passe au moteur de rappels §2 avec le sujet
+`{ start_date: day0 }` (regles 1 a 8 inchangees). `diseases` (codes de la pile, ou `null` = pas de controle) : etape
+d'une maladie inconnue ecartee, `ignored [{ step, reason: maladie_inconnue }]`.
+
+### 9.8 `taskReminders(occurrences, policy, today)`
+Pour les occurrences dont `reminder` vaut `app` ou `externe` et dont le statut est `a_venir`, `en_cours`, `reportee` ou
+`non_realisee` (les soins gardent les rappels de §2) : moments `ouverture` (debut de fenetre - `before_open_days`),
+`fermeture` (fin de fenetre, si `at_close` et fenetre de plus d'un jour), `retard` (fin + `after_close_days` si > 0),
+`escalade` (fin + `escalation.after_close_days`, critique seulement si `critical_only`, classe `externe`) ; `retard` et
+`escalade` comptent dans `max_relances_per_task`. Seules les dates d'envoi dans `[today, today + 7]` sont rendues (une par
+date et par cle), triees par date, rang d'occurrence, moment. Canaux : `notificationPlan` (§2 regle 6) du
+`reminder_plan` de la politique ; quotas, heures calmes et consentements appliques par l'ordonnanceur (SEC-PARC-42).
+
+### 9.9 `executionReport(occurrences, policy)`
+`{ total, by_status (les 8 statuts, zeros compris), on_time_bp, late_mean_tenths, critical_missed, grave, adjusted,
+by_phase, by_category }` ; `on_time_bp` = arrondi(10000 x dans_les_delais / (dans + hors + non_realisee)), `null` si le
+denominateur est nul ; `late_mean_tenths` = arrondi(10 x somme des ecarts positifs / nombre), `null` sans retard ;
+`grave` = non realisees + hors delais d'au moins `grave_delay_days` ; groupes tries par code (phase nulle : `_`).
+
+### 9.10 `budget(doc, values, count, currency)`
+Pertes : `final = count - arrondi(count x round(pertes x 100) / 10000)`. Ligne : `q_milli = round(q x 1000)`, base
+(`sujet_initial` = count, `sujet_final` = final, `lot` = 1), montant = arrondi(q_milli x base x prix / 1000) ; chaque
+produit controle **avant** multiplication (`b > floor((2^53 - 1) / a)` -> `overflow`). Prix absent ou d'une autre
+devise : ligne `amount_minor: null`, code dans `missing`, totaux `null`. Sortie `{ currency, count, final_count, lines,
+missing, cost_minor, revenue_minor, margin_minor, margin_per_subject_minor }`. Erreurs `invalid_count` (1..10 000 000),
+`invalid_loss`, `invalid_quantity`, `overflow`.
+
+### 9.11 Cibles et alertes
+`targetOn(kpi, day)` : courbe interpolee lineairement (bornee aux extremites), sinon `target`. `compare(direction, tol,
+target, actual)` : marge = `|target| x tol / 100` ; `max` : atteint si `actual <= target`, proche si `<= target + marge`,
+sinon ecart ; `min` symetrique ; `delta = actual - target` ; valeur nulle -> `inconnu`. `evolution(direction, tol, before,
+now)` : amelioration, stable ou degradation avec la marge `|before| x tol / 100`. `kpiGaps(doc, day, actuals, closed)` :
+un ecart par indicateur, `provisional` = `kpi.provisional` et lot non clos. `alertsOn(doc, phase, values, day)` : alertes
+sans `phases` ou de la phase courante (nulle hors parcours), seuil fixe ou `threshold_curve` au jour, comparaison stricte
+de `op` ; sortie `{ code, kpi, value, threshold, severity, propose?, blocks? }`.
+
+### 9.12 `degreeDaysEnd(start, required_dd, temps, reference_c)`
+Premiere date `D > start` ou la somme des temperatures journalieres (en dixiemes de degre) de `start + 1` a `D` atteint
+`required_dd` ; jour sans releve ou releve hors `]0, 50[` : `reference_c` (compte dans `estimated_days`). 3 650 jours au
+plus (`too_long`). Erreurs `invalid_date`, `invalid_required`, `invalid_reference`.
+
+### 9.13 `startFromTarget(doc, target)` et `withdrawalUntil(act, product_days, floor_days)`
+Ancre `cible` : jour 0 = `target - anchor.target_day` (`not_anchored` sinon). Delai d'attente = acte + max(notice du
+produit, plancher du parcours) ; aucun des deux : `null` ; la vente reste bloquee jusqu'a cette date (RG-VEN-02).
+
+### 9.14 Controles du studio (TS seulement, `apps/api/src/studio/parcours-validation.ts`)
+Erreurs bloquantes en plus de §9.2 (sur le document **resolu** dans chaque pile controlee) : schema de saisie ; maladie,
+intrant, objet `kpi`, `species_profile`, `production_type`, `checklist` absents de la pile ; source citee inconnue ;
+valeur sanitaire sans source (SEC-PARC-22) ; parcours global sans politiques explicites sur `phases`, `tasks`,
+`health_steps`, `biosecurity`, `params` ; protocole de rage du pays retire ou espace dans un parcours de l'espece qui le
+porte ; antimicrobien classe critique par le pack pays en usage preventif ; marque `a_valider` (validation et
+publication) ; limites SEC-PARC-20 (256 Kio canoniques, profondeur 8, textes de 2 000 caracteres, cles `__proto__`,
+`constructor`, `prototype`). Avertissements : etape sanitaire dont la maladie est deja couverte par un protocole national
+applicable ; surcharge dont la base n'est plus servie ; texte qui ressemble a un telephone ou a un e-mail (SEC-PARC-17).
+
+### 9.15 Codes d'erreur et limites
+Erreurs de fonction : `invalid_parcours`, `invalid_date`, `invalid_start_day`, `invalid_currency`, `invalid_count`,
+`invalid_loss`, `invalid_quantity`, `overflow`, `too_many_occurrences`, `not_anchored`, `invalid_required`,
+`invalid_reference`, `too_long`, `invalid_days`. Limites : 60 phases, 1 000 taches, 200 etapes, 50 parametres, 50
+indicateurs, 50 alertes, 100 lignes de budget, 20 jalons, 3 650 jours (+ 90 de preparation), 10 000 occurrences par
+generation, fenetre d'envoi des rappels de 7 jours. Budget a mesurer par moteurs-parametrage sur l'appareil de reference
+(cible : generation d'un lot de 365 jours a 20 taches en moins de 50 ms en Dart AOT).
