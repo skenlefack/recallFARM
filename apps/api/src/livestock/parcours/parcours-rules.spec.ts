@@ -1,4 +1,5 @@
 import { generateTasks, ParcoursDoc, taskLogId } from '../../params/engine/parcours';
+import { CloseDto, dtoErrors, TasksQuery } from './parcours.dto';
 import { zetaAnchored, zetaDogPath, zetaOverlay, zetaPath } from './parcours.fixtures';
 import {
   adjustmentPayload,
@@ -376,5 +377,15 @@ describe('mandatory diseases (P-12)', () => {
         { mandatory: true },
       ]),
     ).toEqual(['mal_a', 'mal_b']);
+  });
+});
+
+describe('DTO dates (no 500 on an impossible date)', () => {
+  it('month 13, 30 February and a non string are 422 messages, never an exception', () => {
+    expect(dtoErrors(TasksQuery, { from: '2026-13-01' })).toEqual({ from: 'date attendue (AAAA-MM-JJ)' });
+    expect(dtoErrors(TasksQuery, { to: '2026-02-30' })).toEqual({ to: 'date attendue (AAAA-MM-JJ)' });
+    expect(dtoErrors(CloseDto, { closed_on: 20261201, reason: 'meteo' })).toHaveProperty('closed_on');
+    expect(dtoErrors(TasksQuery, 'x')).toEqual({ '': 'objet attendu' });
+    expect(dtoErrors(TasksQuery, { from: '2026-12-01', extra: 1 }, ['extra'])).toEqual({});
   });
 });

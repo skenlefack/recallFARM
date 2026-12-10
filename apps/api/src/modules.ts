@@ -49,6 +49,7 @@ import { JournalController } from './journal/journal.controller';
 import { JournalService } from './journal/journal.service';
 import { LivestockController } from './livestock/livestock.controller';
 import { LivestockService } from './livestock/livestock.service';
+import { ParcoursFarmModule } from './livestock/parcours/parcours.module';
 import { MiscController } from './misc/misc.controller';
 import { InboundController } from './notifications/inbound.controller';
 import { MessagingService } from './notifications/messaging.service';
@@ -266,8 +267,10 @@ export class GenealogyModule {}
 @Module({ imports: [HealthModule], providers: [StudioService], controllers: [StudioController] })
 export class StudioModule {}
 
-@Module({ imports: [FarmsModule, LivestockModule, JournalModule, HealthModule, StockSalesModule], providers: [SyncService], controllers: [SyncController] })
+@Module({ imports: [FarmsModule, LivestockModule, JournalModule, HealthModule, StockSalesModule, ParcoursFarmModule], providers: [SyncService], controllers: [SyncController] })
 export class SyncModule {}
+
+export { ParcoursFarmModule };
 
 @Module({ controllers: [ImportsExportsController] })
 export class ImportsExportsModule {}
