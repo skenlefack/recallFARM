@@ -29,8 +29,8 @@ function generate(spec) {
 const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
-  assert.equal(V.version, 1);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health'];
+  assert.equal(V.version, 2);
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -152,4 +152,19 @@ test('l oracle detecte une mutation : un vecteur modifie fait echouer la compara
   c.expected.rejected = [];
   const r = O.applyFarmAdjustments(docOf(c.doc), c.ctx, c.journal);
   assert.throws(() => subset(r, c.expected, c.name));
+});
+
+test('B4 : identifiant deterministe des lignes parcours_task_logs (UUID v5, verifie sur l exemple de la RFC 4122)', () => {
+  const F = readJson('docs/contracts/parcours.openapi.json');
+  assert.equal(F['x-task-log'].namespace, O.TASK_LOG_NAMESPACE);
+  for (const c of V.task_log_id) {
+    const got = c.namespace ? O.uuidV5(c.namespace, c.name_input) : O.taskLogId(c.enrollment_id, c.log_date);
+    assert.equal(got, c.expected, c.name);
+  }
+});
+
+test('B4 : l entree valide la plus recente decide, independamment de l ordre des lignes', () => {
+  const a = generate(V.generation.find((c) => c.name.includes('ordre des lignes 1')));
+  const b = generate(V.generation.find((c) => c.name.includes('ordre des lignes 2')));
+  assert.deepEqual(a.occurrences, b.occurrences);
 });

@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "RecallFarm — Parcours d elevage (D-17)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Contrat du programme Parcours : studio (statuts, versions, derivation, diff, simulation, attestations d expert), catalogue et manifeste signes, inscriptions, ajustements journalises, taches generees et realisations, rapport d execution, situation de depart, apport (ferme et Structure agregee k >= 5). Fait foi avant le code (CLAUDE.md, contrat d abord). ADR-023, ENGINES.md §9, modele de menace docs/security/modele-menace-parcours.md (SEC-PARC-01 a 44)."
  },
  "servers": [
@@ -3694,6 +3694,19 @@
        "NOT_FOUND"
       ]
      },
+     "409": {
+      "description": "Meme id d entree, contenu different",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "PARC-ENTREE-CONFLIT"
+      ]
+     },
      "422": {
       "description": "Entree ignoree par le moteur (details.reason)",
       "content": {
@@ -3705,7 +3718,8 @@
       },
       "x-error-codes": [
        "VALIDATION_ERROR",
-       "PARC-REALISATION"
+       "PARC-REALISATION",
+       "PARC-ID-LIGNE"
       ]
      },
      "429": {
@@ -6273,13 +6287,19 @@
    "TaskEntryDto": {
     "type": "object",
     "required": [
+     "id",
      "key",
      "state",
      "at"
     ],
     "additionalProperties": false,
-    "description": "Realisation, annulation ou report d une occurrence (cle stable). Le serveur la range dans parcours_task_logs (log_date = date metier de l action).",
+    "description": "Realisation, annulation ou report d une occurrence (cle stable). Entree IMMUABLE identifiee par `id` (UUID v4 du client) : POST idempotent sur id ; un meme id au contenu different -> 409 PARC-ENTREE-CONFLIT. Le serveur la range dans la ligne parcours_task_logs du jour `log_date` (x-task-log) ; aucune entree n est jamais remplacee ni supprimee : le moteur choisit l entree VALIDE au plus grand `at` (ENGINES.md §9.6 regle 5), donc une saisie invalide posterieure n efface jamais une realisation (B4).",
     "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identifiant de l entree, cree par le client."
+     },
      "key": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,50}#[0-9]{1,5}$"
@@ -6390,6 +6410,55 @@
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
        }
       }
+     }
+    }
+   },
+   "TaskLogRow": {
+    "type": "object",
+    "required": [
+     "id",
+     "farm_id",
+     "enrollment_id",
+     "log_date",
+     "entries",
+     "sync_version"
+    ],
+    "additionalProperties": false,
+    "description": "Ligne synchronisee parcours_task_logs (x-task-log). `id` DETERMINISTE = UUID v5 (espace x-task-log.namespace, nom `<enrollment_id>/<log_date>`) : deux telephones hors ligne le meme jour produisent la meme ligne, fusionnee par union des entrees (jamais de violation d unicite). Le serveur refuse (422 PARC-ID-LIGNE) un id qui n est pas celui-la.",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "farm_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "enrollment_id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "log_date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "entries": {
+      "type": "object",
+      "maxProperties": 2000,
+      "propertyNames": {
+       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "additionalProperties": {
+       "$ref": "#/components/schemas/TaskEntryDto"
+      },
+      "description": "Entrees par id d entree (union a la fusion ; une entree deja presente garde son contenu, un conflit est journalise)."
+     },
+     "sync_version": {
+      "type": "integer"
+     },
+     "client_rev": {
+      "type": "integer"
      }
     }
    },
@@ -7555,6 +7624,13 @@
   },
   "note": "SEC-PARC-01 : refus par defaut ; une cellule absente est un defaut du contrat. platform_admin sans attestation n est jamais expert (C-01). Acteur d une autre Structure : 404 identique a une ressource inexistante."
  },
+ "x-task-log": {
+  "namespace": "6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d",
+  "name": "<enrollment_id en minuscules>/<log_date>",
+  "log_date": "done_date pour une entree fait ; sinon la date metier de at dans le fuseau du pays (serveur : fuseau du pack pays ; mobile : date du jour de l appareil, Q-PAR-SPEC-04). log_date ne sert qu a ranger : une meme occurrence peut avoir des entrees dans plusieurs lignes, le moteur les lit toutes.",
+  "post": "POST task-entries idempotent sur id d entree ; doublon exact (meme id, meme contenu) -> 200 ; meme id, contenu different -> 409 PARC-ENTREE-CONFLIT",
+  "vector": "packages/params/vectors/parcours.json groupe task_log_id"
+ },
  "x-sync": {
   "entities": {
    "parcours_enrollments": {
@@ -7590,10 +7666,11 @@
     ]
    },
    "parcours_task_logs": {
+    "schema": "TaskLogRow",
     "push": true,
     "pull": true,
-    "key": "(enrollment_id, log_date) unique",
-    "merge": "par cle d occurrence dans entries (jsonb), la plus grande at l emporte ; une cle n est jamais supprimee",
+    "key": "id = UUID v5 de (enrollment_id, log_date) (x-task-log) ; UNIQUE (enrollment_id, log_date)",
+    "merge": "union des entrees par id d entree ; une entree n est jamais remplacee ni supprimee ; le moteur lit toutes les entrees de toutes les lignes du lot (B4)",
     "indexes": [
      "(farm_id, sync_version)",
      "UNIQUE (enrollment_id, log_date)"
@@ -7655,7 +7732,9 @@
   "PARC-ANCRE": 422,
   "PARC-PAS-DE-PROPOSITION": 422,
   "PARC-AJUSTEMENT": 422,
-  "PARC-REALISATION": 422
+  "PARC-REALISATION": 422,
+  "PARC-ENTREE-CONFLIT": 409,
+  "PARC-ID-LIGNE": 422
  },
  "x-changelog": [
   {

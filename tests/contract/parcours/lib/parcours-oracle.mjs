@@ -12,6 +12,18 @@ const STATUSES = ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais',
 const REASONS = ['lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', 'meteo', 'deja_fait_ailleurs', 'autre'];
 const MAX_OCCURRENCES = 10000;
 
+// ---- Identifiant deterministe d'une ligne parcours_task_logs (x-task-log du contrat, B4) : UUID v5 RFC 4122 --------------
+import { createHash } from 'node:crypto';
+export const TASK_LOG_NAMESPACE = '6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d';
+export function uuidV5(namespace, name) {
+  const ns = Buffer.from(namespace.replace(/-/g, ''), 'hex');
+  const h = createHash('sha1').update(Buffer.concat([ns, Buffer.from(name, 'utf8')])).digest();
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString('hex');
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+export const taskLogId = (enrollmentId, logDate) => uuidV5(TASK_LOG_NAMESPACE, `${enrollmentId.toLowerCase()}/${logDate}`);
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
 const isInt = (v) => typeof v === 'number' && Number.isInteger(v);
@@ -552,6 +564,7 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
   (Array.isArray(entries) ? entries : []).forEach((en, i) => {
     const ig = (reason) => ignored.push({ index: i, reason });
     if (!isObj(en) || !isStr(en.key)) return ig('cle_invalide');
+    if (!isStr(en.id) || en.id.length === 0) return ig('id_invalide');
     const at = instantKey(en.at); if (at === null) return ig('horodatage_invalide');
     const o = byKey.get(en.key);
     if (!o) { if (!orphans.includes(en.key)) orphans.push(en.key); return; }
@@ -569,7 +582,9 @@ export function generateTasks(doc, enr, adj, entries, ctx) {
       }
     } else return ig('etat_invalide');
     const prev = latest.get(en.key);
-    if (!prev || at >= prev.at) latest.set(en.key, { at, en });
+    // B4 : seule une entree VALIDE compte ; a egalite de at, le plus grand id (ordre des unites de code) : independant
+    // de l'ordre des lignes parcours_task_logs.
+    if (!prev || at > prev.at || (at === prev.at && en.id > prev.en.id)) latest.set(en.key, { at, en });
   });
 
   const out = occ.map((o) => {

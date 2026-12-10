@@ -967,12 +967,14 @@ due }, ... }` ; `ctx` : `{ today, optional_statuses (politique de suivi), suspen
    prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre = `adj.windows[code]`, sinon `window`,
    sinon `{0, 0}` : `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
 4. Tri stable par echeance (a egalite : ordre de generation).
-5. Entrees : `key` texte (`cle_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
+5. Entrees : toutes les entrees de toutes les lignes `parcours_task_logs` du lot, a plat (aucune n est jamais remplacee ni
+   supprimee, contrat `x-task-log`, B4). `key` texte (`cle_invalide`) ; `id` texte non vide (`id_invalide`) ; `at` lisible (`horodatage_invalide`) ; cle inconnue -> `orphans` (jamais
    perdue) ; `fait` : `done_date` lisible (`date_invalide`), pas dans le futur (`date_future`), pas avant `start_date`
    (`avant_demarrage`) ; `annule` et `reporte` : motif de la liste fermee (`motif_requis`) ; `annule` d'une critique ->
    `critique` ; `reporte` : statut actif (`statut_inactif`), `new_date` lisible, et pour une critique dans sa fenetre
-   (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree valide au plus grand `at` l'emporte (a egalite : la
-   derniere de la liste).
+   (`critique`) ; autre etat -> `etat_invalide`. Par cle, l'entree **valide** au plus grand `at` l'emporte ; a egalite de `at`,
+   celle dont l'`id` est le plus grand (ordre des unites de code) : le resultat ne depend pas de l'ordre des lignes ni de
+   la liste. Une entree invalide ne masque jamais une entree valide anterieure.
 6. Statut (liste fermee) : `fait` -> fenetre = `window_snapshot` s'il est lisible (statut fige a la realisation,
    SEC-PARC-39), sinon fenetre courante ; `ecart_jours` = 0 dans la fenetre, negatif avant, positif apres ;
    `realisee_dans_les_delais` si 0, sinon `realisee_hors_delais`, puis `non_realisee` + `trop_tard: true` si

@@ -46,8 +46,10 @@ Synchronisees (champs de §0.1 de 03, `farm_id`, triggers `sync_version`) :
 - `parcours_adjustments` (id, farm_id, enrollment_id, type, payload jsonb, at, received_at, actor_id, device_id, outcome,
   reason, version_hash) — ajout seul (trigger refusant UPDATE/DELETE hors purge), index (enrollment_id, at), (farm_id,
   sync_version).
-- `parcours_task_logs` (id, farm_id, enrollment_id, log_date, entries jsonb) — UNIQUE (enrollment_id, log_date), index
-  (farm_id, sync_version) ; fusion par cle a la synchro.
+- `parcours_task_logs` (id = UUID v5 de (enrollment_id, log_date), farm_id, enrollment_id, log_date, entries jsonb
+  `{id d'entree: entree}`) — UNIQUE (enrollment_id, log_date), index (farm_id, sync_version) ; a la synchro : union des
+  entrees par id, jamais de remplacement ; id de ligne recalcule et verifie par le serveur (422 PARC-ID-LIGNE) ; contrat
+  `x-task-log` (B4).
 - `farm_baselines` (id, farm_id, speculation, production_type, attributes jsonb, period_months, param_version) — index
   (farm_id, speculation) partiel, (farm_id, sync_version).
 Serveur : `parcours` (id, code, level, organisation_id, speculation, subject_type, mode, title, derived_from jsonb ;

@@ -1,4 +1,4 @@
-// D-17 / ADR-023 : contrat docs/contracts/parcours.openapi.json 0.1.0. Structure, securite (SEC-PARC-01, 02, 35), codes
+// D-17 / ADR-023 : contrat docs/contracts/parcours.openapi.json 0.2.0. Structure, securite (SEC-PARC-01, 02, 35), codes
 // d'erreur, machine de statuts (D-17 P-4, SEC-PARC-09 a 14), matrice role x portee, DTO stricts, argent entier, synchro
 // (ordre de dependance, index), coherence avec le schema du parcours, le moteur (statuts de tache) et la politique de suivi.
 import { test } from 'node:test';
@@ -18,9 +18,9 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.1.0, 34 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 34 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
-  assert.equal(F.info.version, '0.1.0');
+  assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
@@ -144,9 +144,9 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors({ id: uuid, type: 'param', at: '2026-03-01T08:00:00Z', code: 'age_vente_j', value: 40 }, S('AdjustmentDto')), []);
   assert.ok(V.errors({ id: uuid, type: 'formule', at: '2026-03-01T08:00:00Z' }, S('AdjustmentDto')).length > 0);
   assert.ok(V.errors({ id: uuid, type: 'task_add', at: '2026-03-01T08:00:00Z', task: { code: 'arroser', label: 'x' } }, S('AdjustmentDto')).length > 0, 'tache personnelle hors prefixe f_');
-  assert.deepEqual(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00Z', done_date: '2026-03-11', value: 412.5, link: { kind: 'weighing', id: uuid }, window_snapshot: { start: '2026-03-10', end: '2026-03-12', due: '2026-03-11' } }, S('TaskEntryDto')), []);
-  assert.ok(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00+01:00', done_date: '2026-03-11' }, S('TaskEntryDto')).length > 0, 'horodatage UTC seulement');
-  assert.ok(V.errors({ key: 'x#0', state: 'annule', at: '2026-03-10T08:00:00Z', reason: 'flemme' }, S('TaskEntryDto')).length > 0, 'motif hors liste fermee');
+  assert.deepEqual(V.errors({ id: uuid, key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00Z', done_date: '2026-03-11', value: 412.5, link: { kind: 'weighing', id: uuid }, window_snapshot: { start: '2026-03-10', end: '2026-03-12', due: '2026-03-11' } }, S('TaskEntryDto')), []);
+  assert.ok(V.errors({ id: uuid, key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00+01:00', done_date: '2026-03-11' }, S('TaskEntryDto')).length > 0, 'horodatage UTC seulement');
+  assert.ok(V.errors({ id: uuid, key: 'x#0', state: 'annule', at: '2026-03-10T08:00:00Z', reason: 'flemme' }, S('TaskEntryDto')).length > 0, 'motif hors liste fermee');
   assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');

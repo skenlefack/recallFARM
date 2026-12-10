@@ -1,6 +1,6 @@
 {
- "version": 1,
- "note": "Moteur parcours (ENGINES.md §9, D-17 P-1 a P-12, ADR-023). Lu par apps/api/src/params/engine/parcours.spec.ts (TS) et apps/mobile/test/engines/parcours_test.dart (Dart) ; rejoue en CI sur l'oracle tests/contract/parcours/lib/parcours-oracle.mjs. Document d'un cas : `doc` = nom de fixture, `patch` = proprietes de premier niveau remplacees (null = retiree). `expected` : egalite profonde sur chaque cle presente ; `occurrences` compare la longueur et chaque objet attendu sur ses seules cles ; `by_key` compare les occurrences nommees sur leurs seules cles.",
+ "version": 2,
+ "note": "Moteur parcours (ENGINES.md §9, D-17 P-1 a P-12, ADR-023). Version 2 (revue des contrats v2) : chaque entree de realisation porte un `id` ; groupe `task_log_id`. Lu par apps/api/src/params/engine/parcours.spec.ts (TS) et apps/mobile/test/engines/parcours_test.dart (Dart) ; rejoue en CI sur l'oracle tests/contract/parcours/lib/parcours-oracle.mjs. Document d'un cas : `doc` = nom de fixture, `patch` = proprietes de premier niveau remplacees (null = retiree). `expected` : egalite profonde sur chaque cle presente ; `occurrences` compare la longueur et chaque objet attendu sur ses seules cles ; `by_key` compare les occurrences nommees sur leurs seules cles.",
  "fixtures": {
   "mini": {
    "kind": "parcours",
@@ -1948,6 +1948,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_rec#0",
      "state": "fait",
      "done_date": "2026-03-04",
@@ -1977,6 +1978,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_rec#0",
      "state": "fait",
      "done_date": "2026-03-06",
@@ -2005,6 +2007,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_rec#0",
      "state": "fait",
      "done_date": "2026-03-07",
@@ -2034,6 +2037,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_j5#0",
      "state": "fait",
      "done_date": "2026-03-04",
@@ -2062,6 +2066,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_crit#0",
      "state": "fait",
      "done_date": "2026-03-04",
@@ -2141,6 +2146,7 @@
    ],
    "entries": [
     {
+     "id": "e1",
      "key": "t_param#0",
      "state": "fait",
      "done_date": "2026-03-08",
@@ -2207,23 +2213,27 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_daily#3",
      "state": "fait",
      "done_date": "2026-03-05",
      "at": "2026-03-04T08:00:00.000Z"
     },
     {
+     "id": "e2",
      "key": "t_crit#0",
      "state": "annule",
      "reason": "meteo",
      "at": "2026-03-04T08:00:00.000Z"
     },
     {
+     "id": "e3",
      "key": "t_j5#0",
      "state": "annule",
      "at": "2026-03-04T08:00:00.000Z"
     },
     {
+     "id": "e4",
      "key": "t_j5#0",
      "state": "reporte",
      "reason": "meteo",
@@ -2231,12 +2241,14 @@
      "at": "2026-03-04T08:00:00.000Z"
     },
     {
+     "id": "e5",
      "key": "t_daily#0",
      "state": "fait",
      "done_date": "2026-03-01",
      "at": "2026-03-01 08:00"
     },
     {
+     "id": "e6",
      "key": "zz#0",
      "state": "fait",
      "done_date": "2026-03-01",
@@ -2292,6 +2304,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_j5#0",
      "state": "reporte",
      "reason": "meteo",
@@ -2328,6 +2341,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_crit#0",
      "state": "reporte",
      "reason": "meteo",
@@ -2365,6 +2379,7 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_j5#0",
      "state": "annule",
      "reason": "lot_vendu",
@@ -2393,12 +2408,14 @@
    "journal": [],
    "entries": [
     {
+     "id": "e1",
      "key": "t_j5#0",
      "state": "fait",
      "done_date": "2026-03-06",
      "at": "2026-03-06T10:00:00Z"
     },
     {
+     "id": "e2",
      "key": "t_j5#0",
      "state": "annule",
      "reason": "meteo",
@@ -2627,6 +2644,151 @@
    }
   },
   {
+   "name": "B4 : une saisie invalide posterieure (annulation d une critique) n efface pas la realisation",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "e1",
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "t_crit#0",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-04T09:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [
+     {
+      "index": 1,
+      "reason": "critique"
+     }
+    ],
+    "by_key": {
+     "t_crit#0": {
+      "status": "realisee_dans_les_delais",
+      "done_date": "2026-03-04"
+     }
+    }
+   }
+  },
+  {
+   "name": "B4 : meme at sur deux telephones, le plus grand id l emporte (ordre des lignes 1)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "b",
+     "key": "t_j5#0",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-06T08:00:00Z"
+    },
+    {
+     "id": "a",
+     "key": "t_j5#0",
+     "state": "fait",
+     "done_date": "2026-03-06",
+     "at": "2026-03-06T08:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-06"
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "status": "annulee"
+     }
+    }
+   }
+  },
+  {
+   "name": "B4 : meme cas, lignes dans l autre ordre (ordre des lignes 2)",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "id": "a",
+     "key": "t_j5#0",
+     "state": "fait",
+     "done_date": "2026-03-06",
+     "at": "2026-03-06T08:00:00Z"
+    },
+    {
+     "id": "b",
+     "key": "t_j5#0",
+     "state": "annule",
+     "reason": "meteo",
+     "at": "2026-03-06T08:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-06"
+   },
+   "expected": {
+    "by_key": {
+     "t_j5#0": {
+      "status": "annulee"
+     }
+    }
+   }
+  },
+  {
+   "name": "B4 : entree sans id ignoree",
+   "doc": "mini",
+   "enrollment": {
+    "start_date": "2026-03-01",
+    "start_day": 0
+   },
+   "journal": [],
+   "entries": [
+    {
+     "key": "t_crit#0",
+     "state": "fait",
+     "done_date": "2026-03-04",
+     "at": "2026-03-04T08:00:00Z"
+    }
+   ],
+   "ctx": {
+    "today": "2026-03-04"
+   },
+   "expected": {
+    "ignored_entries": [
+     {
+      "index": 0,
+      "reason": "id_invalide"
+     }
+    ],
+    "by_key": {
+     "t_crit#0": {
+      "status": "en_cours"
+     }
+    }
+   }
+  },
+  {
    "name": "date du jour illisible",
    "doc": "mini",
    "enrollment": {
@@ -2780,6 +2942,7 @@
     ],
     "entries": [
      {
+      "id": "e1",
       "key": "t_crit#0",
       "state": "fait",
       "done_date": "2026-03-03",
@@ -2804,24 +2967,28 @@
     },
     "entries": [
      {
+      "id": "e1",
       "key": "t_daily#0",
       "state": "fait",
       "done_date": "2026-03-01",
       "at": "2026-03-01T08:00:00.000Z"
      },
      {
+      "id": "e2",
       "key": "t_daily#1",
       "state": "fait",
       "done_date": "2026-03-03",
       "at": "2026-03-03T08:00:00.000Z"
      },
      {
+      "id": "e3",
       "key": "t_rec#0",
       "state": "fait",
       "done_date": "2026-03-06",
       "at": "2026-03-06T08:00:00.000Z"
      },
      {
+      "id": "e4",
       "key": "t_j5#0",
       "state": "annule",
       "reason": "meteo",
@@ -3866,6 +4033,26 @@
      }
     ]
    }
+  }
+ ],
+ "task_log_id": [
+  {
+   "name": "RFC 4122 annexe B : espace DNS, www.example.com (controle de l implementation v5)",
+   "namespace": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+   "name_input": "www.example.com",
+   "expected": "2ed6657d-e927-568b-95e1-2665a8aea6a2"
+  },
+  {
+   "name": "ligne du 4 mars : inscription en majuscules mise en minuscules",
+   "enrollment_id": "3F1C1E2A-1B2C-4D3E-8F90-1234567890AB",
+   "log_date": "2026-03-04",
+   "expected": "d84b6b9c-9e19-5319-9098-73dc37edbe97"
+  },
+  {
+   "name": "ligne du 5 mars",
+   "enrollment_id": "3f1c1e2a-1b2c-4d3e-8f90-1234567890ab",
+   "log_date": "2026-03-05",
+   "expected": "e0a95dba-e70d-5367-b669-f73a89495800"
   }
  ]
 }

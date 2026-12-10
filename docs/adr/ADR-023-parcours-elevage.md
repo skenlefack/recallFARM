@@ -73,7 +73,11 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    par le parcours, plus toute tache d'un protocole `mandatory` du pays, D-17 P-12) : ni annulation, ni rappel coupe,
    report seulement dans la fenetre (SEC-PARC-38).
 7. **Realisations** : une ligne synchronisee **par lot et par jour d'action** (`parcours_task_logs`, `entries` =
-   `{cle: realisation}`, fusion par cle a la synchro, la plus recente `at` l'emporte), avec qui, `at` (UTC),
+   `{id d'entree: entree}`). Entrees immuables (UUID client, POST idempotent sur l'id), **jamais remplacees** : la fusion
+   est une union, et le moteur retient par cle l'entree **valide** au plus grand `at` (B4 : une saisie invalide ne
+   masque jamais une realisation). Identifiant de ligne **deterministe** UUID v5 (`<enrollment_id>/<log_date>`) : deux
+   telephones hors ligne le meme jour ecrivent la meme ligne, sans violation d'unicite ; `log_date` = `done_date` d'une
+   realisation, sinon date metier de `at` (contrat `x-task-log`). Chaque entree porte qui, `at` (UTC),
    `done_date` (date metier saisie sur l'appareil dans le fuseau du pays), observation, mesure (`value`, lien
    `daily_log` / `health_event` / `weighing` / `stock_movement`), preuve facultative (`proof_ref`). <= 1 ligne par lot et
    par jour (~5 M/an au pire) au lieu de ~26 M lignes `tasks` ; la table `tasks` reste pour les taches hors parcours.
