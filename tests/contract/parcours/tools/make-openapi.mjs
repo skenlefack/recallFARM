@@ -90,6 +90,9 @@ const schemas = {
     expires_on: { ...date, description: 'Au plus 2 ans apres la verification (D-17 P-12).' }, display_consent: { type: 'boolean', description: 'Accord de l expert pour distribuer son nom et sa qualite aux fermes.' } } },
   ExpertAttestationView: { type: 'object', required: ['id', 'user_id', 'quality', 'country', 'scope', 'verified_by', 'verified_at', 'expires_on', 'status'], additionalProperties: false, properties: {
     id: uuid, user_id: uuid, quality: { enum: ['veterinaire', 'zootechnicien'] }, country: { type: 'string' }, scope: { enum: ['plateforme', 'organisation'] }, organisation_id: { oneOf: [uuid, { type: 'null' }] },
+    user_name: { type: ['string', 'null'], maxLength: 120, description: 'Nom de l expert (console seulement, R-WEB02-01). Jamais le numero du justificatif.' },
+    verified_by_name: { type: ['string', 'null'], maxLength: 120, description: 'Nom de l administrateur qui a verifie.' },
+    organisation_name: { type: ['string', 'null'], maxLength: 200, description: 'Nom de la Structure (portee organisation), null sinon.' },
     verified_by: uuid, verified_at: instant, expires_on: date, status: { enum: ['active', 'expiree', 'retiree'] }, revoked_reason: { type: ['string', 'null'] } } },
   CatalogueEntry: { type: 'object', required: ['ref', 'stamp', 'title', 'speculation', 'subject_type', 'duration_days', 'level', 'attestation', 'content_hash'], additionalProperties: false, properties: {
     ref: { type: 'object', required: ['code', 'version_id'], properties: { code: snake, version_id: uuid, org_version_id: { oneOf: [uuid, { type: 'null' }] } } },

@@ -193,3 +193,10 @@ test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles
   assert.deepEqual(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500, prix_aliment_kg: 330 }, sources: ['releve marche Douala 2026-11'] }), []);
   assert.ok(VPP.errors({ kind: 'parcours_prices', code: 'poulet_chair_45j', prices: { prix_poussin: 500.5 }, sources: ['x x x'] }).length > 0, 'montant flottant refuse');
 });
+
+test('R-WEB02-01 : attestation lisible (noms) sans justificatif', () => {
+  const v = F.components.schemas.ExpertAttestationView.properties;
+  for (const k of ['user_name', 'verified_by_name', 'organisation_name']) assert.ok(v[k], k);
+  assert.equal(v.credential_ref, undefined);
+  assert.equal(F.components.schemas.ExpertAttestationView.additionalProperties, false);
+});
