@@ -1,0 +1,155 @@
+// D-17 / ADR-023 : contrat docs/contracts/parcours.openapi.json 0.1.0. Structure, securite (SEC-PARC-01, 02, 35), codes
+// d'erreur, machine de statuts (D-17 P-4, SEC-PARC-09 a 14), matrice role x portee, DTO stricts, argent entier, synchro
+// (ordre de dependance, index), coherence avec le schema du parcours, le moteur (statuts de tache) et la politique de suivi.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { readJson, makeValidator, unknownKeywords, ROOT } from '../payment-aggregators/lib/schema-validator.mjs';
+
+const F = readJson('docs/contracts/parcours.openapi.json');
+const PS = readJson('packages/params/schemas/parcours.schema.json');
+const POL = readJson('docs/contracts/schemas/pack-objet-suivi-taches.schema.json');
+const EX = readJson('packages/params/examples/parcours.poulet_chair_45j.json');
+const V = makeValidator(F, { 'parcours.schema.json': PS });
+const S = (n) => ({ $ref: `#/components/schemas/${n}` });
+const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(item).filter(([m]) => METHODS.includes(m)).map(([method, op]) => ({ path, method, op })));
+const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
+const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
+
+test('structure : OpenAPI 3.1, version 0.1.0, 34 operations, operationId uniques', () => {
+  assert.match(F.openapi, /^3\.1\./);
+  assert.equal(F.info.version, '0.1.0');
+  const ids = OPS.map((o) => o.op.operationId);
+  assert.ok(ids.every(Boolean));
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(OPS.length, 34);
+});
+
+test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
+  const refs = new Set();
+  JSON.stringify(F, (k, v) => { if (k === '$ref') refs.add(v); return v; });
+  for (const r of refs) {
+    if (r.startsWith('#/')) { let n = F; for (const part of r.slice(2).split('/')) n = n?.[part]; assert.notEqual(n, undefined, r); }
+    else assert.ok(existsSync(resolve(ROOT, 'docs/contracts', r)), r);
+  }
+  for (const [n, s] of Object.entries(F.components.schemas)) assert.deepEqual(unknownKeywords(s), [], n);
+});
+
+test('SEC-PARC-35 : chaque operation exige un jeton et declare 401, 403, 404, 422, 429 (Retry-After)', () => {
+  for (const o of OPS) {
+    assert.deepEqual(o.op.security, [{ bearer: [] }], label(o));
+    for (const c of ['401', '403', '404', '422', '429']) assert.ok(o.op.responses[c], `${label(o)} ${c}`);
+    assert.ok(o.op.responses['429'].headers?.['Retry-After'], `${label(o)} Retry-After`);
+    assert.ok(Array.isArray(o.op['x-roles']) && o.op['x-roles'].length > 0, `${label(o)} x-roles`);
+    assert.match(o.op.responses['404'].description, /autre Structure/, `${label(o)} 404 uniforme (Q-PARC-SEC-12)`);
+  }
+});
+
+test('codes d erreur PARC-* : chaque code repondu est au registre avec son statut, et chaque code du registre est repondu', () => {
+  const used = new Map();
+  for (const o of OPS) for (const [status, r] of Object.entries(o.op.responses)) for (const c of r['x-error-codes'] ?? []) if (c.startsWith('PARC-')) used.set(c, [...(used.get(c) ?? []), Number(status)]);
+  for (const [c, statuses] of used) {
+    assert.ok(F['x-error-codes'][c], `${c} au registre`);
+    for (const s of statuses) assert.equal(s, F['x-error-codes'][c], `${c} : statut ${s}`);
+  }
+  for (const c of Object.keys(F['x-error-codes'])) assert.ok(used.has(c), `${c} repondu par au moins une operation`);
+});
+
+test('machine de statuts : statuts de D-17 seulement, archive ne sort que par retour arriere, valider et publier verifient attestation et empreinte', () => {
+  const T = F['x-transitions'];
+  for (const t of T) { assert.ok(D17.includes(t.from), t.from); assert.ok(D17.includes(t.to), t.to); }
+  for (const s of D17.slice(1)) assert.ok(T.some((t) => t.to === s), `${s} atteignable`);
+  assert.deepEqual(T.filter((t) => t.from === 'archive').map((t) => t.action), ['retour_arriere']);
+  assert.deepEqual(T.filter((t) => t.to === 'publie' && t.from !== 'publie').map((t) => t.from).sort(), ['archive', 'valide']);
+  const valider = T.find((t) => t.action === 'valider');
+  assert.ok(valider.checks.some((c) => /attestation/.test(c)) && valider.checks.some((c) => /content_hash/.test(c)) && valider.checks.some((c) => /editeurs/.test(c)));
+  assert.ok(T.find((t) => t.action === 'publier').checks.some((c) => /review_required/.test(c)), 'aucune dispense (SEC-PARC-12)');
+  const enumStatus = F.components.schemas.ParcoursVersionView.properties.status.enum;
+  assert.deepEqual(enumStatus, D17);
+  assert.equal(F.components.schemas.TransitionDto.properties.status, undefined, 'le client n envoie jamais un statut (SEC-PARC-09)');
+  assert.deepEqual(new Set(F.components.schemas.TransitionDto.properties.action.enum), new Set(T.map((t) => t.action)));
+});
+
+test('matrice role x portee (SEC-PARC-01) : complete, refus par defaut, aucun expert herite de platform_admin', () => {
+  const M = F['x-role-matrix'];
+  const allowed = new Set(M.values);
+  for (const [scope, actions] of Object.entries(M.matrix)) {
+    for (const [action, row] of Object.entries(actions)) {
+      assert.deepEqual(Object.keys(row), M.actors, `${scope}.${action} : toutes les cellules`);
+      for (const v of Object.values(row)) assert.ok(allowed.has(v), `${scope}.${action} : ${v}`);
+      assert.ok([403, 404].includes(row.eleveur), `${scope}.${action} : eleveur hors du studio`);
+      if (action === 'valider') {
+        assert.ok(Object.values(row).every((v) => v !== 'autorise'), `${scope} valider : jamais sans controle des editeurs`);
+        assert.ok([403, 404].includes(row.platform_admin), `${scope} valider : platform_admin n est pas expert (C-01)`);
+      }
+      if (action === 'publier') assert.ok(Object.values(row).every((v) => v !== 'autorise' || scope === 'org_propre'), `${scope} publier`);
+    }
+  }
+  for (const [action, row] of Object.entries(M.matrix.org_autre)) {
+    for (const [actor, v] of Object.entries(row)) if (actor !== 'expert_plateforme') assert.equal(v, 404, `org_autre.${action}.${actor} : 404 (SEC-PARC-02)`);
+  }
+  for (const a of ['creer', 'editer', 'soumettre', 'publier']) assert.equal(M.matrix.global[a].admin_structure, 403, `Structure n ecrit pas un global (${a})`);
+  assert.equal(M.matrix.attestation.attribuer.platform_admin, 'autorise_si_non_editeur');
+});
+
+test('DTO stricts, identifiants UUID crees par le client, argent en entier mineur', () => {
+  const C = F.components.schemas;
+  for (const [n, s] of Object.entries(C)) if (n.endsWith('Dto')) assert.equal(s.additionalProperties, false, `${n} strict`);
+  for (const n of ['CreateParcoursDto', 'NewVersionDto', 'EnrollmentDto', 'AdjustmentDto', 'BaselineDto', 'ExpertAttestationDto']) assert.equal(C[n].properties.id.format, 'uuid', n);
+  JSON.stringify(C, (k, v) => { if (v && typeof v === 'object' && v.properties) for (const [p, ps] of Object.entries(v.properties)) if (/_minor$/.test(p)) assert.equal(ps.type, 'integer', p); return v; });
+  assert.equal(C.Money.properties.amount_minor.type, 'integer');
+  assert.equal(C.ExpertAttestationDto.properties.credential_ref.writeOnly, true, 'justificatif jamais relu');
+  assert.equal(C.ExpertAttestationView.properties.credential_ref, undefined);
+  assert.equal(C.Attestation.properties.credential_ref, undefined, 'le numero n est pas distribue (D-17 P-12)');
+});
+
+test('coherence avec le moteur et la politique : statuts de tache, motifs, types d ajustement', () => {
+  const C = F.components.schemas;
+  assert.deepEqual(C.TaskOccurrence.properties.status.enum, ['a_venir', 'en_cours', 'reportee', 'realisee_dans_les_delais', 'realisee_hors_delais', 'non_realisee', 'annulee', 'sans_objet']);
+  assert.deepEqual(C.TaskEntryDto.properties.reason.enum, POL.properties.reasons.items.enum);
+  assert.deepEqual(C.AdjustmentDto.properties.type.enum, ['param', 'start_date', 'task_window', 'task_add', 'task_remove', 'reminder_off', 'reminder_on', 'milestone', 'revert']);
+  assert.deepEqual(Object.keys(C.ExecutionReport.properties.by_status.properties), C.TaskOccurrence.properties.status.enum);
+  assert.equal(C.OrgImpactView.properties.k_min.const, 5);
+  assert.equal(C.OrgImpactCell.properties.farms.oneOf[0].minimum, 5, 'aucune cellule publiee sous 5 fermes');
+});
+
+test('synchro : ordre de dependance, champs derives ignores, index sur farm_id + sync_version', () => {
+  const X = F['x-sync'];
+  const at = (e) => X.order.indexOf(e);
+  assert.ok(at('farms') < at('parcours_enrollments'));
+  for (const s of ['batches', 'dogs', 'animals']) assert.ok(at(s) < at('parcours_enrollments'), s);
+  assert.ok(at('parcours_enrollments') < at('parcours_adjustments') && at('parcours_adjustments') < at('parcours_task_logs'));
+  assert.ok(at('farms') < at('farm_baselines'));
+  for (const [e, d] of Object.entries(X.entities)) {
+    assert.ok(X.order.includes(e), e);
+    assert.ok(d.indexes.some((i) => /farm_id, sync_version/.test(i)), `${e} : index de pull`);
+  }
+  assert.equal(X.entities.parcours_adjustments.append_only, true);
+  assert.ok(X.entities.parcours_task_logs.indexes.includes('UNIQUE (enrollment_id, log_date)'));
+  for (const t of ['parcours_versions', 'expert_attestations', 'parcours_impact_snapshots']) assert.ok(X.server_only.includes(t), t);
+});
+
+test('charges utiles : valides et invalides contre les schemas du fragment', () => {
+  const uuid = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const h = 'a'.repeat(64);
+  assert.deepEqual(V.errors({ id: uuid, level: 'global', mode: 'nouveau', code: 'poulet_chair_45j', title: 'Poulet de chair', content: EX }, S('CreateParcoursDto')), []);
+  assert.ok(V.errors({ id: uuid, level: 'global', mode: 'nouveau', code: 'x', title: 'Poulet', content: { ...EX, level: 'filiere' } }, S('CreateParcoursDto')).length > 0, 'contenu invalide refuse');
+  assert.deepEqual(V.errors({ action: 'valider', content_hash: h, acknowledged_markers: 'tous' }, S('TransitionDto')), []);
+  assert.ok(V.errors({ action: 'valider', content_hash: h, status: 'publie' }, S('TransitionDto')).length > 0, 'statut envoye par le client refuse');
+  assert.ok(V.errors({ action: 'publier' }, S('TransitionDto')).length > 0, 'empreinte obligatoire');
+  assert.deepEqual(V.errors({ id: uuid, subject_type: 'batch', subject_id: uuid, version_id: uuid, start_date: '2026-03-01', start_day: -3, client_rev: 0 }, S('EnrollmentDto')), []);
+  assert.ok(V.errors({ id: uuid, subject_type: 'pond', subject_id: uuid, version_id: uuid, start_date: '2026-03-01', client_rev: 0 }, S('EnrollmentDto')).length > 0, 'aucun type d entite nouveau');
+  assert.deepEqual(V.errors({ id: uuid, type: 'param', at: '2026-03-01T08:00:00Z', code: 'age_vente_j', value: 40 }, S('AdjustmentDto')), []);
+  assert.ok(V.errors({ id: uuid, type: 'formule', at: '2026-03-01T08:00:00Z' }, S('AdjustmentDto')).length > 0);
+  assert.ok(V.errors({ id: uuid, type: 'task_add', at: '2026-03-01T08:00:00Z', task: { code: 'arroser', label: 'x' } }, S('AdjustmentDto')).length > 0, 'tache personnelle hors prefixe f_');
+  assert.deepEqual(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00Z', done_date: '2026-03-11', value: 412.5, link: { kind: 'weighing', id: uuid }, window_snapshot: { start: '2026-03-10', end: '2026-03-12', due: '2026-03-11' } }, S('TaskEntryDto')), []);
+  assert.ok(V.errors({ key: 'pesee_hebdo#2', state: 'fait', at: '2026-03-10T23:30:00+01:00', done_date: '2026-03-11' }, S('TaskEntryDto')).length > 0, 'horodatage UTC seulement');
+  assert.ok(V.errors({ key: 'x#0', state: 'annule', at: '2026-03-10T08:00:00Z', reason: 'flemme' }, S('TaskEntryDto')).length > 0, 'motif hors liste fermee');
+  assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
+  assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
+  assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
+  assert.deepEqual(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: true, farms: null, indicators: null }] }, S('OrgImpactView')), []);
+  assert.ok(V.errors({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, masked: false, farms: 4, indicators: [] }] }, S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+});
