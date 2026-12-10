@@ -76,7 +76,7 @@ void main() {
     const groups = [
       'structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', //
       'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation',
-      'remap', 'start_preview',
+      'remap', 'start_preview', 'journal_order',
     ];
     expect(v.keys.toSet(), {'version', 'note', 'fixtures', ...groups});
     for (final g in groups) {
@@ -141,7 +141,13 @@ void main() {
         byKey?.forEach((k, o) {
           final found = occ.cast<Map>().where((x) => x['key'] == k).toList();
           expect(found, hasLength(1), reason: '$name $k');
-          subset(found.single, o, '$name $k');
+          final want = Map<String, dynamic>.from(o as Map);
+          // _absent: fields that must NOT be on the occurrence (e.g. start_frozen).
+          final absent = (want.remove('_absent') as List?) ?? const [];
+          subset(found.single, want, '$name $k');
+          for (final f in absent) {
+            expect(found.single.containsKey(f), isFalse, reason: '$name $k : $f absent');
+          }
         });
         if (r['ok'] == true) {
           final keys = [for (final o in occ) (o as Map)['key']];
@@ -337,6 +343,27 @@ void main() {
     expect(plain['ok'], true);
     expect(odd, plain);
     expect(ParcoursEngine.previewStartDate(docOf('mini'), ctx, const [], 'x')['reason'], 'type');
+  });
+
+  group('Q-PARC-MS01-02: canonical order of the journal (at then id), same on server, mobile and engine', () {
+    for (final c in cases('journal_order')) {
+      test(c['name'] as String, () {
+        final entries = c['entries'] as List;
+        final sorted = ParcoursEngine.canonicalJournal(entries);
+        expect([for (final e in sorted) (e as Map)['id']], c['expected_ids']);
+        bool keep(Object? x) => !(x as String).startsWith('x');
+        expect([for (final e in ParcoursEngine.canonicalJournal(entries.reversed.toList())) (e as Map)['id']].where(keep),
+            (c['expected_ids'] as List).where(keep), reason: 'independent of the arrival order');
+        if (c['values'] != null) {
+          subset(ParcoursEngine.applyFarmAdjustments(docOf(c['doc'] as String), c['ctx'], sorted)['values'], c['values'], 'values');
+        }
+      });
+    }
+    test('40 entries with equal instants and ids: original order kept (explicit tie-break, not a stable sort)', () {
+      final entries = [for (var i = 0; i < 40; i++) {'id': 'same', 'n': i, 'at': '2026-03-01T08:00:00Z'}];
+      expect([for (final e in ParcoursEngine.canonicalJournal(entries)) (e as Map)['n']], [for (var i = 0; i < 40; i++) i]);
+      expect(ParcoursEngine.canonicalJournal('x'), isEmpty);
+    });
   });
 
   group('business date of an instant (country offset) and first realisation', () {
@@ -706,10 +733,10 @@ void main() {
     final docs = corpus['docs'] as List;
     final all = (corpus['cases'] as List).cast<Map>();
 
-    test('600 cases or more, the 16 functions, mulberry32 portable (prng_check of the seed)', () {
+    test('600 cases or more, the 17 functions, mulberry32 portable (prng_check of the seed)', () {
       expect(corpus['version'], 1);
       expect(all.length, greaterThanOrEqualTo(600));
-      expect(all.map((c) => c['fn']).toSet().length, 16);
+      expect(all.map((c) => c['fn']).toSet().length, 17);
       final r = _mulberry32(corpus['seed'] as int);
       expect([for (var i = 0; i < 3; i++) (r() * 1e9).floor()], corpus['prng_check']);
     });
@@ -967,6 +994,7 @@ const out = corpus.map((c) => {
       break;
     }
     case 'businessDate': { const d = O.businessDate(a[0], a[1]); result = { v: d === null ? null : O.dateOf(d) }; break; }
+    case 'generateTasks': result = O.generateTasks(a[0], a[1], a[2], a[3], a[4]); break;
     case 'taskLogId': result = { v: O.taskLogId(a[0], a[1]) }; break;
     default: throw new Error('unknown fn ' + c.fn);
   } } catch (e) { return { throws: String(e && e.message) }; }
@@ -1036,6 +1064,8 @@ Object? _runDart(Map c) {
     case 'businessDate':
       final d = ParcoursEngine.businessDate(a[0], a[1]);
       return {'v': d == null ? null : parcoursDate(d)};
+    case 'generateTasks':
+      return ParcoursEngine.generateTasks(a[0], a[1], a[2], a[3], a[4]);
     case 'taskLogId':
       return {'v': taskLogId(a[0] as String, a[1] as String)};
   }
@@ -1445,6 +1475,63 @@ class _Corpus {
       ),
     ]) {
       add('pipeline', [mini(), enr, journal, <Object?>[], {'today': today}, policy(), today, null]);
+    }
+    // J1 milestones, written out: two milestones known by the same occurrence, revert of a milestone (event value null),
+    // milestone dated after its entry (date_future)
+    final twoMs = mini()
+      ..['milestones'] = [
+        {'code': 'm1', 'day': 3, 'max_shift_days': 3},
+        {'code': 'm2', 'day': 6, 'max_shift_days': 3},
+      ];
+    for (final (doc, journal, today) in <(Map<String, dynamic>, List<Object?>, String)>[
+      (
+        twoMs,
+        [
+          {'id': 'm1', 'type': 'milestone', 'code': 'm1', 'date': '2026-03-05', 'at': '2026-03-05T08:00:00Z'},
+          {'id': 'm2', 'type': 'milestone', 'code': 'm2', 'date': '2026-03-08', 'at': '2026-03-08T08:00:00Z'},
+        ],
+        '2026-03-09',
+      ),
+      (
+        mini(),
+        [
+          {'id': 'm1', 'type': 'milestone', 'code': 'm1', 'date': '2026-03-07', 'at': '2026-03-07T08:00:00Z'},
+          {'id': 'r1', 'type': 'revert', 'target': 'm1', 'at': '2026-03-07T09:00:00Z'},
+          {'id': 'm2', 'type': 'milestone', 'code': 'm1', 'date': '2026-03-09', 'at': '2026-03-07T10:00:00Z'},
+        ],
+        '2026-03-09',
+      ),
+    ]) {
+      add('pipeline', [doc, {'start_date': '2026-03-01', 'start_day': 0}, journal, <Object?>[], {'today': today}, policy(), today, null]);
+    }
+    // forged adj at equal ranks: start date, then milestone, then window (KIND_ORDER), on the same effective date
+    final d8 = parcoursDay('2026-03-08')!;
+    for (final seqs in <List<int>>[
+      [1, 1, 1],
+      [2, 1, 1],
+      [1, 2, 1],
+      [1, 1, 2],
+    ]) {
+      add('generateTasks', [
+        mini(),
+        {'start_date': '2026-02-27', 'start_day': 0},
+        {
+          'start_origin': '2026-03-01',
+          'start_events': [
+            {'date': '2026-03-08', 'day0': '2026-02-27', 'seq': seqs[0]},
+          ],
+          'milestone_events': [
+            {'date': '2026-03-08', 'code': 'm1', 'value': '2026-03-03', 'seq': seqs[1]},
+          ],
+          'window_events': {
+            't_j5': [
+              {'date': d8, 'window': {'before_days': 2, 'after_days': 3}, 'seq': seqs[2]},
+            ],
+          },
+        },
+        <Object?>[],
+        {'today': '2026-03-09'},
+      ]);
     }
     // phase of the day
     for (var i = 0; i < 200; i++) {

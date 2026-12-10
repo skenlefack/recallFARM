@@ -435,6 +435,39 @@ Studio : un brouillon (`createDraft`) part de la version **servie** (plus haute 
 /v1/studio/versions/{id}` porte déjà tout le contenu, premier niveau compris). Le diff (`diffPacks`) montre les changements de
 `speculations`, `entities`, `timezone` et `phone`.
 
+Sécurité du studio (MP-PARC-05, `docs/security/modele-menace-parcours.md` C-01 à C-05, revue de sécurité E-1 à M-3) :
+- **Portée** : le pack `org` d'une Structure n'existe que pour les rôles studio de plateforme et les membres actifs de
+  cette Structure ; tout autre appelant reçoit le **404** d'une ressource inexistante, avant tout autre contrôle et sans
+  rien écrire (Q-PARC-SEC-12). Rôle et portée sont revérifiés à chaque écriture, pour l'auteur aussi (`PATCH`, soumission).
+- **Experts** : `platform_admin` n'hérite jamais de `referent_sanitaire` ni d'`expert_elevage` (`NEVER_INHERITED`,
+  `common/auth.ts`). Le rôle de plateforme `referent_sanitaire` n'ouvre le studio hors d'une Structure (packs de base,
+  autres Structures) qu'avec une attestation active de portée **plateforme**. Un **expert de Structure** est reconnu par
+  son adhésion active à la Structure ET une attestation de portée organisation pour elle (Q-PARC-SEC-04) : il lit et
+  relit les packs de sa Structure, rien d'autre.
+- **Référent sanitaire (RG-PAR-05)** : une approbation compte comme celle d'un référent si l'approbateur, à cet instant,
+  détient explicitement `referent_sanitaire` avec une attestation de plateforme, ou est l'expert de la Structure du pack
+  (attestation `active`, non expirée, vérifiée par une autre personne). La ligne `referent_review` garde l'attestation et
+  l'empreinte du contenu approuvé. À la publication, elle ne compte que si elle est **du tour en cours** (après la dernière
+  soumission, la dernière édition et le dernier refus), **pour l'empreinte exacte du contenu publié**, et si son auteur
+  n'a pas refusé ensuite. Un retrait ultérieur de l'attestation n'efface pas la preuve.
+- **Contenu sanitaire d'un pack `org`** : un pack de Structure qui ajoute, modifie ou retire un contenu sanitaire exige
+  l'approbation d'un référent attesté, même sans `review_required`, sans forçage. **Liste fermée des sortes non
+  sanitaires** (`NON_HEALTH_KINDS`, `studio-guards.ts`) : `unit`, `currency`, `payment_method`, `plan`, `plan_price`,
+  `trial`, `entitlement_policy` ; tout le reste (dont `kpi` : son seuil rouge peut masquer un signal de mortalité) l'est (protocoles, maladies, produits, workflows, messages, règles
+  d'alerte, modèles de tâches, formulaires, sortes inconnues, `i18n` de premier niveau, objet malformé). Un objet d'une
+  sorte non sanitaire l'est quand même s'il porte un champ `withdrawal*`, `antimicrobial*`, `antibiotic*`, `molecule*`,
+  `active_substance*`, `dose*`, `health_step*`, `biosecurity*` ou `treatment*`, ou s'il dépasse 16 niveaux d'imbrication.
+- **Retour arrière d'un pack `org`** vers une version qui porte un contenu sanitaire : refusé (RG-PAR-05) sans ligne
+  `referent_review` attestée pour l'empreinte exacte de cette version (ou de son contenu avant l'ajout de `scope_ref`) ;
+  de même si le retour modifie ou **retire** le contenu sanitaire servi (F-4).
+- **Liste du studio** : un expert de Structure ne voit que les packs de sa Structure ; les packs de base ne sont listés
+  qu'à un administrateur de Structure (même règle que la lecture, F-5).
+- **Journal** : chaque action (création, édition, soumission, relecture, publication, retour arrière) écrit une ligne
+  `audit_log` (`entity = param_pack_version` ; rôles détenus, Structure, empreintes ; pour une édition, diff RFC 6902
+  borné à 64 Kio, au-delà sa taille seule). La ligne `edit` de `param_publications` garde les deux empreintes.
+- **Contenu signé** : le serveur pose `scope_ref` (`param_packs.scope_ref`, `null` pour un pack global ou filière) dans le
+  contenu des brouillons et le signe à la publication ; les versions déjà publiées ne changent pas (immuables).
+
 Recalcul après publication (`protocolsToRecompute`) : on compare les entités **effectives** avant et après, pour chaque pack
 filière servi et pour les filières de repli (§4.3) ; tout type dont l'espèce change (apparition et disparition comprises) →
 les protocoles servis de l'ancienne et de la nouvelle espèce. Un changement d'alias ou de `validity_rule` seul ne recalcule
@@ -863,7 +896,7 @@ fonctions **pures** (sans espece, sans pays, sans E/S, sans horloge : « aujourd
 `vectors/parcours.json` (version 1 ; groupes `structure`, `phase`, `adjustments`, `generation`, `reminders`, `report`,
 `budget`, `targets`, `alerts`, `resolution`, `degree_days`, `withdrawal`, `anchor`, `health` ; regles de lecture dans son
 champ `note`). **Corpus croise** (revue des moteurs (c)) : `vectors/parcours-corpus.json`, 600 cas pseudo-aleatoires
-deterministes sur les 16 fonctions (generateur `tests/contract/parcours/tools/make-corpus.mjs`, mulberry32, graine fixe,
+deterministes et un cas fixe a rangs egaux sur les 17 fonctions (dont `previewStartDate` ; couverture P-14 verifiee) (generateur `tests/contract/parcours/tools/make-corpus.mjs`, mulberry32, graine fixe,
 sorties de l'oracle) ; le TS et le Dart le rejouent tel quel (`{ "$doc": i }` = copie de `docs[i]`), sans lancer node. Oracle de reference de l'architecte : `tests/contract/parcours/lib/parcours-oracle.mjs` (il fait foi en
 cas de doute sur ce texte ; tout ecart entre les deux est un defaut a signaler). Schema de saisie :
 `schemas/parcours.schema.json` ; politique de suivi : `docs/contracts/schemas/pack-objet-suivi-taches.schema.json`.
@@ -953,7 +986,9 @@ max_personal_tasks? (defaut 20, politique de suivi), received_at?, max_backdate_
   plus de `max_backdate_days` celle de sa reception est refusee `antidate` (`start_date`, `task_window`, et un `revert` de
   ces types). La **date d'effet** est la date metier de l'instant d'effet : c'est elle qui juge le figement (`fige`) et la
   fermeture des fenetres (un ajustement antidate ne rouvre rien).
-- `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `at` (normalise a la milliseconde) des entrees `fait`
+- `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `min(at, received_at)` (normalise a la milliseconde ;
+  `received_at` = reception serveur de l'entree, absent hors ligne ; une realisation datee dans le futur par le client ne
+  retarde donc pas le figement) des entrees `fait`
   de **toutes** les lignes `parcours_task_logs` du lot (orphelines comprises) dont `id`, `at` et `done_date` sont
   lisibles ; `null` sinon. Calcule par l'appelant, hors ligne comme au serveur (revue v2 point 7, vecteurs
   `first_realisation`).
@@ -961,7 +996,13 @@ max_personal_tasks? (defaut 20, politique de suivi), received_at?, max_backdate_
   cette date, fourni par l'appelant : le Dart n'a pas de base IANA, Q-PAR-SPEC-04 ; Africa/Douala = 60 ; vecteurs
   `business_date`). `at` hors de la forme UTC `...Z` : illisible.
 
-Journal : liste ordonnee d'entrees `{ id, type, ..., at }` (table `parcours_adjustments`, ajout seul), rejouee dans l'ordre ;
+Journal : liste ordonnee d'entrees `{ id, type, ..., at }` (table `parcours_adjustments`, ajout seul), rejouee dans l'ordre
+recu. **Ordre canonique** (Q-PARC-MS01-02, architecte 2026-12-10) : serveur et mobile passent TOUJOURS le journal au moteur
+trie par `canonicalJournal` : instant `at` normalise a la milliseconde, puis `id` (ordre des unites de code), une entree
+a `at` illisible apres toutes les autres dans son ordre d'origine (tri stable ecrit explicitement ; vecteurs
+`journal_order`). Ni le serveur ni le mobile ne reecrivent `at` : forcer un `at` strictement croissant cote mobile est
+permis mais inutile (le departage par `id` suffit) ; le serveur indexe `(enrollment_id, at, id)`. Le `seq` d'un evenement
+(§9.6 regle 3) est le rang dans cet ordre canonique ;
 chaque entree est acceptee ou refusee (raison) ; un refus ne change rien. Une entree sans `id` texte non vide est refusee
 `id_invalide` (id rendu `#<index>`), **`revert` compris** (point 9). Un type commencant par `_` est reserve (`type_inconnu`).
 
@@ -982,7 +1023,7 @@ etat precedent ; `milestone` -> date precedente ou jalon efface. Le retour d'une
 | `task_add` | `task { code f_*, label 1..280, day ou every_days (+ from_day, to_day), window? (0..30), category? }` | `non_ajustable`, `type`, `doublon`, `limite`, `hors_bornes` |
 | `task_remove` | `code` (tache personnelle) | `non_ajustable` (tache du parcours), `inconnu` |
 | `reminder_off`, `reminder_on` | `task` | `inconnu` ou `non_ajustable` (critique, sans rappel, `farm_can_disable: false`) |
-| `milestone` | `code`, `date` | `inconnu`, `type`, `hors_bornes` (ecart a la date prevue, `day0 + jour du jalon`, > `max_shift_days`) |
+| `milestone` | `code`, `date`, `at` | `inconnu`, `type` (dont `at` illisible), `antidate`, `date_future` (date du jalon posterieure a la date d'effet de l'entree : revue du moteur J1), `hors_bornes` (ecart a la date prevue, `day0 + jour du jalon`, > `max_shift_days`). Accepte : evenement `{ date: date d'effet, code, value: date du jalon (null pour un retour qui l'efface), seq }` ajoute a `milestone_events` |
 | `revert` | `target`, `at` | `id_invalide`, `revert_invalide`, puis les refus de l'inverse |
 | autre | | `type_inconnu` |
 
@@ -996,7 +1037,8 @@ d'un coup des fenetres encore ouvertes (elles deviennent `non_realisee`) : l'ecr
 `start_events`.
 
 ### 9.4 bis `previewStartDate(doc, ctx, journal, candidate)`
-`candidate` = `{ date, at, received_at? }`. Rend `{ ok, accepted, reason?, closing }` : refus que le journal donnerait a
+`candidate` = `{ date, at, received_at? }` (deplacement) ou `{ revert: <id d'une entree start_date>, at, received_at? }`
+(retour arriere d'un deplacement, qui peut aussi fermer des fenetres ; refus `revert_invalide` annonce). Rend `{ ok, accepted, reason?, closing }` : refus que le journal donnerait a
 cette entree (`accepted: false`, `reason`), sinon la liste des occurrences ouvertes a la date d'effet qui seraient
 `non_realisee` apres le deplacement (`{ key, due_date_before, due_date_after, critical }`, ordre de la generation).
 Aucun effet. Vecteurs `start_preview`.
@@ -1032,11 +1074,14 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
 3. Jalons : pour un jour `d`, decalage = date reelle du dernier jalon saisi dont le jour prevu est `<= d`, moins sa date
    prevue (`day0 + jour du jalon`) ; echeance = `day0 + d + decalage`. Fenetre : depart = `window` de la source, sinon
    `{0, 0}` ; jour 0 de depart = `start_origin - start_day` s'il y a des `start_events`, sinon `day0`. Puis les evenements
-   de fenetre de la source (`adj.window_events[code]`) et de date (`adj.start_events`), tries par date d'effet puis `seq`,
+   de fenetre de la source (`adj.window_events[code]`), de date (`adj.start_events`) et de **jalon**
+   (`adj.milestone_events`, revue du moteur J1 : un jalon ne deplace jamais une occurrence close), tries par date d'effet,
+   puis `seq`, puis le type (date de demarrage, puis jalon, puis fenetre : departage d'un `adj` forge a rangs egaux),
    s'appliquent un a un **seulement si l'occurrence n'est pas close a leur date** (`echeance + after_days >= date`, avec
    le jour 0 et la fenetre en cours) ; a la premiere occurrence close, on s'arrete (B3 et D-17 P-14 : rien ne rouvre ni
    ne deplace une occurrence close ; `start_frozen: true` si un deplacement de date ne s'est pas applique). Le decalage
-   des jalons se calcule avec le jour 0 de l'occurrence ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
+   des jalons se calcule avec le jour 0 et les jalons connus **de l'occurrence** (seuls les evenements de jalon qui lui ont ete
+   appliques comptent ; une table `milestones` sans `milestone_events` est ignoree) ; fenetre = `[echeance - before_days, echeance + after_days]`. Phase = phase du jour `d` (jamais de la fenetre).
 4. Tri par echeance puis par **rang de generation** (position dans l'ordre de l'etape 1), departage ecrit explicitement
    dans le comparateur : ne jamais compter sur un tri stable (`List.sort` du Dart ne l'est pas au-dela de 32 elements ;
    revue v2 B5, vecteur de 60 occurrences a echeances egales).
@@ -1071,6 +1116,12 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    declare : app ; jamais coupe pour une critique), ajuste, status, reason?, done_date?, ecart_jours?, trop_tard?,
    reportee?, rattrapable? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
    `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
+
+**`adj` n'est JAMAIS persiste ni accepte d'un client** (regle pour les appelants, contre-relecture des moteurs) : il est
+toujours obtenu par rejeu du journal `parcours_adjustments` avec `applyFarmAdjustments` (serveur a la reception et a la
+lecture ; mobile a partir de sa copie locale du journal). Un `adj` fourni par un client ou relu d'une base (sans
+`start_origin`, sans evenements dates) rouvrirait des occurrences : la lecture defensive ci-dessous n'est qu'une
+securite de dernier ressort, pas une maniere d'accepter un `adj` exterieur.
 
 **Lecture defensive de `adj`** (revue des moteurs (a), choix du moteur TS valide par l'orchestrateur ; `adj` peut venir
 d'une base locale modifiee, SEC-PARC-28) : forme invalide = valeur neutre, jamais d'exception ; `day_param` dont la
@@ -1156,7 +1207,7 @@ plus (`too_long`). Erreurs `invalid_date`, `invalid_required`, `invalid_referenc
 Ancre `cible` : jour 0 = `target - anchor.target_day` (`not_anchored` sinon). Delai d'attente = acte + max(notice du
 produit, plancher du parcours) ; aucun des deux : `null` ; la vente reste bloquee jusqu'a cette date (RG-VEN-02).
 
-### 9.14 Controles du studio (TS seulement, `apps/api/src/studio/parcours-validation.ts`)
+### 9.14 Controles du studio (TS seulement, `apps/api/src/studio/parcours/parcours-validation.ts`)
 Erreurs bloquantes en plus de §9.2 (sur le document **resolu** dans chaque pile controlee) : schema de saisie ; maladie,
 intrant, objet `kpi`, `species_profile`, `production_type`, `checklist` absents de la pile ; source citee inconnue ;
 valeur sanitaire sans source (SEC-PARC-22) ; parcours global sans politiques explicites sur `phases`, `tasks`,

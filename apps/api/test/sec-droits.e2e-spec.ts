@@ -285,6 +285,12 @@ describe('R2-h : RG-PAR-05, protocole sanitaire obligatoire', () => {
     const reviewer = await login(nextPhone(), ['param_reviewer']);
     const publisher = await login(nextPhone(), ['param_publisher']);
     const referent = await login(nextPhone(), ['referent_sanitaire']);
+    // C-01 (MP-PARC-05): the role alone no longer makes a referent; an active expert attestation verified by another person does.
+    await sql(
+      `INSERT INTO expert_attestations (id, user_id, quality, country, scope, proof_ref, verified_by, verified_at, expires_on)
+       VALUES (gen_random_uuid(), $1, 'veterinaire', 'CM', 'plateforme', 'ONV-CM-0001', $2, now(), '2099-12-31')`,
+      [referent.id, publisher.id],
+    );
     const draft = await http.post('/v1/studio/packs/pays.CM/versions').set(author.h).send({ changelog: 'protocole' }).expect(201);
     const content = draft.body.content;
     const mandatory = content.objects.find((o: any) => o.kind === 'vaccination_protocol' && o.mandatory === true);

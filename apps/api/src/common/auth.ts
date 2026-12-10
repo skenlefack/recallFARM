@@ -134,7 +134,7 @@ export class AuthGuard implements CanActivate {
     const user = await this.resolveUser(header.slice(7));
     req.user = user;
     const roles = this.reflector.getAllAndOverride<string[]>(PLATFORM_ROLES, handlers);
-    if (roles?.length && !user.platform_roles.includes('platform_admin') && !roles.some((r) => user.platform_roles.includes(r))) {
+    if (roles?.length && !hasPlatformRole(user, ...roles)) {
       throw Errors.forbidden('Rôle insuffisant');
     }
     return true;
@@ -155,7 +155,19 @@ export class AuthGuard implements CanActivate {
   }
 }
 
+/**
+ * Expert roles that `platform_admin` never inherits (C-01, SEC-PARC-07, MP-PARC-05): held only when given explicitly, and proved
+ * by an expert attestation where it matters (studio).
+ */
+export const NEVER_INHERITED: readonly string[] = ['referent_sanitaire', 'expert_elevage'];
+
+/** Does `platform_admin` stand for one of [roles] (none given = platform_admin itself)? Never for an expert role alone. */
+function adminCovers(roles: readonly string[]): boolean {
+  return roles.length === 0 || roles.some((r) => !NEVER_INHERITED.includes(r));
+}
+
+/** [u] holds one of [roles], or is `platform_admin` and one of them is not an expert role (NEVER_INHERITED). */
 export function hasPlatformRole(u: AuthUser | undefined, ...roles: string[]): boolean {
   if (!u) return false;
-  return u.platform_roles.includes('platform_admin') || roles.some((r) => u.platform_roles.includes(r));
+  return (u.platform_roles.includes('platform_admin') && adminCovers(roles)) || roles.some((r) => u.platform_roles.includes(r));
 }

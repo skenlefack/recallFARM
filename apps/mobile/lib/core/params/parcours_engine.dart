@@ -889,6 +889,19 @@ class _Extra {
   final int? lateLimit;
 }
 
+/// A dated event applied to an occurrence (§9.6 rule 3): kind 0 start date, 1 milestone, 2 window.
+class _Ev {
+  _Ev(this.kind, this.date, this.seq, this.order, {this.window, this.day0, this.mcode, this.mvalue});
+  final int kind;
+  final int date;
+  final int seq;
+  final int order;
+  final Map? window;
+  final int? day0;
+  final String? mcode;
+  final int? mvalue;
+}
+
 class _TooMany implements Exception {
   const _TooMany();
 }
@@ -1341,8 +1354,13 @@ abstract final class ParcoursEngine {
       if (e is! Map || e['state'] != 'fait') continue;
       final id = e['id'];
       if (id is! String || id.isEmpty || parcoursDay(e['done_date']) == null) continue;
-      final k = _instantKey(e['at']);
-      if (k != null && (best == null || k.compareTo(best) < 0)) best = k;
+      // min(at, received_at): received_at is set by the server (not forgeable): a realisation dated in the future by the
+      // client does not delay the freezing of the start date.
+      final at = _instantKey(e['at']);
+      if (at == null) continue;
+      final rc = _instantKey(e['received_at']);
+      final k = rc != null && rc.compareTo(at) < 0 ? rc : at;
+      if (best == null || k.compareTo(best) < 0) best = k;
     }
     return best;
   }
@@ -1380,6 +1398,7 @@ abstract final class ParcoursEngine {
     final personal = <Map<String, dynamic>>[];
     final off = <String>{};
     final startEvents = <Map<String, dynamic>>[];
+    final milestoneEvents = <Map<String, dynamic>>[];
     final accepted = <String>[];
     final rejected = <Map<String, dynamic>>[];
     final entries = journal is List ? journal : const [];
@@ -1541,8 +1560,14 @@ abstract final class ParcoursEngine {
           return {'type': was ? 'reminder_off' : 'reminder_on', 'task': code};
         case 'milestone':
         case '_milestone_clear':
+          // Engine review J1: a milestone is a dated event (effective instant max(at, received_at), backdating checked)
+          // applied only to the occurrences still open at its effective date; its date cannot be in the future.
           final m = _find(d['milestones'] ?? const [], _g(x, 'code'));
           if (m is! Map) return 'inconnu';
+          final ef = effective(x);
+          if (ef == null) return 'type';
+          if (ef.back) return 'antidate';
+          final effD = businessDate(ef.eff, offset)!;
           final mcode = m['code'] as String;
           final hadBefore = milestones.containsKey(mcode);
           final before = milestones[mcode];
@@ -1551,9 +1576,16 @@ abstract final class ParcoursEngine {
           } else {
             final md = parcoursDay(x['date']);
             if (md == null) return 'type';
+            if (md > effD) return 'date_future';
             if ((md - (start - startDay + _int(m['day']))).abs() > _int(m['max_shift_days'])) return 'hors_bornes';
             milestones[mcode] = x['date'];
           }
+          milestoneEvents.add({
+            'date': parcoursDate(effD),
+            'code': mcode,
+            'value': x['type'] == '_milestone_clear' ? null : x['date'],
+            'seq': x['_seq'] ?? 0,
+          });
           return hadBefore ? {'type': 'milestone', 'code': mcode, 'date': before} : {'type': '_milestone_clear', 'code': mcode};
         default:
           return 'type_inconnu';
@@ -1624,6 +1656,7 @@ abstract final class ParcoursEngine {
       'start_date': parcoursDate(start),
       'start_origin': parcoursDate(origin),
       'start_events': startEvents,
+      'milestone_events': milestoneEvents,
       'windows': windows,
       'window_events': events,
       'milestones': milestones,
@@ -1640,6 +1673,23 @@ abstract final class ParcoursEngine {
         'start_date': start != origin,
       },
     };
+  }
+
+  /// §9.4 ter Canonical order of the journal (Q-PARC-MS01-02): the engine replays the journal in the order received;
+  /// server and mobile pass it in THIS order: `at` normalised to the millisecond, then id (code unit order); an entry
+  /// whose `at` is unreadable comes after, in its original order. Explicit tie-break (Dart's List.sort is not stable).
+  static List<Object?> canonicalJournal(Object? entries) {
+    final list = [
+      for (final (i, e) in (entries is List ? entries : const []).indexed)
+        (e: e, i: i, at: e is Map ? _instantKey(e['at']) : null, id: e is Map && e['id'] is String ? e['id'] as String : ''),
+    ];
+    list.sort((x, y) {
+      if ((x.at == null) != (y.at == null)) return x.at == null ? 1 : -1;
+      if (x.at != null && x.at != y.at) return x.at!.compareTo(y.at!);
+      if (x.at != null && x.id != y.id) return x.id.compareTo(y.id);
+      return x.i.compareTo(y.i);
+    });
+    return [for (final x in list) x.e];
   }
 
   /// §9.5 Phase of a business date for an enrollment.
@@ -1684,7 +1734,6 @@ abstract final class ParcoursEngine {
     final aValues = a['values'] is Map ? a['values'] as Map : const {};
     final aEvents = a['window_events'] is Map ? a['window_events'] as Map : const {};
     final aAdjTasks = strs(_v(a['adjusted'], 'tasks'));
-    final aMilestones = a['milestones'] is Map ? a['milestones'] : const {};
     final aOff = strs(a['reminders_off']);
     final aPersonal = a['personal_tasks'] is List ? a['personal_tasks'] as List : const [];
     final aAdjParams = strs(_v(a['adjusted'], 'params'));
@@ -1707,16 +1756,25 @@ abstract final class ParcoursEngine {
     final lead = d['lead_days'] == null ? 0 : _int(d['lead_days']);
     final phases = d['phases'] as List;
 
-    // Milestones (§9.6): from the planned day of an entered milestone, due dates follow its real date.
-    final ms = <(int, int)>[];
-    for (final m in (d['milestones'] as List?) ?? const []) {
-      final real = parcoursDay(_v(aMilestones, m['code'] as String));
-      if (real != null) ms.add((_int(m['day']), real));
-    }
-    int shift(int day, int d0) {
+    // Milestones: only through dated events (milestone_events, engine review J1); a milestone table without events (forged
+    // or old adj) is ignored. The shift uses the day 0 and the milestones known BY THE OCCURRENCE.
+    final docMs = <(String, int)>[
+      for (final m in ((d['milestones'] as List?) ?? const []).cast<Map>()) (m['code'] as String, _int(m['day'])),
+    ];
+    final msEvs = <(int, String, int?, Object?)>[
+      for (final e in a['milestone_events'] is List ? a['milestone_events'] as List : const [])
+        if (e is Map &&
+            parcoursDay(e['date']) != null &&
+            e['code'] is String &&
+            ((e.containsKey('value') && e['value'] == null) || parcoursDay(e['value']) != null))
+          (parcoursDay(e['date'])!, e['code'] as String, e['value'] == null ? null : parcoursDay(e['value']), e['seq']),
+    ];
+    int shift(int day, int d0, Map<String, int>? msNow) {
+      if (msNow == null || msNow.isEmpty) return 0;
       var k = 0;
-      for (final (md, real) in ms) {
-        if (md <= day) k = real - (d0 + md);
+      for (final (code, md) in docMs) {
+        final v = msNow[code];
+        if (md <= day && v != null) k = v - (d0 + md);
       }
       return k;
     }
@@ -1729,41 +1787,55 @@ abstract final class ParcoursEngine {
       // B3 and D-17 P-14: window events (of this source) and start date events, in order (effective date, then rank in the
       // journal, window events first at a tie); each applies only if the occurrence is not closed at its date; at the
       // first closed occurrence nothing more applies (no requalification).
-      final evs = <(int, int, int, Object?, int?)>[]; // (date, seq, order, window, day0)
+      // Tie of the same effective date and rank (forged adj): start date, then milestone, then window (KIND_ORDER).
+      final evs = <_Ev>[];
       final wl = code is String && aEvents[code] is List ? aEvents[code] as List : const [];
       for (final ev in wl) {
         if (ev is! Map || !_isInt(ev['date']) || !_okWindow(ev['window'])) continue;
-        evs.add((_int(ev['date']), _isInt(ev['seq']) ? _int(ev['seq']) : 0, evs.length, ev['window'], null));
+        evs.add(_Ev(2, _int(ev['date']), _isInt(ev['seq']) ? _int(ev['seq']) : 0, evs.length, window: ev['window'] as Map));
       }
       if (originDay0 != null) {
         for (final (date, day0, seq) in startEvs) {
-          evs.add((date, _isInt(seq) ? _int(seq) : 0, evs.length, null, day0));
+          evs.add(_Ev(0, date, _isInt(seq) ? _int(seq) : 0, evs.length, day0: day0));
         }
       }
-      evs.sort((x, y) => x.$1 != y.$1 ? x.$1.compareTo(y.$1) : (x.$2 != y.$2 ? x.$2.compareTo(y.$2) : x.$3.compareTo(y.$3)));
+      for (final (date, mcode, value, seq) in msEvs) {
+        evs.add(_Ev(1, date, _isInt(seq) ? _int(seq) : 0, evs.length, mcode: mcode, mvalue: value));
+      }
+      evs.sort((x, y) => x.date != y.date
+          ? x.date.compareTo(y.date)
+          : x.seq != y.seq
+              ? x.seq.compareTo(y.seq)
+              : x.kind != y.kind
+                  ? x.kind.compareTo(y.kind)
+                  : x.order.compareTo(y.order));
       for (final (day, rank) in days) {
         if (day < b.sd || day > last) continue;
         var d0 = originDay0 ?? b.day0;
         var before = baseBefore;
         var after = baseAfter;
         var frozen = false;
+        Map<String, int>? msNow;
         for (var i = 0; i < evs.length; i++) {
           final ev = evs[i];
-          if (d0 + day + shift(day, d0) + after < ev.$1) {
+          if (d0 + day + shift(day, d0, msNow) + after < ev.date) {
             for (var j = i; j < evs.length && !frozen; j++) {
-              frozen = evs[j].$5 != null && evs[j].$5 != d0;
+              frozen = evs[j].kind == 0 && evs[j].day0 != d0;
             }
             break;
           }
-          if (ev.$5 == null) {
-            final w = ev.$4 as Map;
-            before = _int(w['before_days']);
-            after = _int(w['after_days']);
+          if (ev.kind == 2) {
+            before = _int(ev.window!['before_days']);
+            after = _int(ev.window!['after_days']);
+          } else if (ev.kind == 0) {
+            d0 = ev.day0!;
+          } else if (ev.mvalue == null) {
+            msNow?.remove(ev.mcode);
           } else {
-            d0 = ev.$5!;
+            (msNow ??= <String, int>{})[ev.mcode!] = ev.mvalue!;
           }
         }
-        final due = d0 + day + shift(day, d0);
+        final due = d0 + day + shift(day, d0, msNow);
         occ.add(_Occ(occ.length, '${_str(code)}#$rank', code, rank, kind, day, due, due - before, due + after, before, after,
             _phaseAt(d, day)?['code'] as String?, extra, frozen));
         if (occ.length > kParcoursMaxOccurrences) throw const _TooMany();
@@ -2083,13 +2155,16 @@ abstract final class ParcoursEngine {
     final j = journal is List ? journal : const [];
     final a1 = applyFarmAdjustments(doc, ctx, j);
     if (a1['ok'] != true) return a1;
-    final entry = <String, dynamic>{
+    // Candidate: { date, at, received_at? } (move) or { revert: <id of a start_date entry>, at, received_at? } (revert of a
+    // move, which can close windows too).
+    final c0 = <String, dynamic>{
       if (candidate is Map)
         for (final e in candidate.entries)
           if (e.key is String) e.key as String: e.value,
-      'id': '__apercu',
-      'type': 'start_date',
     };
+    final entry = c0['revert'] is String
+        ? <String, dynamic>{'id': '__apercu', 'type': 'revert', 'target': c0['revert'], 'at': c0['at'], 'received_at': c0['received_at']}
+        : <String, dynamic>{...c0, 'id': '__apercu', 'type': 'start_date'};
     final a2 = applyFarmAdjustments(doc, ctx, [...j, entry]);
     for (final r in (a2['rejected'] as List).cast<Map>()) {
       if (r['id'] == '__apercu') return {'ok': true, 'accepted': false, 'reason': r['reason'], 'closing': const []};
