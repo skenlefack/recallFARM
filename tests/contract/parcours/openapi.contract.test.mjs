@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 38 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 39 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 38);
+  assert.equal(OPS.length, 39);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -211,7 +211,10 @@ test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dan
 });
 
 test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minimale', () => {
-  const o = F.paths['/v1/admin/accounts/search'].get;
+  const o = F.paths['/v1/admin/accounts/search'].post;
+  assert.equal(F.paths['/v1/admin/accounts/search'].get, undefined, 'jamais le terme dans l URL');
+  assert.equal((o.parameters ?? []).length, 0, 'aucun parametre de requete');
+  assert.deepEqual(o.requestBody.content['application/json'].schema.required, ['q']);
   assert.deepEqual(o['x-roles'], ['platform_admin']);
   assert.equal(o.responses['200'].content['application/json'].schema.properties.data.maxItems, 10);
   const hit = F.components.schemas.AccountHit;
@@ -267,4 +270,15 @@ test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si
   assert.ok(V.errors(cell({ indicators: [], on_time_contributors: 3 }), S('OrgImpactView')).length > 0, 'taux de 3 fermes refuse');
   assert.deepEqual(V.errors(cell({ indicators: [], on_time_contributors: 3, on_time_bp: null }), S('OrgImpactView')), []);
   assert.match(F['x-labels'].contributors, /F6/);
+});
+
+test('ME-PARC-02 : pas des parametres ajustables (step entier, unite mineure pour un montant, defaut 1)', () => {
+  const st = PS.$defs.param.properties.step;
+  assert.equal(st.type, 'integer');
+  assert.equal(st.minimum, 1);
+  assert.equal(st.default, 1);
+  assert.match(F['x-display'].param_step, /unite mineure/);
+  const ex = readJson('packages/params/examples/parcours.poulet_chair_45j.json');
+  assert.equal(ex.params.find((p) => p.code === 'prix_aliment_kg').step, 25);
+  assert.equal(ex.params.find((p) => p.code === 'poids_vente_cible_kg').step, 100, 'decimal : 0,1 kg = 100 milliemes');
 });
