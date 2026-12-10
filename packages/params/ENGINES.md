@@ -48,8 +48,8 @@ Toute lecture par clé (politiques, ancienne valeur) ne voit que les clés propr
 
 Contrôle d'une valeur sous une politique : `libre` ou absente → acceptée ; `verrouillee` → refusée ; `ajout_seulement`
 hors du cas 3 (valeur simple, élément sans `code` texte, champ d'élément) → refusée (`ajout_seulement`) ; `bornee` :
-si `values` est une liste, acceptée seulement si elle y figure (égalité JSON : nombres par valeur, listes dans l'ordre,
-objets aux mêmes clés dans le même ordre) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
+si `values` est une liste, acceptée seulement si elle y figure (égalité **structurelle**, règle (g) : nombres par valeur,
+listes dans l'ordre, objets aux mêmes clés et mêmes valeurs **quel que soit l'ordre des clés**) ; sinon un nombre est exigé ; si `min_delta` ou `max_delta` est présent,
 **seul l'écart** à l'ancienne valeur est borné (`min`/`max` ignorés) et une ancienne valeur non numérique (absente,
 texte) fait refuser ; sinon `min ≤ v ≤ max`. Un élément nouveau d'une liste (cas 3) est ajouté sans contrôle de ses champs
 aux niveaux de pack ; au niveau ferme, voir « Élément nouveau à la ferme » ci-dessous (Q-PAR-WF-08).
@@ -74,6 +74,10 @@ Contre-signé (architecte, 2026-12-01) : texte ci-dessus conforme à `resolution
   `values` est présent mais pas une liste → refusée (`bornee`). Une clé est « gouvernée » (étape 1) dès que sa
   politique est présente et non `null`. Le studio refuse ces formes à la publication (erreur, pas avertissement).
 - (g) **`values`** : égalité profonde, indépendante de l'ordre des clés des objets (nombres par valeur, listes dans l'ordre).
+  Mise en œuvre exigée (R-BB01-03, architecte 2026-12-10) : comparer les formes canoniques des deux valeurs, clés de chaque
+  objet triées récursivement par unités de code, nombres par valeur (`7` = `7.0`) ; jamais `JSON.stringify` brut (TS) ni
+  `jsonEncode` brut (Dart), car PostgreSQL `jsonb` réordonne les clés (`{"to","from"}`) et une valeur égale serait refusée.
+  Une clé en plus ou en moins, ou une valeur différente, reste refusée (`bornee`). Vecteur : `resolution.json`, cas `R-BB01-03`.
 - (h) Un chemin de politique à deux points ou plus n'est pas pris en charge : le studio le refuse.
 - (d) **Clé de `message_template`** : `channel` ou `lang` absent ou `null` → chaîne vide (`message_template:x::fr`) ;
   `channel` et `lang` d'un niveau inférieur sont des propriétés ordinaires (valeur et provenance), comme en TS.
