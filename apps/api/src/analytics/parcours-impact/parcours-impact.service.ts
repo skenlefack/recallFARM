@@ -7,7 +7,7 @@ import { uuidV5 } from '../../params/engine/parcours';
 import { executionRows, impactRows, type ExecutionRow, type ImpactRow } from './aggregate';
 import { computeFarmCells } from './farm-impact';
 import { consentingFarms, loadFarmInputs } from './loader';
-import { lastQuarters, quarterBounds, yearBefore } from './periods';
+import { freezeEligible, lastQuarters, quarterBounds, yearBefore } from './periods';
 import type { FarmCell } from './types';
 
 /** Quarters kept up to date: the current one and the seven before it. Anything older is dropped (it would keep a consent that was withdrawn). */
@@ -72,8 +72,8 @@ export class ParcoursImpactService {
   }
 
   /**
-   * What to do with each period of the window (x-impact.org_frozen_periods): the current period is recomputed every night; a CLOSED period is
-   * computed once and then frozen (a farm that enters is never added to the past); when a farm that contributed to a frozen period is no longer
+   * What to do with each period of the window (x-impact.org_frozen_periods): an open period, or one closed for less than 30 days, is recomputed every
+   * night; a closed period is frozen once the grace period has passed (and only if somebody contributed) (a farm that enters is never added to the past); when a farm that contributed to a frozen period is no longer
    * consenting (withdrawal, farm detached or deleted, refusal of the measure), the whole period is masked, without recomputing on the owners left.
    */
   private async planOf(orgId: string, farms: ConsentingFarm[], cells: FarmCell[], periods: string[], today: string): Promise<Plan> {
@@ -86,13 +86,14 @@ export class ParcoursImpactService {
     const plan: Plan = { recompute: new Set(), withdraw: [], freeze: [], window: periods };
     for (const p of periods) {
       const frozen = known.get(p);
-      const closed = quarterBounds(p).end < today;
-      if (closed && frozen) {
+      if (frozen) {
         if (frozen.withdrawn || frozen.farm_ids.some((id) => !consenting.has(id))) plan.withdraw.push(p);
         continue;
       }
       plan.recompute.add(p);
-      if (closed) plan.freeze.push({ period: p, farm_ids: [...new Set(cells.filter((c) => c.period === p).map((c) => c.farm_id))].sort() });
+      // Frozen only after the grace period (late syncs still enter), and never while nobody contributes: an empty period stays open.
+      const ids = [...new Set(cells.filter((c) => c.period === p).map((c) => c.farm_id))].sort();
+      if (freezeEligible(p, today) && ids.length > 0) plan.freeze.push({ period: p, farm_ids: ids });
     }
     return plan;
   }
@@ -132,11 +133,13 @@ export class ParcoursImpactService {
     for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats']) {
       await this.ds.query(`DELETE FROM ${t} WHERE organisation_id <> ALL($1::uuid[])`, [orgIds]);
     }
-    await this.ds.query(`DELETE FROM parcours_impact_freezes WHERE organisation_id <> ALL($1::uuid[])`, [orgIds]);
+    // The freezes are KEPT and withdrawn: a Structure that comes back must find its closed periods masked, never recomputed on the farms that return.
+    await this.ds.query(`UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids = '{}' WHERE organisation_id <> ALL($1::uuid[]) AND NOT withdrawn`, [orgIds]);
   }
 
   private async purgeOrg(orgId: string): Promise<void> {
-    for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats', 'parcours_impact_freezes']) await this.ds.query(`DELETE FROM ${t} WHERE organisation_id = $1`, [orgId]);
+    for (const t of ['parcours_impact_snapshots', 'parcours_execution_stats']) await this.ds.query(`DELETE FROM ${t} WHERE organisation_id = $1`, [orgId]);
+    await this.ds.query(`UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids = '{}' WHERE organisation_id = $1 AND NOT withdrawn`, [orgId]);
   }
 
   /**
@@ -189,7 +192,7 @@ export class ParcoursImpactService {
           [orgId, p],
         );
         await m.query(`UPDATE parcours_execution_stats SET masked = true, contributors = NULL, stats = NULL, computed_at = now() WHERE organisation_id = $1 AND period = $2 AND NOT masked`, [orgId, p]);
-        await m.query(`UPDATE parcours_impact_freezes SET withdrawn = true WHERE organisation_id = $1 AND period = $2`, [orgId, p]);
+        await m.query(`UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids = '{}' WHERE organisation_id = $1 AND period = $2`, [orgId, p]);
       }
       for (const f of plan.freeze) {
         await m.query(`INSERT INTO parcours_impact_freezes (organisation_id, period, farm_ids) VALUES ($1, $2, $3::uuid[]) ON CONFLICT (organisation_id, period) DO NOTHING`, [orgId, f.period, f.farm_ids]);

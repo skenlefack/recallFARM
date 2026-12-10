@@ -477,6 +477,67 @@ describe('closed periods are frozen (x-impact.org_frozen_periods)', () => {
     expect(cell(await rows(org), 'mini')!.contributors).toBe(10);
   });
 
+  const noPublishedPast = async (org: string) => {
+    const past = (await rows(org)).filter((r) => r.period === PAST);
+    expect(past.filter((r) => !r.masked)).toEqual([]);
+    expect((await rows(org, 'parcours_execution_stats')).filter((r) => r.period === PAST && !r.masked)).toEqual([]);
+  };
+
+  it('case A : a night that fails keeps the freezes (withdrawn); the republication leaves the closed period masked', async () => {
+    const org = await newOrg();
+    await farmers(org, 6, { startAgo: 140 });
+    await svc.run();
+    expect(cell(await rows(org), 'mini', null, PAST)!.masked).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const spy = jest.spyOn(svc as any, 'cellsOf');
+    spy.mockImplementation(async () => {
+      throw new Error('boom');
+    });
+    try {
+      expect((await svc.run()).failed_organisations).toBeGreaterThanOrEqual(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await rows(org)).toEqual([]);
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_freezes WHERE organisation_id = $1 AND withdrawn AND farm_ids = '{}'`, [org])).n).toBeGreaterThan(0);
+    await svc.run(); // the Structure is republished
+    await noPublishedPast(org);
+    expect(cell(await rows(org), 'mini', null, PAST) ?? { masked: true }).toMatchObject({ masked: true });
+  });
+
+  it('case B : everybody withdraws, then 6 owners come back: the closed period stays masked', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 6, { startAgo: 140 });
+    await svc.run();
+    for (const f of fs) await withdraw(f.user, org);
+    await svc.run();
+    expect(await rows(org)).toEqual([]);
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_freezes WHERE organisation_id = $1`, [org])).n).toBeGreaterThan(0);
+    for (const f of fs) {
+      await db.query(`INSERT INTO consents (user_id, organisation_id, scope, granted, text_version, created_at) VALUES ($1, $2, 'partage_organisation', true, 'v2', now() + interval '5 seconds')`, [f.user, org]);
+    }
+    await svc.run();
+    await noPublishedPast(org);
+  });
+
+  it('a period nobody contributed to is not frozen while it stays empty', async () => {
+    const org = await newOrg();
+    await farmers(org, 5); // current quarter only
+    await svc.run();
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_freezes WHERE organisation_id = $1`, [org])).n).toBe(0);
+  });
+
+  it('the erasure of a farm withdraws the periods it contributed to and forgets its id', async () => {
+    const org = await newOrg();
+    const fs = await farmers(org, 5, { startAgo: 140 });
+    await svc.run();
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_freezes WHERE organisation_id = $1 AND $2::uuid = ANY(farm_ids)`, [org, fs[0].farm])).n).toBe(1);
+    await db.query(`UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids = '{}' WHERE farm_ids && $1::uuid[]`, [[fs[0].farm]]); // the statement of retention.service.ts
+    expect((await one(`SELECT count(*)::int AS n FROM parcours_impact_freezes WHERE organisation_id = $1 AND $2::uuid = ANY(farm_ids)`, [org, fs[0].farm])).n).toBe(0);
+    await svc.run();
+    await noPublishedPast(org);
+  });
+
   it('migration 036 up/down/up keeps the frozen periods', async () => {
     const org = await newOrg();
     await farmers(org, 5, { startAgo: 140 });

@@ -37,11 +37,13 @@ describe('executeDeletion (fonction, transaction de l appelant)', () => {
     const erase = log.findIndex((q) => q.startsWith('SELECT rf_erase_parcours_farm(f)'));
     const closed = log.findIndex((q) => q.startsWith("UPDATE users SET phone = 'supprime:'"));
     expect(erase).toBeGreaterThan(closed);
+    // DI-PARC-02: the frozen periods that remember these farms are withdrawn and their ids erased, after the erasure of the journeys
+    expect(log.findIndex((q) => q.startsWith('UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids'))).toBeGreaterThan(erase);
     expect(closed).toBeGreaterThan(-1);
     // a closed account without farm calls nothing
     const none: string[] = [];
     await executeDeletion(em(none, 'u1') as never, { id: 'r1', user_id: 'u1' }, { record: jest.fn(async () => undefined) });
-    expect(none.some((q) => q.includes('rf_erase_parcours_farm'))).toBe(false);
+    expect(none.some((q) => q.includes('rf_erase_parcours_farm') || q.includes('parcours_impact_freezes'))).toBe(false);
   });
 
   it('compte disparu : demande close, aucun fichier, aucun audit', async () => {

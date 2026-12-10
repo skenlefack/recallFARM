@@ -177,6 +177,9 @@ export async function executeDeletion(em: EntityManager, req: DeletionRequest, a
   // closed: the database only allows it for a terminal farm (farm deleted AND owner closed), never for a restorable one.
   if (farmIds.length) {
     await em.query(`SELECT rf_erase_parcours_farm(f) FROM unnest($1::uuid[]) f`, [farmIds]);
+    // The frozen periods of the Structure snapshots (DI-PARC-02) remember farm ids: the periods the farms contributed to are withdrawn (masked for
+    // good) and the ids are erased with them.
+    await em.query(`UPDATE parcours_impact_freezes SET withdrawn = true, farm_ids = '{}' WHERE farm_ids && $1::uuid[]`, [farmIds]);
   }
   await em.query(`UPDATE account_requests SET status = 'executee', completed_at = now() WHERE id = $1`, [req.id]);
   await audit.record(
