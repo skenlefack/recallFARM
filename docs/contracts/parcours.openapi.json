@@ -2929,6 +2929,7 @@
            "avis_veterinaire",
            "meteo",
            "deja_fait_ailleurs",
+           "erreur_de_saisie",
            "autre"
           ]
          }
@@ -5778,9 +5779,10 @@
          "price_basis": {
           "enum": [
            "prix_moyens_pays",
+           "prix_par_defaut",
            "prix_ferme"
           ],
-          "description": "prix_moyens_pays : defauts by_currency du parcours dans la devise de la ferme, avant toute saisie de prix par la ferme ; affiche avec « ≈ » et la mention « calculee avec les prix moyens du pays » (cle i18n parcours.marge.prix_moyens_pays, D-17 P-13)."
+          "description": "prix_moyens_pays : prix de l objet parcours_prices du pack PAYS de la ferme (docs/contracts/schemas/pack-objet-prix-parcours.schema.json), mention « calculee avec les prix moyens du pays » ; prix_par_defaut : sans cet objet, defauts by_currency du parcours (une devise partagee par plusieurs pays, XAF : 6 pays), mention « calculee avec des prix moyens par defaut » ; prix_ferme : prix ajustes par la ferme. Toujours affiche avec « ≈ » (D-17 P-13, contre-relecture v2 point 7). Cles i18n parcours.marge.<price_basis>."
          }
         }
        },
@@ -6082,6 +6084,7 @@
          "avis_veterinaire",
          "meteo",
          "deja_fait_ailleurs",
+         "erreur_de_saisie",
          "autre"
         ]
        },
@@ -6359,8 +6362,10 @@
       "enum": [
        "fait",
        "annule",
-       "reporte"
-      ]
+       "reporte",
+       "retire"
+      ],
+      "description": "retire : retrait d une realisation erronee (motif obligatoire, ex. erreur_de_saisie), permis sur une tache critique, journalise ; ce n est pas une annulation : l occurrence redevient non faite (ENGINES.md §9.6, contre-relecture v2 point 6)."
      },
      "at": {
       "type": "string",
@@ -6387,6 +6392,7 @@
        "avis_veterinaire",
        "meteo",
        "deja_fait_ailleurs",
+       "erreur_de_saisie",
        "autre"
       ]
      },
@@ -6614,6 +6620,10 @@
      },
      "reportee": {
       "type": "boolean"
+     },
+     "realisation_retiree": {
+      "type": "boolean",
+      "description": "Une realisation anterieure a ete retiree (etat retire)."
      },
      "rattrapable": {
       "type": "boolean",
@@ -7877,7 +7887,7 @@
  "x-task-log": {
   "namespace": "6f1d3c2a-8b4e-5a7f-9c0d-1e2f3a4b5c6d",
   "name": "<enrollment_id en minuscules>/<log_date>",
-  "log_date": "done_date pour une entree fait ; sinon la date metier de at dans le fuseau du pays (serveur : fuseau du pack pays ; mobile : date du jour de l appareil, Q-PAR-SPEC-04). log_date ne sert qu a ranger : une meme occurrence peut avoir des entrees dans plusieurs lignes, le moteur les lit toutes.",
+  "log_date": "done_date pour une entree fait ; sinon la date metier de at dans le fuseau du pays : serveur = fuseau du pack pays ; mobile = decalage du pays recu avec le manifeste de la ferme (utc_offset_minutes, ENGINES.md §9.4, Q-PARC-19), decalage de l appareil seulement avant tout manifeste. log_date ne sert qu a ranger : une meme occurrence peut avoir des entrees dans plusieurs lignes, le moteur les lit toutes.",
   "post": "POST task-entries idempotent sur id d entree ; doublon exact (meme id, meme contenu) -> 200 ; meme id, contenu different -> 409 PARC-ENTREE-CONFLIT",
   "vector": "packages/params/vectors/parcours.json groupe task_log_id"
  },
@@ -8013,44 +8023,8 @@
   }
  },
  "x-baseline": {
-  "volaille": {
-   "form": "farm_baseline_volaille (pack filiere.volaille, ecran M09 « Vos bandes d avant »)",
-   "fields": [
-    {
-     "code": "morts_sur_100",
-     "type": "integer",
-     "min": 0,
-     "max": 100,
-     "kpi": "mortalite_cumulee"
-    },
-    {
-     "code": "poids_vente_kg",
-     "type": "decimal",
-     "min": 0.5,
-     "max": 6,
-     "kpi": "poids_moyen_g"
-    },
-    {
-     "code": "age_vente_j",
-     "type": "integer",
-     "min": 21,
-     "max": 120
-    },
-    {
-     "code": "gain_par_sujet",
-     "type": "money",
-     "kpi": "marge_par_sujet"
-    },
-    {
-     "code": "bandes_par_an",
-     "type": "integer",
-     "min": 1,
-     "max": 12
-    }
-   ],
-   "unknown": "chaque question accepte « Je ne sais pas » (champ absent, jamais 0)",
-   "decided": "D-17 P-13"
-  }
+  "rule": "La situation de depart d une speculation est le formulaire `form` applies_to: farm_baseline du pack filiere de cette speculation (moteur de formulaires) : questions, types, bornes et indicateurs relies sont du CONTENU DE PACK, jamais du contrat (aucune espece ici). Chaque question accepte « Je ne sais pas » : champ absent, jamais 0. BaselineDto.attributes est valide par ce formulaire.",
+  "content": "D-17 P-13 point 6 : le contenu volaille (5 questions de l ecran M09) est ecrit par MP-PARC-06 dans filiere.volaille (lot P2-parcours)."
  },
  "x-changelog": [
   {
