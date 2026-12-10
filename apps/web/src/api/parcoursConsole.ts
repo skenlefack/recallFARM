@@ -168,6 +168,8 @@ export interface OrgAdjustmentByFarm {
 }
 
 export interface OrgAdjustmentsView {
+  /** Page suivante de by_farm (500 au plus par page) ; null a la derniere. */
+  next_cursor?: string | null;
   organisation_id: UUID;
   k_min: 5;
   aggregate: OrgAdjustmentAggregate[];
@@ -279,7 +281,7 @@ export const parcoursConsole = {
 
   orgImpact: (orgId: UUID, period: string, speculation?: string) => http.get<OrgImpactView>(`/organisations/${orgId}/parcours-impact`, { period, speculation }),
   orgExecution: (orgId: UUID, period: string, speculation?: string) => http.get<OrgExecutionView>(`/organisations/${orgId}/parcours-execution`, { period, speculation }),
-  orgAdjustments: (orgId: UUID, period: string, parcours?: string) => http.get<OrgAdjustmentsView>(`/organisations/${orgId}/parcours-adjustments`, { period, parcours }),
+  orgAdjustments: (orgId: UUID, period: string, parcours?: string, cursor?: string | null) => http.get<OrgAdjustmentsView>(`/organisations/${orgId}/parcours-adjustments`, { period, parcours, cursor: cursor ?? undefined }),
 
   messaging: (orgId: UUID, month?: string) => http.get<OrgMessagingView>(`/organisations/${orgId}/parcours-messaging`, { month }),
   putMessaging: (orgId: UUID, dto: OrgMessagingDto) => request<OrgMessagingView>('PUT', `/organisations/${orgId}/parcours-messaging`, { body: dto }),

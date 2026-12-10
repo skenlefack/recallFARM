@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgAdjustmentsView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
@@ -8,7 +8,7 @@ import './i18n';
 
 const shortId = (id: string) => id.slice(0, 8);
 
-export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView; canDetail: boolean }) {
+export function AdjustmentsTable({ view, canDetail, hasMore = false, loadingMore = false, onMore }: { view: OrgAdjustmentsView; canDetail: boolean; hasMore?: boolean; loadingMore?: boolean; onMore?: () => void }) {
   const [detail, setDetail] = useState(false);
   // un reglage masque ne reapparait pas dans le detail par ferme
   const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a)).map((a) => a.param));
@@ -94,6 +94,11 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
                   </table>
                 </div>
               )}
+              {hasMore && (
+                <button type="button" className="btn btn-ghost" style={{ marginTop: 8 }} onClick={onMore} disabled={loadingMore}>
+                  {t('porg.adj.detail.more')}
+                </button>
+              )}
             </section>
           )}
         </div>
@@ -103,7 +108,16 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
 }
 
 export default function AdjustmentsCard({ orgId, period, enabled }: { orgId: string; period: string; enabled: boolean }) {
-  const q = useQuery({ queryKey: ['porg-adjustments', orgId, period], queryFn: () => parcoursConsole.orgAdjustments(orgId, period), enabled });
+  const q = useInfiniteQuery({
+    queryKey: ['porg-adjustments', orgId, period],
+    queryFn: ({ pageParam }) => parcoursConsole.orgAdjustments(orgId, period, undefined, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (p) => p.next_cursor ?? null,
+    enabled,
+  });
+  // l'agregat est le meme sur chaque page : on garde la premiere ; by_farm s'ajoute page apres page
+  const first = q.data?.pages[0];
+  const view: OrgAdjustmentsView | undefined = first ? { ...first, by_farm: q.data!.pages.flatMap((p) => p.by_farm) } : undefined;
   return (
     <Card id="porg-adjustments" title={t('porg.adj.title')} padded>
       <p className="muted small" style={{ marginTop: 0 }}>{t('porg.adj.sub')}</p>
@@ -113,10 +127,10 @@ export default function AdjustmentsCard({ orgId, period, enabled }: { orgId: str
         <SkeletonRows rows={3} cols={4} />
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
-      ) : !q.data || (q.data.aggregate.length === 0 && q.data.by_farm.length === 0) ? (
+      ) : !view || (view.aggregate.length === 0 && view.by_farm.length === 0) ? (
         <EmptyState title={t('porg.adj.empty.title')}>{t('porg.adj.empty.body')}</EmptyState>
       ) : (
-        <AdjustmentsTable view={q.data} canDetail />
+        <AdjustmentsTable view={view} canDetail hasMore={!!q.hasNextPage} loadingMore={q.isFetchingNextPage} onMore={() => q.fetchNextPage()} />
       )}
     </Card>
   );
