@@ -39,7 +39,9 @@ function generate(spec: Json): Json {
   return P.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
 }
 const policyOf = (c: Json): Json => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
-const named = (g: string): [string, Json][] => (V[g] as Json[]).map((c) => [c.name, c]);
+/** Opt-in bench (like workflows.spec.ts): PARCOURS_BENCH=1 npx jest src/params/engine/parcours.spec.ts */
+const bench = process.env.PARCOURS_BENCH === '1' ? it : it.skip;
+const named =(g: string): [string, Json][] => (V[g] as Json[]).map((c) => [c.name, c]);
 
 describe('parcours.json (shared vectors, TS)', () => {
   it('version 1, every group read by this file, unique names', () => {
@@ -170,6 +172,40 @@ describe('parcours.json (shared vectors, TS)', () => {
       subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, n);
       subset(r.protocol, c.expected.protocol, `${n} protocole`);
     });
+  });
+
+  bench('bench: lot de 365 jours a 20 taches quotidiennes, et 10 000 occurrences (chiffres imprimes, ENGINES 9.15)', () => {
+    const lot = (days: number, tasks: number): Json => ({
+      kind: 'parcours',
+      code: 'bench',
+      version: '1.0.0',
+      level: 'global',
+      subject: { type: 'batch', species: 'esp_a' },
+      duration_days: days,
+      phases: [
+        { code: 'a', from_day: 0, to_day: Math.floor(days / 2) - 1 },
+        { code: 'b', from_day: Math.floor(days / 2), to_day: days - 1 },
+      ],
+      tasks: Array.from({ length: tasks }, (_x, i) => ({ code: `t${i}`, every_days: 1, window: { before_days: 0, after_days: 1 }, category: 'c', reminder: { enabled: true } })),
+    });
+    const measure = (doc: Json, label: string): void => {
+      const entries = [{ key: 't0#3', state: 'fait', done_date: '2026-01-04', at: '2026-01-04T08:00:00Z' }];
+      const ctx = { today: '2026-06-01' };
+      const enr = { start_date: '2026-01-01', start_day: 0 };
+      let r: Json = P.generateTasks(doc, enr, null, entries, ctx); // warm-up
+      const n = 20;
+      const t0 = process.hrtime.bigint();
+      for (let i = 0; i < n; i++) r = P.generateTasks(doc, enr, null, entries, ctx);
+      const ms = Number(process.hrtime.bigint() - t0) / 1e6 / n;
+      const t1 = process.hrtime.bigint();
+      for (let i = 0; i < n; i++) P.executionReport(r.occurrences, { grave_delay_days: 2 });
+      const rep = Number(process.hrtime.bigint() - t1) / 1e6 / n;
+      // eslint-disable-next-line no-console
+      console.log(`parcours TS: ${label} : ${r.occurrences.length} occurrences, generateTasks = ${ms.toFixed(2)} ms, executionReport = ${rep.toFixed(2)} ms`);
+      expect(r.ok).toBe(true);
+    };
+    measure(lot(365, 20), '365 j x 20 taches');
+    measure(lot(500, 20), '500 j x 20 taches (limite de 10 000)');
   });
 
   it('a wrong expectation is seen (guard against a test green by omission)', () => {

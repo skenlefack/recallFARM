@@ -306,7 +306,7 @@ const isStr = (v: unknown): v is string => typeof v === 'string';
 const has = (v: unknown): boolean => v !== undefined && v !== null;
 /** At most [n] decimals (ENGINES.md §9.1). */
 const dec = (v: unknown, n: number): v is number => isNum(v) && Math.abs(v * 10 ** n - Math.round(v * 10 ** n)) < 1e-6;
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const clone = <T>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 /** Canonical JSON (sorted keys): equality of policy values. */
 const canon = (v: unknown): string =>
   Array.isArray(v)
@@ -1095,7 +1095,8 @@ function bind(doc: unknown, enr: unknown): Bound | Failure<'invalid_parcours' | 
   return { doc, s, sd, day0: s - sd };
 }
 
-const phaseAt = (doc: ParcoursDoc, d: number): ParcoursPhase | null => doc.phases.find((p) => p.from_day <= d && d <= p.to_day) ?? null;
+/** Phase of a day of the path: phases tile `[-lead_days, duration_days - 1]` in a valid document. */
+const phaseAt = (doc: ParcoursDoc, d: number): ParcoursPhase => doc.phases.find((p) => p.from_day <= d && d <= p.to_day)!;
 
 export interface PhaseOnResult {
   ok: true;
@@ -1261,7 +1262,7 @@ export function generateTasks(
     days.forEach((d, n) => {
       if (d < b.sd || d > last) return;
       const due = b.day0 + d + shift(d);
-      occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d)?.code ?? null, ...extra });
+      occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d).code, ...extra });
     });
     return occ.length <= PARCOURS_MAX_OCCURRENCES;
   };
@@ -1480,7 +1481,6 @@ export interface TaskReminder {
   critical: boolean;
 }
 
-const MOMENTS: ReminderMoment[] = ['ouverture', 'fermeture', 'retard', 'escalade'];
 const REMINDED: ParcoursStatus[] = ['a_venir', 'en_cours', 'reportee', 'non_realisee'];
 
 /** Reminder dates within [today, today + 7] (ENGINES.md §9.8). Quotas, quiet hours and consents: the scheduler. */
@@ -1490,7 +1490,7 @@ export function taskReminders(occurrences: Occurrence[], policy: TrackingPolicy,
   const r = policy.reminders;
   const maxRel = policy.limits.max_relances_per_task;
   const esc = r.escalation;
-  const out: (TaskReminder & { i: number; m: number })[] = [];
+  const out: (TaskReminder & { i: number })[] = [];
   occurrences.forEach((o, i) => {
     if ((o.reminder !== 'app' && o.reminder !== 'externe') || !REMINDED.includes(o.status)) return;
     const ws = parcoursDay(o.window_start)!;
@@ -1507,10 +1507,11 @@ export function taskReminders(occurrences: Occurrence[], policy: TrackingPolicy,
     for (const [moment, d, cls] of cand) {
       if (d < t || d > t + PARCOURS_REMINDER_HORIZON_DAYS || seen.has(d)) continue;
       seen.add(d);
-      out.push({ key: o.key, moment, send_date: parcoursDate(d), channel_class: cls, critical: o.critical, i, m: MOMENTS.indexOf(moment) });
+      out.push({ key: o.key, moment, send_date: parcoursDate(d), channel_class: cls, critical: o.critical, i });
     }
   });
-  out.sort((x, y) => (x.send_date < y.send_date ? -1 : x.send_date > y.send_date ? 1 : x.i - y.i || x.m - y.m));
+  // Same date: occurrence rank (one reminder per key and date, so no further tie).
+  out.sort((x, y) => (x.send_date < y.send_date ? -1 : x.send_date > y.send_date ? 1 : x.i - y.i));
   return { ok: true, reminders: out.map(({ key, moment, send_date, channel_class, critical }) => ({ key, moment, send_date, channel_class, critical })) };
 }
 
@@ -1636,9 +1637,9 @@ export function budget(doc: unknown, values: Record<string, unknown> | null | un
     const a2 = a1 === null ? null : mul(a1, price.amount_minor);
     if (a2 === null) return { ok: false, error: 'overflow', line: l.code };
     const amount = roundDiv(a2, 1000);
+    // amount <= MAX_SAFE / 1000 and at most 100 lines (parcoursErrors): the sums stay exact integers.
     if (l.kind === 'cout') cost += amount;
     else revenue += amount;
-    if (cost > MAX_SAFE || revenue > MAX_SAFE) return { ok: false, error: 'overflow', line: l.code };
     lines.push({ code: l.code, kind: l.kind, quantity_milli: qm, base_count: base, amount_minor: amount });
   }
   const done = missing.length === 0;
@@ -1802,7 +1803,7 @@ export function startFromTarget(doc: unknown, target: string): { ok: true; start
   if (!isObj(an) || an.type !== 'cible') return { ok: false, error: 'not_anchored' };
   const t = parcoursDay(target);
   if (t === null) return { ok: false, error: 'invalid_date' };
-  return { ok: true, start_date: parcoursDate(t - an.target_day), start_day: 0 };
+  return { ok: true, start_date: parcoursDate(t - an.target_day!), start_day: 0 };
 }
 
 /** End of the withdrawal period = act + max(product notice, path floor); neither: null. Sales stay blocked until then (RG-VEN-02). */

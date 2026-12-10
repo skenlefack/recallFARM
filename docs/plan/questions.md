@@ -551,3 +551,17 @@ Q-PARC-SEC-01 a Q-PARC-SEC-16 : detail et reponses par defaut dans `docs/securit
 l'architecte avant l'ADR : Q-PARC-SEC-01 (statuts D-17 / studio), 02 (role expert), 06 (lot en cours), 13 (verrou et hors ligne).
 Pour le PO : 03 (preuve d'expertise), 04 (experts de Structure), 08 (nom du validateur distribue), 09 (portee du consentement),
 11 (IA hors plateforme), 14 (qui paie les SMS des Structures), 15 (taches critiques), 16 (bornes de la date de demarrage).
+
+## Questions de moteurs-parametrage (MP-PARC-01, moteur TS des parcours, 2026-12-10, branche feat/P2-parcours-MP01)
+
+Aucun vecteur de `vectors/parcours.json` n'a paru faux : les 112 cas passent en TS a l'identique de l'oracle. Les points ci-dessous
+sont des ecarts ou des trous de l'oracle et de ENGINES §9 hors vecteurs (trouves par revue et par un test differentiel TS/oracle de
+20 000 documents mutes) ; ils concernent aussi le moteur Dart (MP-PARC-02). Pour l'architecte (correctifs v2 en cours).
+
+| ID | Question | Choix du moteur TS en attendant |
+|---|---|---|
+| Q-PARC-MP01-01 | Oracle `dayNumber` : `Date.UTC(y, ...)` lit les annees 0000-0099 comme 1900-1999 (le `+ (y < 100 ? 0 : 0)` ne corrige rien). Une date `0050-03-01` n'a pas le meme numero en oracle et en Dart. | TS : `daysFromCivil` d'EXPRESSIONS (annees reelles 0000-9999). Proposition : meme regle dans l'oracle et un vecteur d'annee < 100. |
+| Q-PARC-MP01-02 | Oracle `healthProtocol` : leve une exception si `subject` est absent, car §9.2 ne controle pas `subject` (schema seulement). | TS : `species` absent (undefined) dans le protocole. Proposition : `subject_invalid` dans §9.2 ou regle ecrite. |
+| Q-PARC-MP01-03 | Oracle `resolveParcours` : leve une exception sur un element de liste qui n'est pas un objet (resserrement sanitaire) et sur une valeur `undefined` ; une politique inconnue y vaut `verrouillee` alors que `resolution.ts` (§1) la laisse passer. | TS : elements non objets ignores, `undefined` copie tel quel, politique inconnue = `verrouillee` (comme l'oracle). A trancher pour §1 et §9.3. |
+| Q-PARC-MP01-04 | Aucun vecteur pour `degreeDaysEnd` -> `too_long` ; le controle de depassement des totaux du budget (§9.10) est inatteignable (montant de ligne <= 2^53/1000, 100 lignes au plus). | TS : `too_long` couvert par un test de branches ; controle des totaux retire (commentaire). Proposition : vecteur `too_long` (365 / 366 degres-jours a 0,1 C). |
+| Q-PARC-MP01-05 | `ctx.start_day` de `applyFarmAdjustments` n'est pas valide (l'oracle calcule `start - "x"` = NaN pour un jalon). | TS : non numerique -> 0. Proposition : `invalid_start_day` comme §9.5. |
