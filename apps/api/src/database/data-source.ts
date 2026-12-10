@@ -35,13 +35,15 @@ import { PurgeNoticeChannels1761500000031 } from './migrations/1761500000031-Pur
 import { UsersAccountOrigin1761500000032 } from './migrations/1761500000032-UsersAccountOrigin';
 import { RetentionIndexes1761500000033 } from './migrations/1761500000033-RetentionIndexes';
 import { Parcours1761500000034 } from './migrations/1761500000034-Parcours';
+import { ParcoursImpactContributors1761500000035 } from './migrations/1761500000035-ParcoursImpactContributors';
+import { ParcoursImpactFreezes1761500000036 } from './migrations/1761500000036-ParcoursImpactFreezes';
 
 // Keep business dates as 'YYYY-MM-DD' strings and return numerics/bigints as JS numbers.
 types.setTypeParser(1082, (v: string) => v); // date
 types.setTypeParser(20, (v: string) => Number(v)); // int8
 types.setTypeParser(1700, (v: string) => Number(v)); // numeric
 
-export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011, SyncCursorSafe1761500000013, ConsentsKeysetIndex1761500000014, AuditLogAppendOnly1761500000015, ConsentsSharedIndex1761500000016, DefinerFunctionsHardening1761500000017, MembershipScopeHistory1761500000018, ReminderRecomputePending1761500000019, PaymentAggregators1761500000021, AdminNotifications1761500000022, PasswordAuth1761500000025, TrialAccountColumns1761500000026, SignupTrialTables1761500000027, SignupPassword1761500000028, OutboundMessagesEmailIndexes1761500000029, OutboundMessagesEmailRecipient1761500000030, PurgeNoticeChannels1761500000031, UsersAccountOrigin1761500000032, RetentionIndexes1761500000033, Parcours1761500000034];
+export const MIGRATIONS = [InitSchema1761500000000, OptionalPostgis1761500000001, PostgisLocation1761500000002, AnalyticsDaily1761500000003, Integrations1761500000004, PaymentOpenGuard1761500000005, SyncPushLocks1761500000006, MoneyCurrencyCheck1761500000007, RecomputeIndexes1761500000010, MetricsPartialIndexes1761500000011, SyncCursorSafe1761500000013, ConsentsKeysetIndex1761500000014, AuditLogAppendOnly1761500000015, ConsentsSharedIndex1761500000016, DefinerFunctionsHardening1761500000017, MembershipScopeHistory1761500000018, ReminderRecomputePending1761500000019, PaymentAggregators1761500000021, AdminNotifications1761500000022, PasswordAuth1761500000025, TrialAccountColumns1761500000026, SignupTrialTables1761500000027, SignupPassword1761500000028, OutboundMessagesEmailIndexes1761500000029, OutboundMessagesEmailRecipient1761500000030, PurgeNoticeChannels1761500000031, UsersAccountOrigin1761500000032, RetentionIndexes1761500000033, Parcours1761500000034, ParcoursImpactContributors1761500000035, ParcoursImpactFreezes1761500000036];
 
 export function dataSourceOptions(url: string, extra: Partial<DataSourceOptions> = {}): DataSourceOptions {
   return {

@@ -459,15 +459,15 @@ describe('synchronisation, k-anonymity and constraints', () => {
     await db.query(`INSERT INTO reminders (id, farm_id, source_type, source_id, due_date) VALUES ($1, $2, 'parcours_task', $3, '2026-12-20')`, [randomUUID(), farmId, enr]);
   });
   it.each([
-    ['impact', `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
-    ['execution', `INSERT INTO parcours_execution_stats (id, organisation_id, period, speculation, masked, farms) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
+    ['impact', `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
+    ['execution', `INSERT INTO parcours_execution_stats (id, organisation_id, period, speculation, masked, contributors) VALUES ($1, $2, '2026-S2', 'volaille', false, $3)`],
   ])('k >= 5 on the %s aggregate: 4 farms refused, 5 accepted, a masked row carries no value', async (_n, sql) => {
     await refused(sql, [randomUUID(), orgId, 4], /_k_chk/);
     await refused(sql, [randomUUID(), orgId, null], /_k_chk/);
     await db.query(sql.replace('volaille', `v_${randomUUID().slice(0, 6)}`), [randomUUID(), orgId, 5]);
   });
   it('a masked impact row with a value is refused; a masked empty row is accepted', async () => {
-    await refused(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, farms, on_time_bp) VALUES ($1, $2, '2026-S2', 'chien', true, 7, 5000)`, [randomUUID(), orgId], /_k_chk/);
+    await refused(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked, contributors, on_time_bp) VALUES ($1, $2, '2026-S2', 'chien', true, 7, 5000)`, [randomUUID(), orgId], /_k_chk/);
     await db.query(`INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, masked) VALUES ($1, $2, '2026-S2', 'chien', true)`, [randomUUID(), orgId]);
   });
   it('an expert attestation cannot be verified by its beneficiary, and a platform one has no Structure', async () => {
@@ -614,6 +614,8 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     const versionRows = await count('parcours_versions');
     const adjRows = await count('parcours_adjustments');
 
+    await ds.undoLastMigration({ transaction: 'each' }); // ParcoursImpactFreezes (036) and ParcoursImpactContributors (035, DI-PARC-02) first
+    await ds.undoLastMigration({ transaction: 'each' });
     await ds.undoLastMigration({ transaction: 'each' });
     const last = (await ds.query(`SELECT name FROM typeorm_migrations ORDER BY id DESC LIMIT 1`))[0].name;
     expect(last).toBe('RetentionIndexes1761500000033');
@@ -629,7 +631,7 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     expect(await count(`${M.PARCOURS_BACKUP_SCHEMA}.parcours_adjustments`)).toBe(adjRows);
 
     const redone = await ds.runMigrations({ transaction: 'each' });
-    expect(redone.map((m: { name: string }) => m.name)).toEqual(['Parcours1761500000034']);
+    expect(redone.map((m: { name: string }) => m.name)).toEqual(['Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursImpactFreezes1761500000036']);
     for (const t of M.PARCOURS_TABLES) expect(await exists('public', t)).toBe(true);
     expect((await one(`SELECT count(*)::int AS n FROM pg_namespace WHERE nspname = $1`, [M.PARCOURS_BACKUP_SCHEMA])).n).toBe(0);
     expect(await count('parcours')).toBe(parcoursRows);
@@ -639,7 +641,9 @@ describe('up, down, up on a copy of the seed (rows kept)', () => {
     // guards are back after the up
     await refused(`UPDATE parcours_versions SET content = '{"x":1}' WHERE id = $1`, [v], /immuable/);
     await refused(`DELETE FROM parcours_adjustments WHERE id = $1`, [adj], /ajout seul/);
-    // second cycle: a down that finds an older backup refuses and changes nothing
+    // second cycle: a down that finds an older backup refuses and changes nothing (036 and 035 are undone first, they hold no 034 backup)
+    await ds.undoLastMigration({ transaction: 'each' });
+    await ds.undoLastMigration({ transaction: 'each' });
     await db.query(`CREATE SCHEMA ${M.PARCOURS_BACKUP_SCHEMA}`);
     await expect(ds.undoLastMigration({ transaction: 'each' })).rejects.toThrow(/existe deja/);
     expect(await exists('public', 'parcours_versions')).toBe(true);

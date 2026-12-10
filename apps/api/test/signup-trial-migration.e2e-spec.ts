@@ -662,7 +662,7 @@ describe('base de production (...022 et 025) puis 026 et 027 (Q-MDP-08, A-02 poi
     /* eslint-disable-next-line @typescript-eslint/no-var-requires */
     const { MIGRATIONS, dataSourceOptions } = require('../src/database/data-source');
     /** 026 and 027, then 028 (SignupPassword, DI-03) and 029 (DI-EM-01), executed after 025 in this order. */
-    const WITH_LATER = [...NAMES, 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034'];
+    const WITH_LATER = [...NAMES, 'SignupPassword1761500000028', 'OutboundMessagesEmailIndexes1761500000029', 'OutboundMessagesEmailRecipient1761500000030', 'PurgeNoticeChannels1761500000031', 'UsersAccountOrigin1761500000032', 'RetentionIndexes1761500000033', 'Parcours1761500000034', 'ParcoursImpactContributors1761500000035', 'ParcoursImpactFreezes1761500000036'];
     const base = await signature(); // base migrated in the order of the list (022, 025, 026, 027, 028, 029)
     expect(base.some((s) => s.includes('users_email_proof_reset'))).toBe(true);
     const names = async () => executedMigrations(ds);

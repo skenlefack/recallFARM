@@ -137,9 +137,12 @@ export class ParcoursImpactSnapshot {
   @Column('text', { nullable: true }) parcours: string | null;
   @Column('text', { nullable: true }) observance_class: 'faible' | 'moyenne' | 'forte' | null;
   @Column('boolean') masked: boolean;
-  @Column('int', { nullable: true }) farms: number | null;
+  /** Distinct owners behind the cell (k >= 5 by CHECK). */
+  @Column('int', { nullable: true }) contributors: number | null;
   @Column('jsonb', { nullable: true }) indicators: unknown[] | null;
   @Column('int', { nullable: true }) on_time_bp: number | null;
+  /** Distinct farms behind `on_time_bp` (F6): at least 5 whenever the rate is set. */
+  @Column('int', { nullable: true }) on_time_contributors: number | null;
   @Column('timestamptz', { default: () => 'now()' }) computed_at: Date;
 }
 
@@ -151,7 +154,8 @@ export class ParcoursExecutionStat {
   @Column('text') speculation: string;
   @Column('text', { nullable: true }) parcours: string | null;
   @Column('boolean') masked: boolean;
-  @Column('int', { nullable: true }) farms: number | null;
+  /** Distinct owners behind the cell (k >= 5 by CHECK). */
+  @Column('int', { nullable: true }) contributors: number | null;
   @Column('jsonb', { nullable: true }) stats: Record<string, unknown> | null;
   @Column('timestamptz', { default: () => 'now()' }) computed_at: Date;
 }
