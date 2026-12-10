@@ -398,6 +398,10 @@ V.start_preview = [
   { name: 'apercu d un retour arriere d une entree inconnue : refus revert_invalide', doc: 'mini', ctx: { currency: 'XAF', start_date: '2026-03-01', start_day: 0 }, journal: [], candidate: { revert: 'zz', at: '2026-03-04T08:00:00Z' }, expected: { ok: true, accepted: false, reason: 'revert_invalide', closing: [] } },
   { name: 'P-14 apercu : apres une realisation, refus fige annonce', doc: 'mini', ctx: { currency: 'XAF', start_date: '2026-03-01', start_day: 0, first_realisation_at: '2026-03-01T09:00:00Z' }, journal: [], candidate: { date: '2026-03-02', at: '2026-03-02T08:00:00Z' }, expected: { ok: true, accepted: false, reason: 'fige', closing: [] } },
 ];
+V.journal_order = [
+  { name: 'Q-PARC-MS01-02 : tri par instant at (normalise a la milliseconde) puis id ; at illisible en dernier, ordre d origine', entries: [{ id: 'b', type: 'param', at: '2026-03-01T08:00:00Z' }, { id: 'x2', type: 'param', at: 'BAD' }, { id: 'a', type: 'param', at: '2026-03-01T08:00:00.000Z' }, { id: 'x1', type: 'param' }, { id: 'd', type: 'param', at: '2026-03-01T07:59:59.999Z' }, { id: 'c', type: 'param', at: '2026-03-01T08:00:00.001Z' }], expected_ids: ['d', 'a', 'b', 'c', 'x2', 'x1'] },
+  { name: 'meme at sur deux appareils : l ordre canonique decide de la valeur finale (a puis b : b l emporte)', doc: 'mini', ctx: { currency: 'XAF', start_date: '2026-03-01' }, entries: [{ id: 'b', type: 'param', code: 'p_day', value: 8, at: '2026-03-02T08:00:00Z' }, { id: 'a', type: 'param', code: 'p_day', value: 9, at: '2026-03-02T08:00:00Z' }], expected_ids: ['a', 'b'], values: { p_day: 8 } },
+];
 V.business_date = [
   { name: 'Douala (+60) : 23 h 30 UTC le 3 = 4 mars', at: '2026-03-03T23:30:00Z', offset: 60, expected: '2026-03-04' },
   { name: 'UTC : meme instant = 3 mars', at: '2026-03-03T23:30:00Z', offset: 0, expected: '2026-03-03' },
