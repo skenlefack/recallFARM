@@ -1038,10 +1038,10 @@ class _Corpus {
             : {
                 if (r.nextInt(12) > 0) 'id': r.nextInt(10) == 0 ? value() : 'l${r.nextInt(4)}',
                 'key': r.nextInt(15) == 0 ? value() : '${pick(codes)}#${r.nextInt(5)}',
-                'state': pick(['fait', 'fait', 'annule', 'reporte', 'zz']),
+                'state': pick(['fait', 'fait', 'fait', 'annule', 'reporte', 'retire', 'zz']),
                 'at': r.nextInt(10) == 0 ? value() : '2026-03-${(1 + r.nextInt(14)).toString().padLeft(2, '0')}T${pick(['08', '09', '23'])}:00:0${r.nextInt(3)}${pick(['', '.5', '.123'])}Z',
                 if (r.nextInt(8) > 0) 'done_date': r.nextInt(10) == 0 ? value() : date(-2, 16),
-                if (r.nextInt(3) > 0) 'reason': pick(['meteo', 'lot_vendu', 'autre', 'zz', '']),
+                if (r.nextInt(3) > 0) 'reason': pick(['meteo', 'lot_vendu', 'erreur_de_saisie', 'autre', 'zz', '']),
                 if (r.nextBool()) 'new_date': r.nextInt(10) == 0 ? value() : date(-2, 16),
                 if (r.nextInt(4) == 0) 'window_snapshot': r.nextInt(3) == 0 ? value() : {'start': date(0, 5), 'end': date(4, 5)},
               },
@@ -1166,6 +1166,40 @@ class _Corpus {
             };
       add('applyFarmAdjustments', [d, ctx, r.nextInt(20) == 0 ? value() : journal()]);
     }
+    // rare journal branches, written out
+    for (final j in <List<Object?>>[
+      [
+        {'id': 'a1', 'type': 'param', 'code': 'p_day', 'value': 8},
+        {'id': 'r1', 'type': 'revert', 'target': 'a1'},
+        {'id': 'r2', 'type': 'revert', 'target': 'a1'},
+      ],
+      [
+        {'id': 'a1', 'type': 'task_add', 'task': {'code': 'f_a', 'label': 'Eau', 'day': 2}},
+        {'id': 'a2', 'type': 'reminder_off', 'task': 'f_a'},
+        {'id': 'a3', 'type': 'task_window', 'task': 'f_a', 'before_days': 1, 'after_days': 1, 'at': '2026-03-01T08:00:00Z'},
+        {'id': 'a4', 'type': 'task_remove', 'code': 'f_a'},
+        {'id': 'a5', 'type': 'task_add', 'task': {'code': 'f_a', 'label': 'Eau encore', 'day': 3}},
+        {'id': 'r1', 'type': 'revert', 'target': 'a4'},
+        {'id': 'a6', 'type': 'task_remove', 'code': 'f_a'},
+        {'id': 'r2', 'type': 'revert', 'target': 'a4'},
+        {'id': 'r3', 'type': 'revert', 'target': 'a6'},
+      ],
+      [
+        {'id': 'a1', 'type': 'milestone', 'code': 'm1', 'date': '2026-03-07'},
+        {'id': 'a2', 'type': 'milestone', 'code': 'm1', 'date': '2026-03-08'},
+        {'id': 'r1', 'type': 'revert', 'target': 'a2'},
+        {'id': 'r2', 'type': 'revert', 'target': 'a1'},
+        {'id': 'a3', 'type': 'start_date', 'date': '2026-03-04', 'at': '2026-03-01T08:00:00Z'},
+      ],
+      [
+        {'id': 'a1', 'type': 'task_add', 'task': {'code': 'f_a', 'label': 'Eau', 'every_days': 2, 'from_day': 1}},
+        {'id': 'a2', 'type': 'task_window', 'task': 't_j5', 'before_days': 2, 'after_days': 3, 'at': '2026-03-01T08:00:00Z'},
+        {'id': 'a3', 'type': 'start_date', 'date': '2026-03-02', 'at': '2026-03-01T09:00:00Z'},
+        {'id': 'a4', 'type': 'start_date', 'date': '2026-03-03', 'at': '2026-03-04T09:00:00Z'},
+      ],
+    ]) {
+      add('applyFarmAdjustments', [mini(), {'currency': 'XAF', 'start_date': '2026-03-01'}, j]);
+    }
     // phase of the day
     for (var i = 0; i < 200; i++) {
       final d = i.isEven ? mini() : randomDoc();
@@ -1236,6 +1270,8 @@ class _Corpus {
       for (final t in <Object?>[_weird, 2.5, 2, true, null, {'b': 1, 'a': [1, null]}, [1.0, 'x']])
         {'title_key': t, 'sources': t},
       {'duration_days': 11}, {'duration_days': 13}, {'lead_days': 3}, {'duration_days': 'x'},
+      {'health_steps': [{'code': 's1', 'late_limit_days': 9}, {'code': 's2', 'late_limit_days': 1}]},
+      {'health_steps': [{'code': 's1', 'late_limit_days': 1}]},
       {'milestones': [{'code': 'm2', 'day': 6, 'max_shift_days': 1}]},
     ]) {
       final g = mini();
@@ -1245,9 +1281,33 @@ class _Corpus {
       (g['override'] as Map).remove('tasks.critical');
       (g['tasks'] as List).add({'code': 't_san', 'day': 2, 'sanitary': true, 'category': 'c'});
       (g['health_steps'] as List).add({'code': 's2', 'disease': 'd2', 'offset_days': 6});
+      ((g['health_steps'] as List).first as Map)['late_limit_days'] = 2;
       (g['override'] as Map)['kpis.target'] = {'policy': 'verrouillee'};
       (g['override'] as Map)['title_key'] = {'policy': 'bornee', 'values': [_weird, 2.5, true, null, {'a': [1, null], 'b': 1}]};
       (g['override'] as Map)['sources'] = {'policy': 'bornee', 'values': [[1, 'x'], 2]};
+      add('resolveParcours', [g, {'kind': 'parcours', 'code': 'o', 'version': '1.0.0', 'level': 'org', 'base': {'code': 'mini', 'version_range': '^1.0.0'}, ..._clone(ovl) as Map<String, dynamic>}]);
+    }
+    // lists without a policy replaced whole by the overlay: protected elements come back, parameters tightened
+    for (final ovl in <Map<String, Object?>>[
+      {'tasks': [{'code': 't_new', 'day': 2, 'category': 'c'}], 'health_steps': <Object?>[]},
+      {
+        'params': [
+          {'code': 'p_day', 'type': 'integer', 'default': 11, 'min': 5, 'max': 12, 'adjustable': true},
+          {'code': 'p_dec', 'type': 'integer', 'default': 2, 'min': 1, 'max': 5, 'adjustable': true},
+          {'code': 'p_ch', 'type': 'choice', 'default': 'c', 'values': ['a', 'b', 'c'], 'adjustable': true},
+          {'code': 'p_money', 'type': 'money', 'by_currency': {'XAF': {'default': 100}}, 'adjustable': true},
+        ],
+      },
+      {'biosecurity': [{'code': 'b2'}]},
+    ]) {
+      final g = mini();
+      final ov = g['override'] as Map;
+      ov.removeWhere((k, _) => (k as String).startsWith('tasks') || k.startsWith('params') || k.startsWith('health_steps'));
+      g['biosecurity'] = [
+        {'code': 'b1', 'critical': true},
+        {'code': 'b3'},
+      ];
+      ((g['params'] as List).firstWhere((x) => x['code'] == 'p_fixed') as Map)['sanitary'] = true;
       add('resolveParcours', [g, {'kind': 'parcours', 'code': 'o', 'version': '1.0.0', 'level': 'org', 'base': {'code': 'mini', 'version_range': '^1.0.0'}, ..._clone(ovl) as Map<String, dynamic>}]);
     }
     // budget

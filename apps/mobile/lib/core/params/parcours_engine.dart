@@ -43,7 +43,7 @@ const List<String> kParcoursTaskStatuses = [
 /// Closed list of reasons for a postponement or a cancellation (SEC-PARC-38).
 const List<String> kParcoursReasons = [
   'lot_vendu', 'lot_cloture', 'sujet_mort', 'produit_indisponible', 'materiel_indisponible', 'avis_veterinaire', //
-  'meteo', 'deja_fait_ailleurs', 'autre',
+  'meteo', 'deja_fait_ailleurs', 'erreur_de_saisie', 'autre',
 ];
 
 /// A structural error of a parcours: [path] in the document and [code] (ENGINES.md §9.2).
@@ -952,12 +952,12 @@ int? _earliestWindowEnd(Map doc, int day0, int startDay, Map values, Object? Fun
 /// declares one).
 const List<String> _occKeys = [
   'key', 'code', 'n', 'kind', 'day', 'due_date', 'window_start', 'window_end', 'phase', 'critical', 'category', //
-  'reminder', 'ajuste', 'status', 'reason', 'done_date', 'ecart_jours', 'trop_tard', 'reportee', 'rattrapable',
+  'reminder', 'ajuste', 'status', 'reason', 'done_date', 'ecart_jours', 'trop_tard', 'reportee', 'rattrapable', 'realisation_retiree',
 ];
 const Map<String, int> _occIndex = {
   'key': 0, 'code': 1, 'n': 2, 'kind': 3, 'day': 4, 'due_date': 5, 'window_start': 6, 'window_end': 7, 'phase': 8, //
   'critical': 9, 'category': 10, 'reminder': 11, 'ajuste': 12, 'status': 13, 'reason': 14, 'done_date': 15,
-  'ecart_jours': 16, 'trop_tard': 17, 'reportee': 18, 'rattrapable': 19,
+  'ecart_jours': 16, 'trop_tard': 17, 'reportee': 18, 'rattrapable': 19, 'realisation_retiree': 20,
 };
 
 /// One generated occurrence (§9.6): a JSON object like any other (read, written, encoded, compared as a `Map`), stored
@@ -983,7 +983,7 @@ final class ParcoursOccurrence extends MapBase<String, dynamic> {
       ..[12] = ajuste;
   }
 
-  final List<Object?> _slots = List<Object?>.filled(20, null);
+  final List<Object?> _slots = List<Object?>.filled(21, null);
   int _mask;
   Map<String, dynamic>? _more;
 
@@ -1796,6 +1796,8 @@ abstract final class ParcoursEngine {
     final ignored = <Map<String, dynamic>>[];
     final orphans = <String>[];
     final latest = <String, (String, Map)>{};
+    final valids = <String, List<(String, Map)>>{};
+    final retired = <String, String>{};
     final list = entries is List ? entries : const [];
     for (var i = 0; i < list.length; i++) {
       final en = list[i];
@@ -1845,6 +1847,16 @@ abstract final class ParcoursEngine {
           ig('avant_demarrage');
           continue;
         }
+      } else if (state == 'retire') {
+        // Review v2 point 6: withdrawal of a mistaken realisation (reason required), allowed on a critical task; NOT a
+        // cancellation: the occurrence becomes "not done" again and its status is recomputed.
+        if (!kParcoursReasons.contains(en['reason'])) {
+          ig('motif_requis');
+          continue;
+        }
+        final r0 = retired[key];
+        if (r0 == null || at.compareTo(r0) > 0) retired[key] = at;
+        continue;
       } else if (state == 'annule' || state == 'reporte') {
         if (!kParcoursReasons.contains(en['reason'])) {
           ig('motif_requis');
@@ -1878,15 +1890,27 @@ abstract final class ParcoursEngine {
         ig('etat_invalide');
         continue;
       }
-      // B4: only a VALID entry counts; at equal `at`, the greatest id (code unit order): independent of the order of the
-      // parcours_task_logs lines.
-      final prev = latest[key];
-      if (prev == null) {
-        latest[key] = (at, en);
-      } else {
-        final cmp = at.compareTo(prev.$1);
-        if (cmp > 0 || (cmp == 0 && eid.compareTo(prev.$2['id'] as String) > 0)) latest[key] = (at, en);
+      (valids[key] ??= []).add((at, en));
+    }
+    // B4: only a VALID entry counts; at equal `at`, the greatest id (code unit order): independent of the order of the
+    // lines. Point 6: a `fait` entry older than the last `retire` of the key no longer counts.
+    final voided = <String>{};
+    for (final e in valids.entries) {
+      final rt = retired[e.key];
+      (String, Map)? best;
+      for (final v in e.value) {
+        if (rt != null && v.$2['state'] == 'fait' && v.$1.compareTo(rt) < 0) {
+          voided.add(e.key);
+          continue;
+        }
+        if (best == null) {
+          best = v;
+        } else {
+          final cmp = v.$1.compareTo(best.$1);
+          if (cmp > 0 || (cmp == 0 && (v.$2['id'] as String).compareTo(best.$2['id'] as String) > 0)) best = v;
+        }
       }
+      if (best != null) latest[e.key] = best;
     }
 
     final dates = <int, String>{};
@@ -1898,6 +1922,7 @@ abstract final class ParcoursEngine {
           x.critical, x.hasCategory, x.category, x.reminder, x.ajuste);
       out.add(r);
       final en = latest[o.key]?.$2;
+      if (voided.contains(o.key)) r['realisation_retiree'] = true;
       final state = en?['state'];
       if (state == 'fait') {
         final snap = en!['window_snapshot'];
@@ -2064,7 +2089,9 @@ abstract final class ParcoursEngine {
       taken.clear();
       void offer(String moment, int m, int day, Object? klass) {
         // One reminder per date and per key, inside [today, today + 7].
-        if (day < t || day > t + 7 || taken.contains(day) || (closed != null && day > closed)) return;
+        // Closed lot: nothing after closed_on; neither follow-up nor escalation on that very day (review v2 point 5).
+        if (day < t || day > t + 7 || taken.contains(day)) return;
+        if (closed != null && (day > closed || (day == closed && (m == 2 || m == 3)))) return;
         taken.add(day);
         out.add((
           {'key': o['key'], 'moment': moment, 'send_date': dates[day] ??= parcoursDateOf(day), 'channel_class': klass, 'critical': o['critical']},
