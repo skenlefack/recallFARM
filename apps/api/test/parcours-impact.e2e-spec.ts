@@ -469,7 +469,7 @@ describe('kpi_finals (Q-PARC-BE01-02): the Structure reads the values written at
     await svc.run();
     const mort = cell(await rows(org), 'mini')!.indicators!.find((i) => i.kpi === 'mortalite_cumulee')!;
     expect(mort).toMatchObject({ now: 9, contributors: 5 });
-      });
+  });
 });
 
 describe('idempotence', () => {
