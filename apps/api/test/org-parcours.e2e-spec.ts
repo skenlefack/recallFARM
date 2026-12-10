@@ -241,6 +241,48 @@ describe('Impact_org : lecture des instantanes, k >= 5 (SEC-PARC-31, 32, F6)', (
     expect(faible((await impact(org, admin.auth).expect(200)).body.cells).masked).toBe(true);
   });
 
+  it('3e revue de securite : la ligne englobante (classe nulle, compte exact) n est JAMAIS servie ; aucun compte non arrondi au multiple de 5', async () => {
+    const org = await newOrg();
+    await farmers(org, 7);
+    const admin = await member(org, 'admin');
+    await svc.run();
+    // DI-PARC-02 keeps the rollups (observance_class NULL) with their exact count for the complementary suppression
+    const rollups = (await db.query(`SELECT parcours, contributors FROM parcours_impact_snapshots WHERE organisation_id = $1 AND period = $2 AND observance_class IS NULL`, [org, PERIOD])).rows;
+    expect(rollups.length).toBeGreaterThan(0);
+    // and a hand-made faulty night: a rollup and a class row with an exact, unrounded count (13), never to be served as such
+    const indicator = (n: number) => [{ kpi: 'mortalite_cumulee', kind: 'nombre', direction: 'max', contributors: n, before: null, now: 4, target: 5, evolution: 'inconnu', gap: 'atteint' }];
+    await db.query(`DELETE FROM parcours_impact_snapshots WHERE organisation_id = $1 AND period = $2 AND parcours = 'mini' AND observance_class = 'moyenne'`, [org, PERIOD]);
+    await db.query(
+      `INSERT INTO parcours_impact_snapshots (id, organisation_id, period, speculation, parcours, observance_class, masked, contributors, indicators, on_time_bp, on_time_contributors)
+       VALUES ($1, $2, $3, 'volaille', 'autre_parcours', NULL, false, 13, $4, 6000, 13), ($5, $2, $3, 'volaille', 'mini', 'moyenne', false, 13, $4, 6123, 13)`,
+      [randomUUID(), org, PERIOD, JSON.stringify(indicator(13)), randomUUID()],
+    );
+    const r = await impact(org, admin.auth).expect(200);
+    conform(r.body, 'OrgImpactView');
+    for (const c of r.body.cells) {
+      expect(c.parcours).not.toBeNull();
+      expect(['faible', 'moyenne', 'forte']).toContain(c.observance_class);
+    }
+    // the parcours that only has a rollup row is still rendered as its 3 classes, all masked (no value of the rollup leaks)
+    const autre = r.body.cells.filter((c: { parcours: string }) => c.parcours === 'autre_parcours');
+    expect(autre.map((c: { observance_class: string; masked: boolean }) => [c.observance_class, c.masked])).toEqual([['faible', true], ['moyenne', true], ['forte', true]]);
+    // every published count is a multiple of 5; the exact counts of the rollups (7) and of the faulty row (13) never appear
+    const counts: number[] = [];
+    for (const c of r.body.cells) {
+      if (c.contributors !== null) counts.push(c.contributors);
+      if (c.on_time_contributors !== null) counts.push(c.on_time_contributors);
+      for (const i of c.indicators ?? []) if (i.contributors !== null && i.contributors !== undefined) counts.push(i.contributors);
+    }
+    expect(counts.length).toBeGreaterThan(0);
+    for (const n of counts) expect([n, n % 5]).toEqual([n, 0]);
+    const moyenne = r.body.cells.find((c: { parcours: string; observance_class: string }) => c.parcours === 'mini' && c.observance_class === 'moyenne');
+    expect(moyenne).toMatchObject({ masked: false, contributors: 10, on_time_contributors: 10, on_time_bp: 6000 });
+    expect(moyenne.indicators[0].contributors).toBe(10);
+    const text = JSON.stringify(r.body);
+    const exacts = [...new Set(rollups.map((x: { contributors: number | null }) => x.contributors).filter((n: number | null): n is number => n !== null && n % 5 !== 0)), 13];
+    for (const exact of exacts) expect(text).not.toMatch(new RegExp(`"(contributors|on_time_contributors)":${exact}[,}]`));
+  });
+
   it('a semester or another speculation: no cell (fixed periods), never a live calculation', async () => {
     const org = await newOrg();
     await farmers(org, 5);
