@@ -70,6 +70,71 @@
         ],
         "type": "object"
       },
+      "AdjustmentDto": {
+        "properties": {
+          "after_days": {
+            "maximum": 365,
+            "minimum": 0,
+            "type": "number"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "before_days": {
+            "maximum": 365,
+            "minimum": 0,
+            "type": "number"
+          },
+          "code": {
+            "pattern": "^[a-z0-9_]{1,50}$",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "type": "string"
+          },
+          "device_id": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "target": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "task": {
+            "type": "object"
+          },
+          "type": {
+            "enum": [
+              "param",
+              "start_date",
+              "task_window",
+              "task_add",
+              "task_remove",
+              "reminder_off",
+              "reminder_on",
+              "milestone",
+              "revert"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "description": "Valeur du parametre (nombre, texte ou Money), jugee par le moteur.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "at"
+        ],
+        "type": "object"
+      },
       "AdminNotificationView": {
         "additionalProperties": false,
         "description": "Changement fait par un AUTRE administrateur (Q-PAY-28). Le detail (avant/apres) est dans le journal du routage ou de l’agregateur.",
@@ -2624,6 +2689,44 @@
         ],
         "type": "object"
       },
+      "BaselineDto": {
+        "properties": {
+          "attributes": {
+            "additionalProperties": true,
+            "description": "Champs du formulaire farm_baseline : nombres ou Money, 30 au plus.",
+            "type": "object"
+          },
+          "client_rev": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "period_months": {
+            "maximum": 36,
+            "minimum": 1,
+            "type": "number"
+          },
+          "production_type": {
+            "pattern": "^[a-z0-9_]{1,50}$",
+            "type": "string"
+          },
+          "speculation": {
+            "pattern": "^[a-z0-9_]{1,50}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "speculation",
+          "attributes",
+          "period_months",
+          "client_rev"
+        ],
+        "type": "object"
+      },
       "BatchDto": {
         "properties": {
           "attributes": {
@@ -3029,6 +3132,34 @@
           "ussd_push",
           "amount",
           "provider_ref"
+        ],
+        "type": "object"
+      },
+      "CloseDto": {
+        "properties": {
+          "closed_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "lot_vendu",
+              "lot_cloture",
+              "sujet_mort",
+              "produit_indisponible",
+              "materiel_indisponible",
+              "avis_veterinaire",
+              "meteo",
+              "deja_fait_ailleurs",
+              "erreur_de_saisie",
+              "autre"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "closed_on",
+          "reason"
         ],
         "type": "object"
       },
@@ -4587,6 +4718,68 @@
         ],
         "type": "object"
       },
+      "EnrollmentDto": {
+        "properties": {
+          "client_rev": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_version_id": {
+            "format": "uuid",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "parent_enrollment_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "start_day": {
+            "default": 0,
+            "maximum": 3649,
+            "minimum": -90,
+            "type": "number"
+          },
+          "subject_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "subject_type": {
+            "enum": [
+              "batch",
+              "dog",
+              "animal"
+            ],
+            "type": "string"
+          },
+          "target_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "subject_type",
+          "subject_id",
+          "version_id",
+          "start_date",
+          "client_rev"
+        ],
+        "type": "object"
+      },
       "EntitlementsView": {
         "properties": {
           "account": {
@@ -4769,6 +4962,28 @@
           "farms_truncated",
           "allowed_actions",
           "enforcement"
+        ],
+        "type": "object"
+      },
+      "EntryLinkDto": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "daily_log",
+              "health_event",
+              "weighing",
+              "stock_movement"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
         ],
         "type": "object"
       },
@@ -9109,6 +9324,83 @@
         ],
         "type": "object"
       },
+      "TaskEntryDto": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "done_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "pattern": "^[a-z0-9_]{1,50}#[0-9]{1,5}$",
+            "type": "string"
+          },
+          "link": {
+            "$ref": "#/components/schemas/EntryLinkDto"
+          },
+          "new_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 280,
+            "type": "string"
+          },
+          "proof_ref": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "lot_vendu",
+              "lot_cloture",
+              "sujet_mort",
+              "produit_indisponible",
+              "materiel_indisponible",
+              "avis_veterinaire",
+              "meteo",
+              "deja_fait_ailleurs",
+              "erreur_de_saisie",
+              "autre"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "fait",
+              "annule",
+              "reporte",
+              "retire"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "object"
+          },
+          "window_snapshot": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WindowSnapshotDto"
+              }
+            ],
+            "description": "Recalculee par le serveur a la reception."
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "state",
+          "at"
+        ],
+        "type": "object"
+      },
       "TelemetryDto": {
         "properties": {
           "device_id": {
@@ -9269,6 +9561,18 @@
         ],
         "type": "object"
       },
+      "UpgradeDto": {
+        "properties": {
+          "version_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "type": "object"
+      },
       "Uuid4": {
         "description": "UUID v4 cree par le client (POST idempotent)",
         "format": "uuid",
@@ -9362,6 +9666,28 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "WindowSnapshotDto": {
+        "properties": {
+          "due": {
+            "format": "date",
+            "type": "string"
+          },
+          "end": {
+            "format": "date",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "due"
         ],
         "type": "object"
       }
@@ -14348,6 +14674,72 @@
         ]
       }
     },
+    "/v1/farms/{farmId}/baselines": {
+      "get": {
+        "operationId": "Baselines_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Situations de depart",
+        "tags": [
+          "parcours"
+        ]
+      },
+      "post": {
+        "operationId": "Baselines_upsert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BaselineDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Saisir la situation de depart (formulaire farm_baseline, idempotent par id)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
     "/v1/farms/{farmId}/batches": {
       "get": {
         "operationId": "Livestock_listBatches",
@@ -14809,6 +15201,338 @@
         ],
         "tags": [
           "genealogy"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-catalogue": {
+      "get": {
+        "operationId": "FarmParcours_catalogue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "speculation",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-z0-9_]{1,50}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "batch",
+                "dog",
+                "animal"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Parcours publies proposes a la ferme (ses speculations, globaux + sa Structure active)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-documents/{versionId}": {
+      "get": {
+        "operationId": "FarmParcours_document",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enveloppe signee d une version presente dans le manifeste de la ferme",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-enrollments": {
+      "get": {
+        "operationId": "Enrollments_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "batch",
+                "dog",
+                "animal"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "en_cours",
+                "clos",
+                "abandonne"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Inscriptions de la ferme",
+        "tags": [
+          "parcours"
+        ]
+      },
+      "post": {
+        "operationId": "Enrollments_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollmentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Choisir un parcours a l ouverture d un lot ou d un cycle (idempotent par id)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-impact": {
+      "get": {
+        "operationId": "Impact_farm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "speculation",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9_]{1,50}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Apport : avant / maintenant et reel / objectif",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-manifest": {
+      "get": {
+        "operationId": "FarmParcours_manifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Manifeste signe : catalogue + versions epinglees par les lots ouverts (archivees comprises)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/farms/{farmId}/parcours-report": {
+      "get": {
+        "operationId": "Report_farm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "farmId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "speculation",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-z0-9_]{1,50}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rapport d execution de la ferme par periode",
+        "tags": [
+          "parcours"
         ]
       }
     },
@@ -17048,6 +17772,332 @@
         ]
       }
     },
+    "/v1/parcours-enrollments/{id}": {
+      "get": {
+        "operationId": "Enrollments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Inscription",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/adjustments": {
+      "get": {
+        "operationId": "Adjustments_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Journal des ajustements (visible par la ferme)",
+        "tags": [
+          "parcours"
+        ]
+      },
+      "post": {
+        "operationId": "Adjustments_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustmentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ajouter une entree au journal (jugee a la reception avec la version suivie et les verrous en vigueur)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/close": {
+      "post": {
+        "operationId": "Enrollments_close",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Clore le lot sur ce parcours (taches non closes : sans_objet)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/report": {
+      "get": {
+        "operationId": "Report_enrollment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rapport d execution du lot",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/task-entries": {
+      "post": {
+        "operationId": "Tasks_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskEntryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Realiser, annuler ou reporter une occurrence",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/tasks": {
+      "get": {
+        "operationId": "Tasks_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "a_venir",
+                "en_cours",
+                "reportee",
+                "realisee_dans_les_delais",
+                "realisee_hors_delais",
+                "non_realisee",
+                "annulee",
+                "sans_objet"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Occurrences generees et statuts (calcul serveur, identique au mobile)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
+    "/v1/parcours-enrollments/{id}/upgrade": {
+      "post": {
+        "operationId": "Enrollments_upgrade",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accepter la nouvelle version proposee (journal rejoue sur la nouvelle version)",
+        "tags": [
+          "parcours"
+        ]
+      }
+    },
     "/v1/payments/webhook": {
       "post": {
         "operationId": "Billing_webhook",
@@ -18265,7 +19315,7 @@
             }
           },
           {
-            "description": "Comma-separated: farms, batches, dogs, animals, daily_logs, health_events, tasks, stock_movements, sales, expenses, reminders, alerts, params",
+            "description": "Comma-separated: farms, batches, dogs, animals, daily_logs, health_events, tasks, stock_movements, sales, expenses, parcours_enrollments, parcours_adjustments, parcours_task_logs, farm_baselines, reminders, alerts, params",
             "in": "query",
             "name": "entities",
             "required": false,
