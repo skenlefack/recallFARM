@@ -29,6 +29,14 @@
         "org"
       ]
     },
+    "scope_ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 100,
+      "description": "Portee du pack (param_packs.scope_ref : identifiant de la Structure d'un pack org, code pays d'un pack pays, null sinon), posee par le serveur dans le contenu des brouillons du studio et signee a la publication (MP-PARC-05, C-05, SEC-PARC-18). Absente des sources du depot."
+    },
     "status": {
       "type": "string",
       "description": "Informatif (exemple du dossier 12 §4) ; le statut fait foi en base."

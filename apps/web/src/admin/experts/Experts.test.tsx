@@ -303,4 +303,25 @@ describe('Recherche de compte : 3 caracteres, numero masque conforme', () => {
     expect(dlg.textContent).not.toContain('+237690000042');
     expect(dlg.textContent).toContain('+237 6•• •• •• 42');
   });
+
+  it('le terme de recherche part dans le corps d un POST, jamais dans l URL', async () => {
+    login('u-super');
+    const seen: { m: string; u: string; body: unknown }[] = [];
+    setTransport((m, u, i) => {
+      if (u.includes('/admin/accounts/search')) seen.push({ m, u, body: typeof i.body === 'string' ? JSON.parse(i.body) : null });
+      return mockTransport(m, u, i);
+    });
+    openAdmin('/admin/experts');
+    await screen.findByText('Dr Aline Ngono');
+    await userEvent.click(screen.getByRole('button', { name: 'Attester un expert' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Attester un expert' });
+    await userEvent.type(within(dlg).getByLabelText(/Rechercher un compte/), 'essomba');
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Chercher' }));
+    await within(dlg).findByRole('radio', { name: /Dr Marie Essomba/ });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].m).toBe('POST');
+    expect(seen[0].u).not.toContain('essomba');
+    expect(seen[0].u).not.toContain('?');
+    expect(seen[0].body).toEqual({ q: 'essomba' });
+  });
 });

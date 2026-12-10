@@ -676,15 +676,15 @@ describe('parcours engine: applyFarmAdjustments', () => {
       { id: 'b', type: 'reminder_off', task: 't_j5' },
       { id: 'c', type: 'reminder_on', task: 't_j5' },
       { id: 'r6', type: 'revert', target: 'c' },
-      { id: 'd', type: 'milestone', code: 'm1', date: '2026-03-07' },
-      { id: 'e', type: 'milestone', code: 'm1', date: '2026-03-08' },
-      { id: 'r7', type: 'revert', target: 'e' },
+      { id: 'd', type: 'milestone', code: 'm1', date: '2026-03-07', at: '2026-03-12T08:00:00Z' },
+      { id: 'e', type: 'milestone', code: 'm1', date: '2026-03-08', at: '2026-03-12T08:00:00Z' },
+      { id: 'r7', type: 'revert', target: 'e', at: '2026-03-12T08:00:00Z' },
       { id: 'f', type: 'task_window', task: 't_j5', before_days: 2, after_days: 3, at },
       { id: 'g', type: 'task_window', task: 't_j5', before_days: 0, after_days: 0, at },
       { id: 'r8', type: 'revert', target: 'g', at },
       { id: 'h', type: 'start_date', date: '2026-03-02', at },
       { id: 'r9', type: 'revert', target: 'h', at },
-      { id: 'r10', type: 'revert', target: 'd' },
+      { id: 'r10', type: 'revert', target: 'd', at: '2026-03-12T08:00:00Z' },
     ]);
     expect(r.rejected).toEqual([
       { id: 'r1', reason: 'revert_invalide' },
@@ -759,11 +759,11 @@ describe('parcours engine: applyFarmAdjustments', () => {
     // Point 12: an entered milestone that the new start date would put out of its bounds.
     expect(
       rej([
-        { id: 'm', type: 'milestone', code: 'm1', date: '2026-03-09' },
+        { id: 'm', type: 'milestone', code: 'm1', date: '2026-03-09', at: '2026-03-12T08:00:00Z' },
         { id: 'a', type: 'start_date', date: '2026-02-27', at: '2026-02-28T00:00:00Z' },
       ]),
     ).toEqual([{ id: 'a', reason: 'jalon' }]);
-    expect(rej([{ id: 'm', type: 'milestone', code: 'm1', date: '2026-03-07' }, { id: 'a', type: 'start_date', date: '2026-03-02', at: '2026-02-28T00:00:00Z' }])).toEqual([]);
+    expect(rej([{ id: 'm', type: 'milestone', code: 'm1', date: '2026-03-07', at: '2026-03-12T08:00:00Z' }, { id: 'a', type: 'start_date', date: '2026-03-02', at: '2026-02-28T00:00:00Z' }])).toEqual([]);
     const back = adj([{ id: 'a', type: 'start_date', date: '2026-03-01', at }]);
     expect(back.adjusted.start_date).toBe(false);
     expect(rej([{ id: 'a', type: 'start_date', date: '2026-03-02', at }], mini({ start_date_adjust: null }))).toEqual([{ id: 'a', reason: 'non_ajustable' }]);
@@ -919,12 +919,12 @@ describe('parcours engine: applyFarmAdjustments', () => {
   });
 
   it('milestones: unknown, date, shift', () => {
-    expect(rej([{ id: '1', type: 'milestone', code: 'zz', date: '2026-03-06' }])).toEqual([{ id: '1', reason: 'inconnu' }]);
-    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: 'x' }])).toEqual([{ id: '1', reason: 'type' }]);
-    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-10' }])).toEqual([{ id: '1', reason: 'hors_bornes' }]);
-    expect(adj([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-06' }], mini(), { ...XAF, start_day: 2 }).milestones).toEqual({ m1: '2026-03-06' });
-    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-08' }], mini(), { ...XAF, start_day: 2 })).toEqual([{ id: '1', reason: 'hors_bornes' }]);
-    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-06' }], mini({ milestones: null }))).toEqual([{ id: '1', reason: 'inconnu' }]);
+    expect(rej([{ id: '1', type: 'milestone', code: 'zz', date: '2026-03-06', at: '2026-03-12T08:00:00Z' }])).toEqual([{ id: '1', reason: 'inconnu' }]);
+    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: 'x', at: '2026-03-12T08:00:00Z' }])).toEqual([{ id: '1', reason: 'type' }]);
+    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-10', at: '2026-03-12T08:00:00Z' }])).toEqual([{ id: '1', reason: 'hors_bornes' }]);
+    expect(adj([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-06', at: '2026-03-12T08:00:00Z' }], mini(), { ...XAF, start_day: 2 }).milestones).toEqual({ m1: '2026-03-06' });
+    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-08', at: '2026-03-12T08:00:00Z' }], mini(), { ...XAF, start_day: 2 })).toEqual([{ id: '1', reason: 'hors_bornes' }]);
+    expect(rej([{ id: '1', type: 'milestone', code: 'm1', date: '2026-03-06', at: '2026-03-12T08:00:00Z' }], mini({ milestones: null }))).toEqual([{ id: '1', reason: 'inconnu' }]);
   });
 });
 
@@ -1457,5 +1457,33 @@ describe('parcours engine: day_param_offset (tasks and health steps)', () => {
     expect(P.healthProtocol(doc, null)).toMatchObject({ ok: true, protocol: { steps: [{ code: 's1', offset_days: 6 }] } });
     expect(P.healthProtocol(doc, null, null, { p_day: 9 })).toMatchObject({ protocol: { steps: [{ offset_days: 8 }] } });
     expect(P.healthProtocol(doc, null, null, { p_day: 99 })).toMatchObject({ protocol: { steps: [{ offset_days: 6 }] } });
+  });
+});
+
+describe('parcours engine: J1, milestones as dated events', () => {
+  const enr = { start_date: '2026-03-01', start_day: 0 };
+  const base = { values: {}, personal_tasks: [], reminders_off: [], adjusted: { params: [], tasks: [], start_date: false } };
+  const gen = (milestone_events: unknown): Json => P.generateTasks(mini(), enr, { ...base, milestone_events } as Json, [], { today: '2026-03-04' });
+  const t5 = (g: Json): Json => g.occurrences.find((o: Json) => o.key === 't_j5#0');
+
+  it('journal: received too late -> antidate; date after the effective date -> date_future', () => {
+    const r: Json = P.applyFarmAdjustments(mini(), XAF, [
+      { id: 'a', type: 'milestone', code: 'm1', date: '2026-03-06', at: '2026-03-06T08:00:00Z', received_at: '2026-03-20T08:00:00Z' },
+      { id: 'b', type: 'milestone', code: 'm1', date: '2026-03-07', at: '2026-03-06T08:00:00Z' },
+    ]);
+    expect(r.rejected).toEqual([
+      { id: 'a', reason: 'antidate' },
+      { id: 'b', reason: 'date_future' },
+    ]);
+  });
+
+  it('generation reads milestone events defensively; a cleared milestone no longer shifts', () => {
+    const plain = t5(gen([]));
+    // Unreadable events are ignored (not an object, code not a string, bad date, bad value).
+    expect(t5(gen([3, { date: '2026-03-02', code: 1, value: '2026-03-07' }, { date: 'x', code: 'm1', value: '2026-03-07' }, { date: '2026-03-02', code: 'm1', value: 'x' }]))).toEqual(plain);
+    // Entered on 2 March (seq absent = 0): t_j5 (day 5 >= milestone day 5) follows the real date 7 March (+1).
+    expect(t5(gen([{ date: '2026-03-02', code: 'm1', value: '2026-03-07' }])).due_date).toBe('2026-03-07');
+    // Then cleared on 3 March: back to the planned date.
+    expect(t5(gen([{ date: '2026-03-02', code: 'm1', value: '2026-03-07', seq: 1 }, { date: '2026-03-03', code: 'm1', value: null, seq: 2 }])).due_date).toBe('2026-03-06');
   });
 });

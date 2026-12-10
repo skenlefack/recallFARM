@@ -32,6 +32,7 @@ const FNS: Record<string, (...args: Json[]) => unknown> = {
   withdrawalUntil: P.withdrawalUntil,
   businessDate: P.businessDate,
   firstRealisationAt: P.firstRealisationAt,
+  previewStartDate: P.previewStartDate,
 };
 
 function run(c: Json): unknown {
@@ -41,7 +42,7 @@ function run(c: Json): unknown {
 }
 
 describe('parcours-corpus.json (shared cross corpus, TS)', () => {
-  it('version 1, at least 600 cases, the 16 functions of the corpus are known here', () => {
+  it('version 1, at least 600 cases, the 17 functions of the corpus are known here', () => {
     expect(C.version).toBe(1);
     expect(C.cases.length).toBeGreaterThanOrEqual(600);
     expect([...new Set(C.cases.map((c: Json) => c.fn))].sort()).toEqual(Object.keys(FNS).sort());

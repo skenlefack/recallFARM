@@ -969,6 +969,7 @@ export type AdjustRejectReason =
   | 'hors_bornes'
   | 'fige'
   | 'antidate'
+  | 'date_future'
   | 'jalon'
   | 'doublon'
   | 'limite'
@@ -994,6 +995,17 @@ export interface StartEvent {
   seq: number;
 }
 
+/**
+ * A milestone entered or cleared (review J1): from the business date `date` (effective instant), the occurrences still
+ * open follow its real date `value` (null = cleared).
+ */
+export interface MilestoneEvent {
+  date: string;
+  code: string;
+  value: string | null;
+  seq: number;
+}
+
 export interface FarmAdjustments {
   ok: true;
   values: Record<string, ParamValue>;
@@ -1002,6 +1014,8 @@ export interface FarmAdjustments {
   start_origin: string;
   /** Moves of the start date in journal order (P-14), read by `generateTasks`. */
   start_events: StartEvent[];
+  /** Milestones entered or cleared, in journal order (J1), read by `generateTasks`. */
+  milestone_events: MilestoneEvent[];
   /** Latest window of each adjusted task (display). */
   windows: Record<string, ParcoursWindow>;
   /** Window changes in journal order, read by `generateTasks`. */
@@ -1066,8 +1080,13 @@ export function firstRealisationAt(entries: unknown): string | null {
   let best: string | null = null;
   for (const e of Array.isArray(entries) ? entries : []) {
     if (!isObj(e) || e.state !== 'fait' || !isStr(e.id) || e.id.length === 0 || parcoursDay(e.done_date) === null) continue;
-    const k = instantKey(e.at);
-    if (k !== null && (best === null || k < best)) best = k;
+    // min(at, received_at): received_at is set by the server (not forgeable), so a realisation dated in the future by the
+    // client does not delay the freezing of the start date.
+    const at = instantKey(e.at);
+    if (at === null) continue;
+    const rc = instantKey(e.received_at);
+    const k = rc !== null && rc < at ? rc : at;
+    if (best === null || k < best) best = k;
   }
   return best;
 }
@@ -1103,6 +1122,7 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
   const personal: PersonalTask[] = [];
   const off = new Set<string>();
   const startEvents: StartEvent[] = [];
+  const milestoneEvents: MilestoneEvent[] = [];
   const accepted: string[] = [];
   const rejected: FarmAdjustments['rejected'] = [];
   const inverses = new Map<string, Inverse>();
@@ -1237,16 +1257,24 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
       }
       case 'milestone':
       case '_milestone_clear': {
+        // Review J1: a milestone is a dated event (effective instant max(at, received_at), backdating checked) applied only
+        // to the occurrences still open at its effective date; its date cannot be in the future.
         const m = (doc.milestones ?? []).find((y) => y.code === x.code);
         if (!m) return 'inconnu';
+        const ef = effective(x);
+        if (ef === null) return 'type';
+        if (ef.back) return 'antidate';
+        const effD = businessDate(ef.eff, offset)!;
         const before = milestones[m.code];
         if (x.type === '_milestone_clear') delete milestones[m.code];
         else {
           const d = parcoursDay(x.date);
           if (d === null) return 'type';
+          if (d > effD) return 'date_future';
           if (Math.abs(d - (start - startDay + m.day)) > m.max_shift_days) return 'hors_bornes';
           milestones[m.code] = x.date;
         }
+        milestoneEvents.push({ date: parcoursDate(effD), code: m.code, value: x.type === '_milestone_clear' ? null : x.date, seq });
         return before === undefined ? { type: '_milestone_clear', code: m.code } : { type: 'milestone', code: m.code, date: before };
       }
       default:
@@ -1291,6 +1319,7 @@ export function applyFarmAdjustments(doc: unknown, ctx: AdjustContext, journal: 
     start_date: parcoursDate(start),
     start_origin: parcoursDate(origin),
     start_events: startEvents,
+    milestone_events: milestoneEvents,
     windows,
     window_events: windowEvents,
     milestones,
@@ -1427,6 +1456,7 @@ export type GenerationAdjustments = Pick<FarmAdjustments, 'values' | 'personal_t
   milestones?: Record<string, string>;
   start_origin?: string;
   start_events?: StartEvent[];
+  milestone_events?: MilestoneEvent[];
 };
 
 export interface GenerateContext {
@@ -1482,12 +1512,15 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : 
  * Defensive reading of an adjusted state (review (a), SEC-PARC-28: the local base may have been modified): every
  * unreadable part becomes its neutral value, never an exception.
  */
-function readAdjustments(adj: unknown): Required<Omit<GenerationAdjustments, 'start_origin' | 'start_events'>> & { start_origin: unknown; start_events: Raw[] } {
+function readAdjustments(
+  adj: unknown,
+): Required<Omit<GenerationAdjustments, 'start_origin' | 'start_events' | 'milestone_events'>> & { start_origin: unknown; start_events: Raw[]; milestone_events: Raw[] } {
   const a0: Raw = isObj(adj) ? adj : {};
   const ad: Raw = isObj(a0.adjusted) ? a0.adjusted : {};
   return {
     start_origin: a0.start_origin,
     start_events: Array.isArray(a0.start_events) ? a0.start_events : [],
+    milestone_events: Array.isArray(a0.milestone_events) ? a0.milestone_events : [],
     values: isObj(a0.values) ? a0.values : {},
     window_events: isObj(a0.window_events) ? a0.window_events : {},
     milestones: isObj(a0.milestones) ? a0.milestones : {},
@@ -1525,15 +1558,21 @@ export function generateTasks(
   const lead = d0.lead_days ?? 0;
   const off = new Set(a.reminders_off);
 
-  // Milestones: from the planned day of an entered milestone, due dates follow its real date.
-  const entered = (d0.milestones ?? []).flatMap((m) => {
-    const real = parcoursDay(a.milestones[m.code]);
-    return real === null ? [] : [{ day: m.day, real }];
+  // Milestones: only through dated events (milestone_events, review J1); a milestone table without events (forged or old
+  // adjusted state) is ignored. The shift uses the day 0 and the milestones known to the occurrence.
+  const milestoneEvents = a.milestone_events.flatMap((e) => {
+    if (!isObj(e) || !isStr(e.code)) return [];
+    const date = parcoursDay(e.date);
+    const value = e.value === null ? null : parcoursDay(e.value);
+    return date === null || (e.value !== null && value === null) ? [] : [{ date, code: e.code, value, seq: isInt(e.seq) ? e.seq : 0 }];
   });
-  /** Milestone shift of day d for a day 0 (planned date = day0 + milestone day). */
-  const shift = (d: number, day0: number): number => {
+  /** Milestone shift of day d for a day 0 (planned date = day0 + milestone day) and the milestones applied so far. */
+  const shift = (d: number, day0: number, known: Map<string, number>): number => {
     let k = 0;
-    for (const m of entered) if (m.day <= d) k = m.real - (day0 + m.day);
+    for (const m of d0.milestones ?? []) {
+      const real = known.get(m.code);
+      if (m.day <= d && real !== undefined) k = real - (day0 + m.day);
+    }
     return k;
   };
   // D-17 P-14: moves of the start date, read defensively; without a readable origin they are ignored.
@@ -1566,29 +1605,33 @@ export function generateTasks(
     win: ParcoursWindow | null | undefined,
     extra: Pick<RawOcc, 'late_limit' | 'critical' | 'category' | 'reminder' | 'ajuste'>,
   ): boolean => {
-    // B3 and D-17 P-14: the window changes of this source and the moves of the start date, in order (effective date, then
-    // rank in the journal, then window changes first); each applies only if the occurrence is not closed at its date; at
-    // the first closed one nothing applies any more (no requalification).
+    // B3, D-17 P-14 and J1: the window changes of this source, the moves of the start date and the milestones, in order
+    // (effective date, then rank in the journal, then start date, milestone, window); each applies only if the occurrence
+    // is not closed at its date; at the first closed one nothing applies any more (no requalification).
     const list: unknown[] = Array.isArray(events[code]) ? (events[code] as unknown[]) : [];
-    const evs: { date: number; seq: number; kind: 0 | 1; window?: ParcoursWindow; day0?: number }[] = [];
-    for (const ev of list) if (isObj(ev) && isInt(ev.date) && okWindow(ev.window)) evs.push({ date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, kind: 0, window: ev.window });
-    if (originDay0 !== null) for (const ev of startEvents) evs.push({ date: ev.date, seq: ev.seq, kind: 1, day0: ev.day0 });
+    const evs: { date: number; seq: number; kind: 0 | 1 | 2; window?: ParcoursWindow; day0?: number; code?: string; value?: number | null }[] = [];
+    for (const ev of list) if (isObj(ev) && isInt(ev.date) && okWindow(ev.window)) evs.push({ date: ev.date, seq: isInt(ev.seq) ? ev.seq : 0, kind: 2, window: ev.window });
+    if (originDay0 !== null) for (const ev of startEvents) evs.push({ date: ev.date, seq: ev.seq, kind: 0, day0: ev.day0 });
+    for (const ev of milestoneEvents) evs.push({ date: ev.date, seq: ev.seq, kind: 1, code: ev.code, value: ev.value });
     const order = evs.map((ev, i) => ({ ev, i })).sort((x, y) => x.ev.date - y.ev.date || x.ev.seq - y.ev.seq || x.ev.kind - y.ev.kind || x.i - y.i);
     for (const [d, n] of days) {
       if (d < b.sd || d > last) continue;
       let day0 = originDay0 ?? b.day0;
       let w = okWindow(win) ? win : { before_days: 0, after_days: 0 };
       let frozen = false;
+      const known = new Map<string, number>();
       for (let i = 0; i < order.length; i++) {
         const ev = order[i].ev;
-        if (day0 + d + shift(d, day0) + w.after_days < ev.date) {
-          frozen = order.slice(i).some((x) => x.ev.kind === 1 && x.ev.day0 !== day0);
+        if (day0 + d + shift(d, day0, known) + w.after_days < ev.date) {
+          frozen = order.slice(i).some((x) => x.ev.kind === 0 && x.ev.day0 !== day0);
           break;
         }
-        if (ev.kind === 0) w = ev.window!;
-        else day0 = ev.day0!;
+        if (ev.kind === 2) w = ev.window!;
+        else if (ev.kind === 0) day0 = ev.day0!;
+        else if (ev.value === null) known.delete(ev.code!);
+        else known.set(ev.code!, ev.value!);
       }
-      const due = day0 + d + shift(d, day0);
+      const due = day0 + d + shift(d, day0, known);
       occ.push({ g: occ.length, key: `${code}#${n}`, code, n, kind, day: d, due, ws: due - w.before_days, we: due + w.after_days, w, phase: phaseAt(d0, d).code, start_frozen: frozen, ...extra });
     }
     return occ.length <= PARCOURS_MAX_OCCURRENCES;
@@ -2302,7 +2345,12 @@ export function previewStartDate(
   const j: unknown[] = Array.isArray(journal) ? journal : [];
   const a1 = applyFarmAdjustments(doc, ctx, j);
   if (!a1.ok) return a1;
-  const entry: Raw = { ...(isObj(candidate) ? candidate : {}), id: '__apercu', type: 'start_date' };
+  // Candidate: { date, at, received_at? } (a move) or { revert: <id of a start_date entry>, at, received_at? } (reverting a
+  // move, which can close windows too).
+  const cand: Raw = isObj(candidate) ? candidate : {};
+  const entry: Raw = isStr(cand.revert)
+    ? { id: '__apercu', type: 'revert', target: cand.revert, at: cand.at, received_at: cand.received_at }
+    : { ...cand, id: '__apercu', type: 'start_date' };
   const a2 = applyFarmAdjustments(doc, ctx, [...j, entry]) as FarmAdjustments;
   const refused = a2.rejected.find((r) => r.id === '__apercu');
   if (refused) return { ok: true, accepted: false, reason: refused.reason, closing: [] };
