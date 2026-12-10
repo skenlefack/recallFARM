@@ -1,4 +1,4 @@
-import { Global, Logger, Module } from '@nestjs/common';
+import { Global, Logger, Module, forwardRef } from '@nestjs/common';
 import { AlertsController } from './alerts/alerts.controller';
 import { AlertsService } from './alerts/alerts.service';
 import { AdminPaymentsController } from './billing/admin-payments.controller';
@@ -69,6 +69,8 @@ import {
 } from './notifications/providers';
 import { OrganisationsController } from './organisations/organisations.controller';
 import { OrganisationsService } from './organisations/organisations.service';
+import { ParcoursOrgController } from './organisations/parcours-org.controller';
+import { ParcoursOrgService } from './organisations/parcours-org.service';
 import { ParamsController } from './params/params.controller';
 import { ParamsService } from './params/params.service';
 import { StockSalesController } from './stock-sales/stock-sales.controller';
@@ -259,13 +261,14 @@ export class InboxModule {}
 })
 export class NotificationsModule {}
 
-@Module({ providers: [OrganisationsService], controllers: [OrganisationsController] })
+/** Organisations; Structure views of the breeding paths (BB-PARC-01) write the org pack draft through the studio. */
+@Module({ imports: [forwardRef(() => StudioModule)], providers: [OrganisationsService, ParcoursOrgService], controllers: [OrganisationsController, ParcoursOrgController] })
 export class OrganisationsModule {}
 
 @Module({ controllers: [GenealogyController] })
 export class GenealogyModule {}
 
-@Module({ imports: [HealthModule], providers: [StudioService], controllers: [StudioController] })
+@Module({ imports: [HealthModule], providers: [StudioService], controllers: [StudioController], exports: [StudioService] })
 export class StudioModule {}
 
 @Module({ imports: [FarmsModule, LivestockModule, JournalModule, HealthModule, StockSalesModule], providers: [SyncService], controllers: [SyncController] })
