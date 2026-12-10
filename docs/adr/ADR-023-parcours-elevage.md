@@ -134,7 +134,8 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
   publies servis par le manifeste `params` (signes) : la ferme ne recoit que les parcours de ses speculations et les
   versions epinglees par ses lots ouverts (document <= 256 Kio canoniques, SEC-PARC-20 ; ~10 Ko compresse pour un parcours
   courant).
-- Nouveau role de plateforme `expert_elevage` ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
+- Role d'expert = attestation active (`expert_attestations`), jamais une chaine de `platform_roles` ni `referent_sanitaire`
+  (role des packs) ; la console l'appelle « expert » (contrat `x-role-matrix.actor_definitions`) ; nouvel objet de pack `task_tracking_policy` ; ecrans console et
   mobile a maquetter (aucune maquette n'existe).
 - Les statuts du studio de packs (`en_revue`, `teste`, `retire`) ne changent pas (Q-PARC-06).
 - Les parcours des 5 filieres restent des brouillons `a_valider` jusqu'a validation par des experts nommes.
