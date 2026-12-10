@@ -35,13 +35,22 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    des objets `kpi` ; la situation de depart passe par le moteur de formulaires ; la surcharge org par `resolvePacks`
    (§1) ; les canaux des rappels de taches par `notificationPlan` (§2 regle 6). Le moteur de workflows (§7) n'est pas
    utilise pour le statut des parcours (machine fixe du produit, D-17 P-4).
-3. **Statuts et droits** : `brouillon` -(soumettre)-> `en_revision` -(valider : **expert** qui n'a rien edite, zero
-   erreur, aucune marque `a_valider`)-> `valide` -(publier)-> `publie` -(archiver)-> `archive` ; `refuser` et `renvoyer`
-   -> `brouillon`. Contenu immuable des `en_revision`. Publier archive la version publiee precedente ; une version
-   archivee reste servie aux lots qui la suivent. Global : `param_author` ecrit, `expert_elevage` ou
-   `referent_sanitaire` valide, `param_publisher` publie (jamais un editeur de la version). Org : adhesion `admin` ecrit
-   et publie apres validation par une autre personne, adhesion `veterinaire` de l'organisation ou `expert_elevage`
-   valide. Portee : une Structure ne lit et n'ecrit que ses parcours, lit les globaux publies, jamais l'inverse.
+3. **Statuts et droits** (statuts propres aux parcours, tables dediees : aucune correspondance avec `en_revue`,
+   `teste`, `retire` des packs, Q-PARC-SEC-01) : `brouillon` -(soumettre)-> `en_revision` -(valider)-> `valide`
+   -(publier)-> `publie` -(archiver)-> `archive` -(retour_arriere)-> `publie` ; `refuser` et `renvoyer` -> `brouillon` ;
+   `suspendre` / `lever_suspension` (urgence sanitaire, drapeau du manifeste). Le serveur seul change un statut ; contenu,
+   empreinte, signature et attestation immuables hors brouillon, **garantis par un trigger en base** (SEC-PARC-13).
+   **Valider** exige une **attestation d'expert** active (table `expert_attestations` : qualite veterinaire ou
+   zootechnicien, pays, reference du justificatif verifiee par un `platform_admin` autre que le beneficiaire, 2 ans,
+   portee plateforme ou une Structure ; D-17 P-12), un validateur hors des editeurs et de l'importeur, l'empreinte du
+   contenu valide (`content_hash`), et efface lui-meme les marques `a_valider` qu'il reconnait (un auteur ne peut pas
+   les retirer, SEC-PARC-23). `platform_admin` n'herite jamais du role expert (corrige C-01 aussi pour
+   `referent_sanitaire`). Aucune publication sans validation experte, a aucun niveau (SEC-PARC-12). Matrice role x
+   portee complete : `x-role-matrix` du contrat (SEC-PARC-01) ; une ressource d'une autre Structure repond **404**,
+   comme une ressource inexistante (Q-PARC-SEC-12 ; alignement du studio des packs dans le meme lot). Chaque action
+   ecrit `audit_log` (acteur, roles et attestation a l'instant, empreintes avant/apres, diff RFC 6902 borne a 64 Kio).
+   Enveloppe signee servie aux fermes : `code`, `version`, `level`, `scope_ref`, `derived_from`, attestation (nom et
+   qualite du validateur avec son accord, jamais le numero) ; le mobile verifie chaque champ (SEC-PARC-18).
 4. **Versions** : semver strictement croissante ; brouillon issu de la version publiee (sinon de la plus haute
    archivee) ; identifiant d'usage `global:<code>@<v>[+org:<code>@<v>]` enregistre sur le lot (RG-PAR-03).
 5. **Derivation par une Structure** : `surcharge` (meme code, document partiel, `base.version_range`, resolu par §1 au
@@ -54,11 +63,15 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    etapes sanitaires, taches personnelles) avec une **cle stable** `<code>#<n>` (n = rang de l'occurrence), une echeance
    (date metier du pays : jour 0 + jour de l'occurrence) et une fenetre `[echeance - avant, echeance + apres]`. Rien
    n'est materialise : la generation est recalculee a chaque lecture (memes entrees, memes cles) ; changer la date de
-   demarrage ou un parametre deplace les echeances sans changer les cles. Statuts fermes : `a_venir`, `en_cours`,
+   demarrage (seulement avant la premiere realisation, -30/+90 jours, D-17 P-12) ou un parametre (`day_param`)
+   deplace les echeances sans changer les cles. Statuts fermes : `a_venir`, `en_cours`,
    `realisee_dans_les_delais`, `realisee_hors_delais`, `non_realisee`, `annulee`, `sans_objet`, et `reportee`
    (optionnel, active par la politique de suivi). Une realisation garde la fenetre **capturee au moment de la saisie**
    (`window_snapshot`) : un recalcul ne requalifie jamais une tache deja faite. Lot clos : une occurrence non faite dont
-   la fenetre n'etait pas close a la cloture devient `sans_objet` (motif `lot_cloture`).
+   la fenetre n'etait pas close a la cloture devient `sans_objet` (motif `lot_cloture`). « Hors delais » devient
+   « non realisee » au-dela de `late_limit_days` (ex. vaccin trop tardif, Q-PR-13, Q-BV-11). Taches critiques (marquees
+   par le parcours, plus toute tache d'un protocole `mandatory` du pays, D-17 P-12) : ni annulation, ni rappel coupe,
+   report seulement dans la fenetre (SEC-PARC-38).
 7. **Realisations** : une ligne synchronisee **par lot et par jour d'action** (`parcours_task_logs`, `entries` =
    `{cle: realisation}`, fusion par cle a la synchro, la plus recente `at` l'emporte), avec qui, `at` (UTC),
    `done_date` (date metier saisie sur l'appareil dans le fuseau du pays), observation, mesure (`value`, lien
@@ -71,7 +84,9 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
    sanitaires gardent les rappels du moteur §2 (aucun doublon).
 9. **Politique de suivi** : objet de pack `task_tracking_policy` (niveaux global, pays, org ; ferme fermee) : statut
    `reportee` active ou non, seuil de retard grave, delais et canaux des rappels, escalade, politique de recalcul,
-   nombre maximal de taches personnelles. Libelles FR/EN par `i18n`.
+   nombre maximal de taches personnelles, quotas (D-17 P-12 : 2 messages externes par ferme et par jour, 3 relances
+   par tache, heures calmes 20 h - 7 h, payes par la Structure qui les configure ; taches personnelles : application
+   seulement). Un niveau org ne retire ni n'espace un rappel de tache critique (SEC-PARC-37). Libelles FR/EN par `i18n`.
 10. **Ajustements de la ferme** (P-3, P-11.3) : journal synchronise append-only `parcours_adjustments` (types `param`,
    `start_date`, `task_window`, `task_add`, `task_remove`, `reminder_off`, `revert`), rejoue dans l'ordre par le moteur
    (TS et Dart) ; refus fermes (`inconnu`, `non_ajustable`, `type`, `hors_bornes`, `devise`, `revert_invalide`, ...) ;
@@ -84,7 +99,21 @@ rappels/an, p95 < 300 ms ; Android d'entree de gamme en 2G, hors ligne d'abord.
 12. **Entites des nouvelles filieres** (aucun type nouveau) : porcins, petits ruminants, lapins = `batch` + `animal`
    (reproducteurs) ; bovins = `animal` + `batch` (embouche) ; pisciculture = `batch` (cycle : `start_date` =
    empoissonnement, `initial_count` = alevins), bassin = `batches.housing` + attributs jusqu'a `housing_units` (P2.3) ;
-   espece `poisson` dans `global.core`, espece cultivee dans `strain`.
+   espece `poisson` dans `global.core`, espece cultivee dans `strain`. Le type de sujet est porte par le parcours, pas
+   par l'espece (`subject.type`) : l'embouche bovine se suit en lot meme si `bovin` est `individuel` (Q-BV-12).
+   Cas des contenus filieres, tous generiques : preparation avant le jour 0 (`lead_days`, bassin a J-21) ; ancre
+   `cible` (jour 0 deduit de la date de vente visee, embouche de fete) ; jalons dates au fil des evenements qui recalent
+   la suite (chaleurs, saillie, mise bas, debut des pluies : `milestones`) ; plusieurs inscriptions actives par sujet
+   (cycles de lapine qui se chevauchent, calendrier saisonnier du troupeau + cycle par individu, conduite en bandes) ;
+   parcours enfants proposes a la naissance (`child_parcours`, portee, veaux) ; sujet sans date de naissance : entree
+   avec `start_day` estime ; indicateurs provisoires jusqu'a la cloture (biomasse estimee, survie et IC piscicoles) ;
+   ration en % de biomasse ; delai d'attente en degres-jours (`degreeDaysEnd`) et delai = max(notice, plancher)
+   (`withdrawalUntil`) ; seuils d'alerte par age (`threshold_curve`) ; alerte qui propose de bloquer ventes et
+   mouvements (`blocks`, PPA suspectee : applique par le serveur apres confirmation, maladie et pays lus du pack).
+   Scission, fusion, recoltes partielles, adoptions : mouvements et portees de P2.3 ; un lot issu d'une scission recoit
+   une inscription enfant (`parent_enrollment_id`) de la meme version. Polyculture : un lot par espece dans le meme
+   bassin. Le caractere « a declaration » d'une maladie depend du pays : la politique de `notifiable` dans
+   `global.core` passe de `verrouillee` a `bornee` `values: [true]` (un pays peut la rendre declarable, jamais l'inverse).
 13. **Rapport et apport** : `executionReport` (moteur) compte par statut, phase, categorie, taux dans les delais en
    points de base, retard moyen en dixiemes de jour, critiques non realisees, retards graves, part ajustee par la ferme.
    Situation de depart = formulaire `applies_to: "farm_baseline"` du pack filiere (`farm_baselines`). Agregats Structure
