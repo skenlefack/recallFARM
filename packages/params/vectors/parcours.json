@@ -7874,6 +7874,27 @@
    "expected": "2026-03-01T09:00:00.500Z"
   },
   {
+   "name": "realisation datee dans le futur par le client, recue plus tot : min(at, received_at)",
+   "entries": [
+    {
+     "id": "e1",
+     "key": "a#0",
+     "state": "fait",
+     "done_date": "2026-03-02",
+     "at": "2026-03-08T08:00:00Z",
+     "received_at": "2026-03-02T08:00:00Z"
+    },
+    {
+     "id": "e2",
+     "key": "a#1",
+     "state": "fait",
+     "done_date": "2026-03-03",
+     "at": "2026-03-03T08:00:00Z"
+    }
+   ],
+   "expected": "2026-03-02T08:00:00.000Z"
+  },
+  {
    "name": "aucune realisation",
    "entries": [
     {

@@ -953,7 +953,9 @@ max_personal_tasks? (defaut 20, politique de suivi), received_at?, max_backdate_
   plus de `max_backdate_days` celle de sa reception est refusee `antidate` (`start_date`, `task_window`, et un `revert` de
   ces types). La **date d'effet** est la date metier de l'instant d'effet : c'est elle qui juge le figement (`fige`) et la
   fermeture des fenetres (un ajustement antidate ne rouvre rien).
-- `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `at` (normalise a la milliseconde) des entrees `fait`
+- `first_realisation_at` = `firstRealisationAt(entries)` : plus petit `min(at, received_at)` (normalise a la milliseconde ;
+  `received_at` = reception serveur de l'entree, absent hors ligne ; une realisation datee dans le futur par le client ne
+  retarde donc pas le figement) des entrees `fait`
   de **toutes** les lignes `parcours_task_logs` du lot (orphelines comprises) dont `id`, `at` et `done_date` sont
   lisibles ; `null` sinon. Calcule par l'appelant, hors ligne comme au serveur (revue v2 point 7, vecteurs
   `first_realisation`).
