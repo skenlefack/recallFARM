@@ -7,7 +7,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
-import '../startup/startup_trace.dart';
 import '../util/dates.dart';
 import '../util/temp_files.dart';
 import '../util/ids.dart';
@@ -153,6 +152,41 @@ class LocalDb {
 
   static Future<void> defaultRekey(Database db, String rawKey) => db.rawQuery('PRAGMA rekey = "$rawKey"');
 
+  /// Timing hook of the startup steps (StartupTrace.step, set by `bootstrap()`); runs the body untimed by default, so
+  /// that the database layer does not depend on the startup code.
+  static Future<T> Function<T>(String step, Future<T> Function() body) trace = _untimed;
+
+  static Future<T> _untimed<T>(String step, Future<T> Function() body) => body();
+
+  /// One secret: from the startup snapshot when it holds it, otherwise read directly from the keystore (snapshot
+  /// absent because `readAll` failed, or key missing from it). Absence from the snapshot is never taken as an answer.
+  @visibleForTesting
+  static Future<String?> readSecret(FlutterSecureStorage secure, Map<String, String>? secrets, String name) async {
+    if (secrets != null && secrets.containsKey(name)) return secrets[name];
+    return trace('db_secure_read', () => secure.read(key: name));
+  }
+
+  /// The database key. A new key is generated, and written, ONLY when no database file exists yet.
+  ///
+  /// When the database exists but the keystore says there is no key, nothing is written and a [StateError] is thrown
+  /// (the startup screen offers "Réessayer"). flutter_secure_storage 9.2 silently falls back to plain
+  /// SharedPreferences when EncryptedSharedPreferences fails to initialise: reads then return nothing without any
+  /// exception. Writing a new key in that state would let its migration overwrite the real key at the next launch,
+  /// and the database would be lost for good.
+  @visibleForTesting
+  static Future<String> resolveKey(FlutterSecureStorage secure, Map<String, String>? secrets,
+      {required bool databaseExists}) async {
+    final key = await readSecret(secure, secrets, _keyName);
+    if (key != null) return key;
+    if (databaseExists) {
+      throw StateError('encrypted database present but its key is not readable from the keystore: nothing written');
+    }
+    final rnd = Random.secure();
+    final fresh = base64Url.encode(List<int>.generate(32, (_) => rnd.nextInt(256)));
+    await secure.write(key: _keyName, value: fresh);
+    return fresh;
+  }
+
   /// Opens the encrypted store. Key handling (dossier 04 §2, review B1):
   /// - new database: created with the raw key;
   /// - marker `raw`: opened with the raw key (falls back to the passphrase if
@@ -165,37 +199,24 @@ class LocalDb {
   /// sqflite would otherwise hand back an already-open connection without
   /// checking the key.
   ///
-  /// [secrets]: keystore snapshot read once at startup (`readSecureSnapshot`, one keystore round trip instead of one per
-  /// key). A key absent from it is still read directly before anything is concluded from its absence: a new database key
-  /// is only ever generated when the keystore itself says there is none.
+  /// [secrets]: keystore snapshot read once at startup (`readSecureSnapshot`), see [readSecret] and [resolveKey].
   static Future<LocalDb> open({FlutterSecureStorage? storage, String? path, Map<String, String>? secrets}) async {
     final secure = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
-    Future<String?> readSecret(String name) async {
-      final snapshot = secrets;
-      if (snapshot != null && snapshot.containsKey(name)) return snapshot[name];
-      return StartupTrace.step('db_secure_read', () => secure.read(key: name));
-    }
-
-    var key = await readSecret(_keyName);
-    if (key == null) {
-      final rnd = Random.secure();
-      key = base64Url.encode(List<int>.generate(32, (_) => rnd.nextInt(256)));
-      await secure.write(key: _keyName, value: key);
-    }
-    final passphrase = key;
     final dbPath = path ?? p.join(await getDatabasesPath(), _dbName);
+    final exists = await databaseExists(dbPath);
+    final passphrase = await resolveKey(secure, secrets, databaseExists: exists);
     final marker = keyModeMarker(dbPath);
     final raw = rawKey(passphrase);
 
-    if (!await databaseExists(dbPath)) {
+    if (!exists) {
       final db = await _openVerified(dbPath, raw);
       if (db == null) throw StateError('cannot create the encrypted database');
       await secure.write(key: marker, value: 'raw');
       return LocalDb._(db);
     }
 
-    if (await readSecret(marker) == 'raw') {
-      final db = await StartupTrace.step('db_sqlcipher_open', () => _openVerified(dbPath, raw));
+    if (await readSecret(secure, secrets, marker) == 'raw') {
+      final db = await trace('db_sqlcipher_open', () => _openVerified(dbPath, raw));
       if (db != null) return LocalDb._(db);
       // Marker without a successful rekey (should not happen): treat as legacy.
       await secure.delete(key: marker);
@@ -240,7 +261,8 @@ class LocalDb {
     try {
       await rekey(legacy, raw);
     } on Exception catch (e) {
-      debugPrint('LocalDb: rekey failed, keeping the passphrase until next launch: $e');
+      // Only the type: the message of a failed PRAGMA rekey can contain the raw key (logcat, release too).
+      debugPrint('LocalDb: rekey failed, keeping the passphrase until next launch (${e.runtimeType})');
       // Never keep writing on the connection whose rekey failed: SQLCipher may
       // already use the new key for its writes. Reopen with the key that
       // actually opens the file.

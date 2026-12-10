@@ -103,4 +103,73 @@ void main() {
     await deleteDatabase(path);
     await deleteDatabase(p.join(dir, 'it_rekey_seed.db'));
   });
+
+  // Revue B1 : l'instantane du trousseau (readAll) vide ou absent ne fait jamais regenerer la cle.
+  testWidgets('instantane {} puis null : la meme base se rouvre avec la meme cle et la meme donnee', (tester) async {
+    final dir = await getDatabasesPath();
+    final path = p.join(dir, 'it_snapshot.db');
+    await deleteDatabase(path);
+    await secure.delete(key: LocalDb.keyModeMarker(path));
+    var db = await LocalDb.open(path: path);
+    await db.setKv('k', 'saisie avant relance');
+    await db.close();
+    final key = await secure.read(key: 'rf_db_key_v1');
+
+    for (final secrets in <Map<String, String>?>[const {}, null]) {
+      db = await LocalDb.open(path: path, secrets: secrets);
+      expect(await db.getKv('k'), 'saisie avant relance', reason: 'secrets: $secrets');
+      await db.close();
+      expect(await secure.read(key: 'rf_db_key_v1'), key, reason: 'cle inchangee (secrets: $secrets)');
+    }
+    await deleteDatabase(path);
+  });
+
+  // Revue C1 : trousseau muet (repli silencieux de flutter_secure_storage) sur une base existante : aucune cle ecrite.
+  testWidgets('base existante, trousseau sans cle : erreur, rien d ecrit, la vraie cle rouvre toujours la base', (tester) async {
+    final dir = await getDatabasesPath();
+    final path = p.join(dir, 'it_lost_key.db');
+    await deleteDatabase(path);
+    await secure.delete(key: LocalDb.keyModeMarker(path));
+    var db = await LocalDb.open(path: path);
+    await db.setKv('k', 'donnee a garder');
+    await db.close();
+
+    final mute = _MuteStorage();
+    await expectLater(LocalDb.open(path: path, storage: mute, secrets: const {}), throwsStateError);
+    expect(mute.written, isEmpty, reason: 'aucune nouvelle cle ecrite');
+
+    db = await LocalDb.open(path: path);
+    expect(await db.getKv('k'), 'donnee a garder');
+    await db.close();
+    await deleteDatabase(path);
+  });
+}
+
+/// Keystore that answers nothing, as flutter_secure_storage does after a silent fallback to plain preferences.
+class _MuteStorage extends FlutterSecureStorage {
+  final Map<String, String?> written = {};
+
+  @override
+  Future<String?> read(
+          {required String key,
+          IOSOptions? iOptions,
+          AndroidOptions? aOptions,
+          LinuxOptions? lOptions,
+          WebOptions? webOptions,
+          MacOsOptions? mOptions,
+          WindowsOptions? wOptions}) async =>
+      null;
+
+  @override
+  Future<void> write(
+      {required String key,
+      required String? value,
+      IOSOptions? iOptions,
+      AndroidOptions? aOptions,
+      LinuxOptions? lOptions,
+      WebOptions? webOptions,
+      MacOsOptions? mOptions,
+      WindowsOptions? wOptions}) async {
+    written[key] = value;
+  }
 }
