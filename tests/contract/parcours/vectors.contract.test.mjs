@@ -24,7 +24,9 @@ function generate(spec) {
   const doc = docOf(c.doc, c.patch);
   const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day, first_realisation_at: O.firstRealisationAt(c.entries), utc_offset_minutes: c.ctx?.utc_offset_minutes }, c.journal);
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
-  return O.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
+  // adj_patch : proprietes de premier niveau de l adj remplacees (adj forge, revue des moteurs (a)).
+  const a2 = adj.ok && c.adj_patch ? { ...adj, ...c.adj_patch } : adj;
+  return O.generateTasks(doc, enr, a2.ok ? a2 : null, c.entries, c.ctx);
 }
 const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
 

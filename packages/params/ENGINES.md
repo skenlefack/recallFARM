@@ -1056,6 +1056,13 @@ par l'appelant ; une etape du parcours d'une de ces maladies est **critique d'of
    reportee?, rattrapable? }`. Sortie `{ ok, day0_date, occurrences, ignored_entries [{ index, reason }], orphans }`. Erreurs
    `invalid_parcours`, `invalid_date`, `invalid_start_day`, `too_many_occurrences`.
 
+**Lecture defensive de `adj`** (revue des moteurs (a), choix du moteur TS valide par l'orchestrateur ; `adj` peut venir
+d'une base locale modifiee, SEC-PARC-28) : forme invalide = valeur neutre, jamais d'exception ; `day_param` dont la
+valeur n'est pas un entier dans `[min, max]` du parametre -> **defaut du parametre** ; tache personnelle dont le code
+n'est pas `f_*`, dont `every_days` est hors `1..365` ou dont `from_day`/`to_day` ne sont pas entiers -> **aucune
+occurrence** (il n'existe pas de valeur par defaut pour une tache personnelle ; jamais de boucle infinie) ; fenetre
+invalide -> `{0, 0}` ; evenement de fenetre invalide -> ignore ; listes non tableaux -> vides.
+
 Idempotence : memes entrees, meme sortie (aucun identifiant aleatoire ; le serveur stocke les realisations par cle).
 
 ### 9.6 bis `remapEntries(oldDoc, newDoc, enrollment, adjOld, adjNew, entries, switched_at)` (bascule de version)
