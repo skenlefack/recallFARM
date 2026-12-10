@@ -17737,11 +17737,12 @@
             }
           },
           {
-            "description": "Page suivante de by_farm : valeur de l en-tete X-Next-Cursor de la page precedente (500 fermes par page)",
+            "description": "Page suivante de by_farm : valeur de next_cursor de la page precedente (500 fermes par page) ; mal forme ou inconnu : 422",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "maxLength": 200,
               "type": "string"
             }
           },

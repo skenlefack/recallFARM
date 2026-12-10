@@ -25,7 +25,7 @@ import { ceilingsOf, dtoOfPolicy, messagingIssues, partialOfDto, policyOfDto, re
 /** Key of `organisations.settings` holding the monthly budget of the external messages (Money), Q-PARC-BB01-02. */
 export const BUDGET_SETTING = 'parcours_messaging_budget';
 const OPEN_STATUSES = ['brouillon', 'en_revue', 'teste'];
-/** Farms of `by_farm` per request (security review M1): a page, then `cursor` (header X-Next-Cursor). */
+/** Farms of `by_farm` per request (security review M1): a page, then `cursor` = `next_cursor` of the previous page (R-BB01-05). */
 export const BY_FARM_PAGE = 500;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function groupBy<T>(list: readonly T[], key: (t: T) => string): Map<string, T[]> {
@@ -64,6 +64,8 @@ export interface OrgAdjustmentsView {
   k_min: 5;
   aggregate: AggregateOut[];
   by_farm: Array<{ farm_id: string } & FarmDetail>;
+  /** Cursor of the next page of by_farm (the last farm id of this page), null when none remains (R-BB01-05). */
+  next_cursor: string | null;
 }
 
 export interface OrgMessagingView {
@@ -196,11 +198,11 @@ export class ParcoursOrgService {
 
   /**
    * Members' adjustments (SEC-PARC-43). `by_farm`: consenting farms only (the consent read now), inside the farmer_scope of an agent, at most
-   * BY_FARM_PAGE farms per request in the order of their id (`cursor` = last farm id of the previous page, `nextCursor` = the one of this page
+   * BY_FARM_PAGE farms per request in the order of their id (`cursor` = last farm id of the previous page, `next_cursor` = the one of this page
    * when more remain). `aggregate`: snapshot only (none yet, DI-PARC-03), never for an agent: the difference aggregate - by_farm would
    * describe the farms outside his scope (security review F1). One line of audit_log per request, not per farm (F5).
    */
-  async adjustments(user: AuthUser, orgId: string, period: string, parcours: string | undefined, lang: string, cursor?: string): Promise<OrgAdjustmentsView & { nextCursor: string | null }> {
+  async adjustments(user: AuthUser, orgId: string, period: string, parcours: string | undefined, lang: string, cursor?: string): Promise<OrgAdjustmentsView> {
     const { org, membership } = await this.gate(user, orgId, ['admin', 'agent']);
     const agent = membership.role === 'agent';
     const scope = agent ? (Array.isArray(membership.farmer_scope) ? membership.farmer_scope : []).filter((id) => typeof id === 'string' && UUID.test(id)) : null;
@@ -213,7 +215,7 @@ export class ParcoursOrgService {
       [orgId, scope, cursor ?? null, BY_FARM_PAGE + 1],
     );
     const farms = page.slice(0, BY_FARM_PAGE);
-    const nextCursor = page.length > BY_FARM_PAGE ? farms[farms.length - 1].id : null;
+    const next_cursor = page.length > BY_FARM_PAGE ? farms[farms.length - 1].id : null;
     const by_farm: OrgAdjustmentsView['by_farm'] = [];
     if (farms.length) {
       const enrollments: Array<{ id: string; farm_id: string; start_date: string; start_day: number; content: ParcoursDoc; org_content: Obj | null }> = await this.db.query(
@@ -272,9 +274,9 @@ export class ParcoursOrgService {
       action: 'access',
       actor: user,
       actor_role: `${membership.role}_structure`,
-      diff: { view: 'parcours-adjustments', period, parcours: parcours ?? null, farms: by_farm.length, next_page: nextCursor !== null },
+      diff: { view: 'parcours-adjustments', period, parcours: parcours ?? null, farms: by_farm.length, next_page: next_cursor !== null },
     });
-    return { organisation_id: org.id, k_min: 5, aggregate, by_farm, nextCursor };
+    return { organisation_id: org.id, k_min: 5, aggregate, by_farm, next_cursor };
   }
 
   // ---- Messaging ------------------------------------------------------------------------------------------------------
