@@ -1,5 +1,6 @@
 // M06 / M07 — feuille du bas : reporter ou annuler avec motif obligatoire (D-17 P-10). Pour une tâche
-// indispensable : AUCUN onglet ni bouton « Annuler » (SEC-PARC-38) et seulement des dates dans la fenêtre.
+// indispensable : AUCUN onglet ni bouton « Annuler » (SEC-PARC-38) et seulement des dates de la plage fournie par le
+// moteur (fenêtre). Les actions permises (`canPostpone`, `canCancel`) et la plage viennent du dépôt.
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -13,6 +14,9 @@ import 'parcours_models.dart';
 import 'parcours_repository.dart';
 import 'parcours_widgets.dart';
 
+/// Longueur maximale de la précision libre (`TaskEntryDto.note`).
+const int kNoteMaxLength = 280;
+
 class PostponeSheet extends ConsumerStatefulWidget {
   const PostponeSheet({super.key, required this.batchId, required this.task, required this.today});
   final String batchId;
@@ -24,34 +28,50 @@ class PostponeSheet extends ConsumerStatefulWidget {
 }
 
 class _PostponeState extends ConsumerState<PostponeSheet> {
-  bool _cancelTab = false;
+  late bool _cancelTab = !t.canPostpone;
   String? _date;
   String? _reason;
+  final _note = TextEditingController();
   bool _busy = false;
   String? _error;
 
   PlanTask get t => widget.task;
 
-  List<String> get _dates =>
-      postponeDates(today: widget.today, windowEnd: t.windowEnd, critical: t.critical, max: t.critical ? 4 : 2);
+  /// Annuler : jamais pour une tâche indispensable, quoi que dise le dépôt (ceinture et bretelles, SEC-PARC-38).
+  bool get _canCancel => t.canCancel && !t.critical;
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  List<String> get _dates => t.postponeFrom == null || t.postponeTo == null
+      ? const []
+      : postponeDates(from: t.postponeFrom!, to: t.postponeTo!, max: t.critical ? 4 : 2);
 
   List<ReasonOption> get _reasons {
     final base = _cancelTab ? t.cancelReasons : t.postponeReasons;
-    return [...base, ReasonOption('autre', context.tr('parcours_reason_autre'))];
+    return [
+      for (final r in base) ReasonOption(r.code, r.label.isNotEmpty ? r.label : context.tr('parcours_reason_${r.code}')),
+      if (!base.any((r) => r.code == 'autre')) ReasonOption('autre', context.tr('parcours_reason_autre')),
+    ];
   }
 
   Future<void> _otherDate() async {
-    final first = Dates.addDays(widget.today, 1);
+    final first = t.postponeFrom ?? Dates.addDays(widget.today, 1);
+    final last = t.postponeTo ?? first;
     final picked = await showDatePicker(
       context: context,
       initialDate: Dates.toLocal(_date ?? first)!,
       firstDate: Dates.toLocal(first)!,
-      lastDate: Dates.toLocal(Dates.addDays(widget.today, 365))!,
+      lastDate: Dates.toLocal(last)!,
     );
     if (picked != null) setState(() => _date = Dates.ymd(picked));
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(Future<void> Function() action, RefusalScreen screen) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -60,11 +80,13 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
       await action();
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) setState(() => _error = refusalMessage(context, e));
+      if (mounted) setState(() => _error = refusalMessage(context, e, screen));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  String? get _noteValue => _reason == 'autre' && _note.text.trim().isNotEmpty ? _note.text.trim() : null;
 
   Future<void> _confirmCancel() async {
     final ok = await showDialog<bool>(
@@ -79,22 +101,27 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
       ),
     );
     if (ok != true || !mounted) return;
-    await _run(() => ref.read(parcoursRepositoryProvider).cancel(batchId: widget.batchId, taskKey: t.key, reason: _reason!));
+    await _run(
+      () => ref
+          .read(parcoursRepositoryProvider)
+          .cancel(batchId: widget.batchId, taskKey: t.key, reason: _reason!, note: _noteValue),
+      RefusalScreen.cancel,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final lang = context.lang;
     final dates = _dates;
-    final noDate = t.critical && dates.isEmpty;
     final canSubmit = !_busy && _reason != null && (_cancelTab || _date != null);
+    final both = t.canPostpone && _canCancel;
     return Semantics(
       label: t.title,
       child: SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92),
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(kParcoursGutter, 0, kParcoursGutter, 16),
+            padding: EdgeInsets.fromLTRB(kParcoursGutter, 0, kParcoursGutter, 16 + MediaQuery.of(context).viewInsets.bottom),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               Text(t.title, style: RfType.title(size: 20, color: RfColors.text)),
               const SizedBox(height: 8),
@@ -103,7 +130,7 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
                 const SizedBox(height: 8),
                 Text(context.tr('parcours_sheet_critical', {'date': parcoursDay(t.windowEnd, lang)}),
                     style: RfType.body(size: 14, color: RfColors.textSoft, height: 1.4)),
-              ] else
+              ] else if (both)
                 Row(children: [
                   Expanded(child: _tab(context, 'parcours_sheet_postpone', !_cancelTab, () => setState(() { _cancelTab = false; _reason = null; }))),
                   const SizedBox(width: 8),
@@ -113,15 +140,15 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
                 const SizedBox(height: RfSpace.gap),
                 SectionLabel(context.tr('parcours_sheet_new_date')),
                 const SizedBox(height: 6),
-                if (noDate)
+                if (dates.isEmpty)
                   Text(context.tr('parcours_sheet_no_date'), style: RfType.body(size: 13, color: RfColors.errorText))
                 else
                   Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (var i = 0; i < dates.length; i++)
+                    for (final d in dates)
                       _chip(
-                        label: !t.critical && i == 0 ? context.tr('parcours_sheet_tomorrow') : parcoursDay(dates[i], lang),
-                        selected: _date == dates[i],
-                        onTap: () => setState(() => _date = dates[i]),
+                        label: !t.critical && d == Dates.addDays(widget.today, 1) ? context.tr('parcours_sheet_tomorrow') : parcoursDay(d, lang),
+                        selected: _date == d,
+                        onTap: () => setState(() => _date = d),
                       ),
                     // Une tâche indispensable ne sort jamais de sa fenêtre : pas de « Autre date ».
                     if (!t.critical)
@@ -144,6 +171,18 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
                   for (final r in _reasons) _reasonRow(r),
                 ]),
               ),
+              if (_reason == 'autre') ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _note,
+                  maxLength: kNoteMaxLength,
+                  minLines: 1,
+                  maxLines: 3,
+                  onChanged: (_) => setState(() {}),
+                  style: RfType.body(size: 15, color: RfColors.text),
+                  decoration: InputDecoration(labelText: context.tr('parcours_note_label')),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
                 Semantics(
@@ -172,9 +211,10 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
                   expand: true,
                   busy: _busy,
                   onPressed: canSubmit
-                      ? () => _run(() => ref
-                          .read(parcoursRepositoryProvider)
-                          .postpone(batchId: widget.batchId, taskKey: t.key, newDate: _date!, reason: _reason!))
+                      ? () => _run(
+                          () => ref.read(parcoursRepositoryProvider).postpone(
+                              batchId: widget.batchId, taskKey: t.key, newDate: _date!, reason: _reason!, note: _noteValue),
+                          RefusalScreen.postpone)
                       : null,
                 ),
               if (t.critical && t.vetPhone != null) ...[
@@ -217,6 +257,7 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
     );
   }
 
+  /// Puce de date : à la largeur de son texte (pas d'`alignment` qui l'étirerait sur toute la ligne du Wrap).
   Widget _chip({required String label, required bool selected, required VoidCallback onTap}) {
     return Semantics(
       button: true,
@@ -228,14 +269,13 @@ class _PostponeState extends ConsumerState<PostponeSheet> {
         borderRadius: BorderRadius.circular(RfRadii.pill),
         child: Container(
           constraints: const BoxConstraints(minHeight: RfSpace.minTouch, minWidth: RfSpace.minTouch),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           decoration: BoxDecoration(
             color: selected ? RfColors.lime : null,
             borderRadius: BorderRadius.circular(RfRadii.pill),
             border: selected ? null : Border.all(color: RfColors.border),
           ),
-          child: Text(label, style: RfType.body(size: 14, weight: FontWeight.w600, color: selected ? RfColors.ink : RfColors.text)),
+          child: Text(label, textAlign: TextAlign.center, style: RfType.body(size: 14, weight: FontWeight.w600, color: selected ? RfColors.ink : RfColors.text)),
         ),
       ),
     );

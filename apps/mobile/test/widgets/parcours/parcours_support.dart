@@ -1,5 +1,6 @@
 // ME-PARC-01 — support des tests d'écrans parcours : dépôt factice (données réalistes du poulet de chair 45 j,
-// bande B03, 10 déc. 2026) et amorçage d'un écran dans un routeur minimal.
+// lot B03, 10 déc. 2026) et amorçage d'un écran dans le vrai tableau de routes parcours.
+// Le dépôt factice joue le rôle du moteur : c'est lui (jamais l'écran) qui décide des actions permises.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -27,14 +28,71 @@ Future<void> setUpParcours() async {
 
 void tearDownParcours() => Dates.clock = DateTime.now;
 
+// Codes EXACTS de l'énumération `reason` du contrat (TaskEntryDto) ; libellés du pack.
 const _reasonsPostpone = [
-  ReasonOption('pas_de_produit', 'Pas de produit ou de copeaux'),
-  ReasonOption('materiel', 'Matériel en panne'),
-  ReasonOption('veto', 'Avis du vétérinaire'),
+  ReasonOption('produit_indisponible', 'Pas de produit ou de copeaux'),
+  ReasonOption('materiel_indisponible', 'Matériel en panne'),
+  ReasonOption('avis_veterinaire', 'Avis du vétérinaire'),
 ];
 
+/// Tâche telle que le dépôt la livre. `open` : le moteur la dit ouvrable (réalisable, reportable, annulable sauf critique).
+PlanTask mk(
+  String key,
+  String title,
+  TaskStatusKind status,
+  String due, {
+  String? windowStart,
+  String? windowEnd,
+  bool critical = false,
+  bool adjusted = false,
+  bool? complete,
+  bool? postpone,
+  bool? cancel,
+  String? hint,
+  String? reportedTo,
+  String? reason,
+  String? doneNote,
+  int? ecart,
+  bool postponed = false,
+  String? from,
+  String? to,
+}) {
+  final open = status == TaskStatusKind.aFaire ||
+      status == TaskStatusKind.enRetard ||
+      status == TaskStatusKind.aVenir ||
+      status == TaskStatusKind.reportee;
+  final end = windowEnd ?? due;
+  return PlanTask(
+    key: key,
+    title: title,
+    status: status,
+    dueDate: due,
+    windowStart: windowStart ?? due,
+    windowEnd: end,
+    critical: critical,
+    adjusted: adjusted,
+    hint: hint,
+    reportedTo: reportedTo,
+    reason: reason,
+    doneNote: doneNote,
+    ecartDays: ecart,
+    postponed: postponed,
+    canComplete: complete ?? open,
+    canPostpone: postpone ?? open,
+    canCancel: cancel ?? (open && !critical),
+    postponeFrom: from ?? '2026-12-11',
+    postponeTo: to ?? (critical ? end : '2027-01-14'),
+    batchLabel: 'Bande B03',
+    postponeReasons: _reasonsPostpone,
+    cancelReasons: const [
+      ReasonOption('lot_vendu', 'Lot vendu'),
+      ReasonOption('deja_fait_ailleurs', 'Déjà fait ailleurs'),
+    ],
+  );
+}
+
 PlanTask taskGumboro({bool critical = true, TaskStatusKind status = TaskStatusKind.aFaire}) => PlanTask(
-      key: 'poulet_chair_45j:gumboro:1',
+      key: 'gumboro#1',
       title: 'Vaccin Gumboro dans l\'eau',
       status: status,
       dueDate: '2026-12-10',
@@ -52,63 +110,35 @@ PlanTask taskGumboro({bool critical = true, TaskStatusKind status = TaskStatusKi
         linkLabel: 'les soins de la bande',
       ),
       postponeReasons: const [
-        ReasonOption('pas_recu', 'Vaccin pas encore reçu'),
-        ReasonOption('veto', 'Avis du vétérinaire'),
+        ReasonOption('produit_indisponible', 'Vaccin pas encore reçu'),
+        ReasonOption('avis_veterinaire', 'Avis du vétérinaire'),
       ],
-      cancelReasons: const [ReasonOption('vendue', 'Bande vendue')],
+      cancelReasons: const [],
       vetName: 'Dr Ngono',
       vetPhone: '+237600000000',
+      canComplete: true,
+      canPostpone: true,
+      canCancel: false, // critique : le dépôt ne permet jamais l'annulation
+      postponeFrom: '2026-12-11',
+      postponeTo: '2026-12-14',
+      batchLabel: 'Bande B03',
+      observationExample: 'Ex. : vaccin bien bu en 1 h 30',
     );
 
-PlanTask taskLitiere() => const PlanTask(
-      key: 'poulet_chair_45j:litiere:3',
-      title: 'Retourner la litière',
-      status: TaskStatusKind.aFaire,
-      dueDate: '2026-12-10',
-      windowStart: '2026-12-09',
-      windowEnd: '2026-12-12',
-      postponeReasons: _reasonsPostpone,
-      cancelReasons: [ReasonOption('vendue', 'Bande vendue'), ReasonOption('deja', 'Déjà fait ailleurs')],
-    );
+PlanTask taskLitiere() => mk('litiere#3', 'Retourner la litière', TaskStatusKind.aFaire, '2026-12-10',
+    windowStart: '2026-12-09', windowEnd: '2026-12-12');
+
+/// Tâche reportée : son statut est `reportee` mais elle reste ouvrable (se réalise, se reporte encore).
+PlanTask taskReportee() => mk('litiere#4', 'Retourner la litière', TaskStatusKind.reportee, '2026-12-16',
+    windowStart: '2026-12-15', windowEnd: '2026-12-18', reportedTo: '2026-12-16', reason: 'pas de copeaux');
 
 PlanView planB03({List<PlanNotice> notices = const [], int upcomingCount = 12}) {
   final upcoming = <PlanTask>[
-    const PlanTask(
-      key: 'u1',
-      title: 'Passer à l\'aliment croissance',
-      status: TaskStatusKind.aVenir,
-      dueDate: '2026-12-14',
-      windowStart: '2026-12-13',
-      windowEnd: '2026-12-15',
-    ),
-    const PlanTask(
-      key: 'u2',
-      title: 'Peser 10 oiseaux',
-      status: TaskStatusKind.aVenir,
-      dueDate: '2026-12-14',
-      windowStart: '2026-12-13',
-      windowEnd: '2026-12-15',
-      adjusted: true,
-    ),
-    const PlanTask(
-      key: 'u3',
-      title: 'Retourner la litière',
-      status: TaskStatusKind.reportee,
-      dueDate: '2026-12-16',
-      windowStart: '2026-12-15',
-      windowEnd: '2026-12-18',
-      reportedTo: '2026-12-16',
-      reason: 'pas de copeaux',
-    ),
+    mk('u1#1', 'Passer à l\'aliment croissance', TaskStatusKind.aVenir, '2026-12-14'),
+    mk('u2#1', 'Peser 10 oiseaux', TaskStatusKind.aVenir, '2026-12-14', adjusted: true),
+    taskReportee(),
     for (var i = 0; i < upcomingCount - 3; i++)
-      PlanTask(
-        key: 'far$i',
-        title: 'Contrôle lointain ${i + 1}',
-        status: TaskStatusKind.aVenir,
-        dueDate: '2027-01-${(10 + i).toString().padLeft(2, '0')}',
-        windowStart: '2027-01-10',
-        windowEnd: '2027-01-20',
-      ),
+      mk('far#$i', 'Contrôle lointain ${i + 1}', TaskStatusKind.aVenir, '2027-01-${(10 + i).toString().padLeft(2, '0')}'),
   ];
   return PlanView(
     batchTitle: 'Bande B03',
@@ -125,37 +155,11 @@ PlanView planB03({List<PlanNotice> notices = const [], int upcomingCount = 12}) 
     ],
     alerts: const [PlanAlert(title: 'Plus de morts que prévu', detail: '2,1 % au jour 10 · prévu moins de 1,6 %')],
     notices: notices,
-    overdue: const [
-      PlanTask(
-        key: 'o1',
-        title: 'Agrandir le cercle',
-        status: TaskStatusKind.enRetard,
-        dueDate: '2026-12-07',
-        windowStart: '2026-12-06',
-        windowEnd: '2026-12-08',
-      ),
-    ],
+    overdue: [mk('o1#1', 'Agrandir le cercle', TaskStatusKind.enRetard, '2026-12-07', windowStart: '2026-12-06', windowEnd: '2026-12-08')],
     todayTasks: [
       taskGumboro(),
-      const PlanTask(
-        key: 't2',
-        title: 'Relevé du jour',
-        status: TaskStatusKind.aFaire,
-        dueDate: '2026-12-10',
-        windowStart: '2026-12-10',
-        windowEnd: '2026-12-10',
-        critical: true,
-        hint: 'Morts, aliment, eau',
-      ),
-      const PlanTask(
-        key: 't3',
-        title: 'Vérifier la chaleur · matin',
-        status: TaskStatusKind.faiteATemps,
-        dueDate: '2026-12-10',
-        windowStart: '2026-12-10',
-        windowEnd: '2026-12-10',
-        doneNote: '31 °C noté à 7 h 10',
-      ),
+      mk('t2#1', 'Relevé du jour', TaskStatusKind.aFaire, '2026-12-10', critical: true, hint: 'Morts, aliment, eau'),
+      mk('t3#1', 'Vérifier la chaleur · matin', TaskStatusKind.faiteATemps, '2026-12-10', doneNote: '31 °C noté à 7 h 10'),
     ],
     upcoming: upcoming,
   );
@@ -167,6 +171,7 @@ ParcoursOption optGlobal({ValidatedBy? validatedBy}) => ParcoursOption(
       durationDays: 45,
       marginMinor: 259,
       currency: 'XAF',
+      currencyMinorUnit: 0,
       subjectNoun: 'poulet',
       difficulty: Difficulty.moyen,
       validatedBy: validatedBy ?? const ValidatedBy(name: 'Dr Aline Ngono', quality: ExpertQuality.veterinaire),
@@ -178,6 +183,7 @@ const optOrg = ParcoursOption(
   durationDays: 42,
   marginMinor: 310,
   currency: 'XAF',
+  currencyMinorUnit: 0,
   subjectNoun: 'poulet',
   difficulty: Difficulty.moyen,
   validatedBy: ValidatedBy(name: 'Paul Tchoffo', quality: ExpertQuality.zootechnicien),
@@ -191,9 +197,20 @@ const optLocal = ParcoursOption(
   durationDays: 84,
   marginMinor: 640,
   currency: 'XAF',
+  currencyMinorUnit: 0,
   subjectNoun: 'poulet',
   difficulty: Difficulty.facile,
   validatedBy: ValidatedBy(quality: ExpertQuality.veterinaire), // sans accord de diffusion
+);
+
+/// Parcours à ancre `cible` (embouche : on vise une date de vente).
+const optTarget = ParcoursOption(
+  ref: 'embouche_120j@1',
+  title: 'Embouche bovine en 120 jours',
+  durationDays: 120,
+  currency: 'XAF',
+  currencyMinorUnit: 0,
+  anchor: ParcoursAnchor.cible,
 );
 
 class FakeParcoursRepository implements ParcoursRepository {
@@ -205,7 +222,7 @@ class FakeParcoursRepository implements ParcoursRepository {
   })  : catalogueView = catalogueView ??
             CatalogueView(
               status: CatalogueStatus.ok,
-              batchLabel: 'Nouvelle bande B03 · poulets de chair',
+              batchLabel: 'Nouveau lot B03 · poulets de chair',
               options: [optGlobal(), optOrg, optLocal],
             ),
         plan = plan ?? planB03(),
@@ -215,6 +232,8 @@ class FakeParcoursRepository implements ParcoursRepository {
   PlanView plan;
   PlanTask taskValue;
   ParcoursRefused? refuse;
+  Object? previewError;
+  Completer<void>? gate;
   final calls = <String>[];
   CompletionInput? lastCompletion;
   final planController = StreamController<PlanView>.broadcast();
@@ -223,26 +242,38 @@ class FakeParcoursRepository implements ParcoursRepository {
   Future<CatalogueView> catalogue(String batchId) async => catalogueView;
 
   @override
-  Future<StartPreview> preview({required String batchId, required String ref, required String startDate}) async =>
-      StartPreview(
-        parcoursTitle: 'Poulet de chair en 45 jours',
-        batchLabel: 'BANDE B03',
-        phaseNames: const ['préparation', 'démarrage', 'croissance', 'finition'],
-        taskCount: 214,
-        criticalCount: 9,
-        firstTaskTitle: 'Désinfecter le bâtiment',
-        firstTaskDate: startDate,
-        subjectNoun: 'poussins',
-      );
+  Future<StartPreview> preview({required String batchId, required String ref, String? startDate, String? targetDate}) async {
+    calls.add('preview:${startDate ?? '-'}:${targetDate ?? '-'}');
+    if (previewError != null) throw previewError!;
+    final target = targetDate != null;
+    return StartPreview(
+      parcoursTitle: 'Poulet de chair en 45 jours',
+      batchLabel: 'LOT B03',
+      phaseNames: const ['préparation', 'démarrage', 'croissance', 'finition'],
+      taskCount: 214,
+      criticalCount: 9,
+      firstTaskTitle: 'Désinfecter le bâtiment',
+      firstTaskDate: startDate ?? targetDate,
+      subjectNoun: 'poussins',
+      anchor: target ? ParcoursAnchor.cible : ParcoursAnchor.debut,
+      // Ancre cible : le jour 0 vient du moteur (startFromTarget), ici cible - 119 jours.
+      day0Date: target ? Dates.addDays(targetDate, -119) : startDate,
+    );
+  }
 
   @override
-  Future<void> start({required String batchId, required String ref, required String startDate, required int count}) async {
-    calls.add('start:$ref:$startDate:$count');
+  Future<void> start(
+      {required String batchId, required String ref, String? startDate, String? targetDate, required int count}) async {
+    calls.add('start:$ref:${startDate ?? '-'}:${targetDate ?? '-'}:$count');
     if (refuse != null) throw refuse!;
   }
 
   @override
-  Future<void> skip(String batchId) async => calls.add('skip');
+  Future<void> skip(String batchId) async {
+    calls.add('skip');
+    if (gate != null) await gate!.future;
+    if (refuse != null) throw refuse!;
+  }
 
   @override
   Stream<PlanView> watchPlan(String batchId) async* {
@@ -262,24 +293,31 @@ class FakeParcoursRepository implements ParcoursRepository {
   }
 
   @override
-  Future<void> postpone({required String batchId, required String taskKey, required String newDate, required String reason}) async {
-    calls.add('postpone:$newDate:$reason');
+  Future<void> postpone(
+      {required String batchId, required String taskKey, required String newDate, required String reason, String? note}) async {
+    calls.add('postpone:$newDate:$reason${note == null ? '' : ':$note'}');
     if (refuse != null) throw refuse!;
   }
 
   @override
-  Future<void> cancel({required String batchId, required String taskKey, required String reason}) async =>
-      calls.add('cancel:$reason');
+  Future<void> cancel({required String batchId, required String taskKey, required String reason, String? note}) async {
+    calls.add('cancel:$reason${note == null ? '' : ':$note'}');
+    if (refuse != null) throw refuse!;
+  }
 
   @override
-  Future<void> answerVersion({required String batchId, required bool accept}) async => calls.add('version:$accept');
+  Future<void> answerVersion({required String batchId, required bool accept}) async {
+    calls.add('version:$accept');
+    if (gate != null) await gate!.future;
+    if (refuse != null) throw refuse!;
+  }
 }
 
 /// Amorce l'écran à `location` dans le vrai tableau de routes parcours (+ une page témoin pour `/livestock/...`).
-Future<void> pumpParcours(
+Future<GoRouter> pumpParcours(
   WidgetTester t,
   String location, {
-  required FakeParcoursRepository repo,
+  required ParcoursRepository repo,
   bool offline = false,
   double textScale = 1.0,
   ProofPhotoPicker? picker,
@@ -305,10 +343,12 @@ Future<void> pumpParcours(
     overrides: [
       parcoursRepositoryProvider.overrideWithValue(repo),
       parcoursOfflineProvider.overrideWithValue(offline),
+      parcoursTodayProvider.overrideWithValue(kToday),
       proofPhotoPickerProvider.overrideWithValue(picker),
       parcoursAdjustRoutesProvider.overrideWithValue(adjustRoutes),
     ],
     child: MaterialApp.router(
+      debugShowCheckedModeBanner: false,
       routerConfig: router,
       theme: AppTheme.dark(),
       locale: locale,
@@ -324,4 +364,5 @@ Future<void> pumpParcours(
   // L'écran est empilé sur la fiche du lot, comme dans l'application (retour, pop).
   unawaited(router.push(location));
   await t.pumpAndSettle();
+  return router;
 }

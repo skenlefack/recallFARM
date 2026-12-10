@@ -17,26 +17,46 @@ import 'parcours_repository.dart';
 /// Marge latérale mobile des écrans parcours : 16 dp (D-17 P-13 ; deux boutons côte à côte à 1,3x).
 const double kParcoursGutter = 16;
 
-/// Date métier lisible, sans code : « dim. 14 déc. ».
+final Map<String, DateFormat> _formats = {};
+
+DateFormat _fmt(String kind, String lang) => _formats.putIfAbsent('$kind/$lang', () {
+      final l = lang == 'en' ? 'en' : 'fr';
+      return kind == 'full' ? DateFormat.MMMEd(l) : DateFormat.MMMd(l);
+    });
+
+/// Date métier lisible, sans code : « lun. 14 déc. ».
 String parcoursDay(String ymd, String lang) {
   final d = parseDateLoose(ymd);
   if (d == null) return ymd;
-  return DateFormat.MMMEd(lang == 'en' ? 'en' : 'fr').format(DateTime(d.year, d.month, d.day));
+  return _fmt('full', lang).format(DateTime(d.year, d.month, d.day));
 }
 
 /// « 14 déc. »
 String parcoursDayShort(String ymd, String lang) {
   final d = parseDateLoose(ymd);
   if (d == null) return ymd;
-  return DateFormat.MMMd(lang == 'en' ? 'en' : 'fr').format(DateTime(d.year, d.month, d.day));
+  return _fmt('short', lang).format(DateTime(d.year, d.month, d.day));
 }
 
-String refusalMessage(BuildContext context, Object error) {
+/// Écran qui affiche le refus : un texte par raison et par écran.
+enum RefusalScreen { start, complete, postpone, cancel, choose, plan }
+
+/// Codes de refus connus par écran (ENGINES.md §9.4 / §9.6 et contrat). Autre code : texte « other » de l'écran.
+const Map<RefusalScreen, Set<String>> kRefusalCodes = {
+  RefusalScreen.start: {'hors_bornes', 'limite', 'avant_demarrage', 'verrouille_structure', 'date_invalide'},
+  RefusalScreen.complete: {'date_future', 'antidate', 'avant_demarrage', 'statut_inactif', 'fige', 'date_invalide'},
+  RefusalScreen.postpone: {'report_hors_bornes', 'critique', 'statut_inactif', 'motif_requis', 'date_invalide'},
+  RefusalScreen.cancel: {'critique', 'statut_inactif', 'motif_requis'},
+  RefusalScreen.choose: {},
+  RefusalScreen.plan: {},
+};
+
+String refusalMessage(BuildContext context, Object error, RefusalScreen screen) {
   if (error is ParcoursRefused) {
-    const known = {'fige', 'limite', 'fenetre', 'verrou'};
-    if (known.contains(error.code)) return context.tr('parcours_refused_${error.code}');
+    if (error.code == 'indisponible') return context.tr('parcours_refused_indisponible');
+    if (kRefusalCodes[screen]!.contains(error.code)) return context.tr('parcours_refused_${screen.name}_${error.code}');
   }
-  return context.tr('parcours_refused_generic');
+  return context.tr('parcours_refused_${screen.name}_other');
 }
 
 class _StatusStyle {
@@ -191,55 +211,67 @@ class OfflineStrip extends ConsumerWidget {
   }
 }
 
-/// Ligne de tâche : ≥ 48 dp, titre, détail, statut en icône + mot, étiquettes.
+/// Ligne de tâche : ≥ 48 dp, titre, détail, statut en icône + mot, étiquettes. `onTap` seulement si le dépôt dit que
+/// la tâche est ouvrable (`PlanTask.isActionable`) ; `onMore` ouvre la feuille de report depuis le plan.
 class TaskRow extends StatelessWidget {
-  const TaskRow({super.key, required this.task, required this.today, this.onTap});
+  const TaskRow({super.key, required this.task, required this.today, this.onTap, this.onMore});
   final PlanTask task;
   final String today;
   final VoidCallback? onTap;
+  final VoidCallback? onMore;
 
   String _detail(BuildContext context) {
     final lang = context.lang;
+    final parts = <String>[];
     switch (task.status) {
       case TaskStatusKind.enRetard:
-        return [
+        parts.addAll([
           context.tr('parcours_planned_on', {'date': parcoursDayShort(task.dueDate, lang)}),
           context.tr('parcours_still_possible'),
-        ].join(' · ');
+        ]);
       case TaskStatusKind.aFaire:
-        return [
+        parts.addAll([
           context.tr('parcours_until', {'date': parcoursDayShort(task.windowEnd, lang)}),
           if (task.hint != null) task.hint!,
-        ].join(' · ');
+        ]);
       case TaskStatusKind.aVenir:
         final n = Dates.daysBetween(today, task.dueDate);
-        return [
+        parts.addAll([
           parcoursDay(task.dueDate, lang),
           if (n == 1) context.tr('parcours_in_one_day') else if (n > 1) context.tr('parcours_in_days', {'n': n}),
-        ].join(' · ');
+        ]);
       case TaskStatusKind.reportee:
-        return [
+        parts.addAll([
           if (task.reportedTo != null) parcoursDay(task.reportedTo!, lang),
           if (task.reason != null) context.tr('parcours_reason', {'reason': task.reason!}),
-        ].join(' · ');
+        ]);
       case TaskStatusKind.faiteATemps:
       case TaskStatusKind.faiteEnRetard:
-        return task.doneNote ?? parcoursDay(task.dueDate, lang);
+        parts.add(task.doneNote ?? parcoursDay(task.dueDate, lang));
+        final e = task.ecartDays;
+        if (e != null && e != 0) {
+          parts.add(context.tr(e > 0 ? 'parcours_gap_after' : 'parcours_gap_before', {'n': e.abs()}));
+        }
       case TaskStatusKind.pasFaite:
       case TaskStatusKind.annulee:
       case TaskStatusKind.sansObjet:
-        return [
+        parts.addAll([
           parcoursDay(task.dueDate, lang),
           if (task.reason != null) context.tr('parcours_reason', {'reason': task.reason!}),
-        ].join(' · ');
+        ]);
     }
+    // Une tâche reportée qui est redevenue « À faire » garde la mention de son report.
+    if (task.postponed && task.status != TaskStatusKind.reportee && task.reportedTo != null) {
+      parts.add(context.tr('parcours_postponed_to', {'date': parcoursDayShort(task.reportedTo!, lang)}));
+    }
+    return parts.join(' · ');
   }
 
   @override
   Widget build(BuildContext context) {
     final detail = _detail(context);
     final status = statusLabel(context, task.status, reportedTo: task.reportedTo);
-    return Semantics(
+    final main = Semantics(
       button: onTap != null,
       label: [
         task.title,
@@ -276,6 +308,15 @@ class TaskRow extends StatelessWidget {
         ),
       ),
     );
+    if (onMore == null) return main;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: main),
+      IconButton(
+        tooltip: context.tr('parcours_task_options'),
+        onPressed: onMore,
+        icon: const Icon(Icons.more_vert, color: RfColors.chevron),
+      ),
+    ]);
   }
 }
 

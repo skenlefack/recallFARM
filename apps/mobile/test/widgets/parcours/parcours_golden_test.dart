@@ -43,6 +43,11 @@ void main() {
     await _golden(t, 'M02_demarrer');
   });
 
+  testWidgets('M02 démarrer le lot, ancre cible (date visée)', (t) async {
+    await pumpParcours(t, '/parcours/start/$kBatch?ref=embouche_120j%401&anchor=cible', repo: FakeParcoursRepository(), size: _size);
+    await _golden(t, 'M02_demarrer_cible');
+  });
+
   testWidgets('M03 plan du lot', (t) async {
     await pumpParcours(t, '/parcours/plan/$kBatch', repo: FakeParcoursRepository(), size: _size);
     await _golden(t, 'M03_plan');

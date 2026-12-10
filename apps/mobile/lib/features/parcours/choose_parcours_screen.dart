@@ -22,22 +22,58 @@ class ChooseParcoursScreen extends ConsumerStatefulWidget {
 
 class _ChooseState extends ConsumerState<ChooseParcoursScreen> {
   String? _selected;
+  bool _busy = false;
+  String? _error;
 
   Future<void> _withoutParcours() async {
-    await ref.read(parcoursRepositoryProvider).skip(widget.batchId);
-    if (!mounted) return;
-    context.go('/livestock/batch/${widget.batchId}');
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(parcoursRepositoryProvider).skip(widget.batchId);
+      if (mounted) context.go('/livestock/batch/${widget.batchId}');
+    } catch (e) {
+      if (mounted) setState(() => _error = refusalMessage(context, e, RefusalScreen.choose));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
+
+  Widget _errorLine(BuildContext context) => _error == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Semantics(
+            liveRegion: true,
+            child: Row(children: [
+              const Icon(Icons.error_outline, size: 18, color: RfColors.errorText),
+              const SizedBox(width: 8),
+              Expanded(child: Text(_error!, style: RfType.body(size: 13, color: RfColors.errorText))),
+            ]),
+          ),
+        );
 
   @override
   Widget build(BuildContext context) {
     final catalogue = ref.watch(parcoursCatalogueProvider(widget.batchId));
     return Scaffold(
       body: SafeArea(
-        child: AsyncBuilder<CatalogueView>(
-          value: catalogue,
-          builder: (view) => _body(context, view),
-          loading: const Padding(padding: EdgeInsets.all(kParcoursGutter), child: SkeletonList()),
+        child: catalogue.when(
+          data: (view) => _body(context, view),
+          loading: () => const Padding(padding: EdgeInsets.all(kParcoursGutter), child: SkeletonList()),
+          // Jamais l'exception brute : un message humain et « Réessayer ».
+          error: (_, __) => _stateView(
+            ScreenHeader(title: context.tr('parcours_choose_title')),
+            Icons.error_outline,
+            context.tr('parcours_choose_title'),
+            context.tr('parcours_choose_error'),
+            PillButton(
+                label: context.tr('retry'),
+                expand: true,
+                onPressed: () => ref.invalidate(parcoursCatalogueProvider(widget.batchId))),
+          ),
         ),
       ),
     );
@@ -53,7 +89,7 @@ class _ChooseState extends ConsumerState<ChooseParcoursScreen> {
           context.tr('parcours_empty_title'),
           context.tr('parcours_empty_body'),
           PillButton(
-              label: context.tr('parcours_choose_without_lot'), expand: true, kind: PillKind.lime, onPressed: _withoutParcours),
+              label: context.tr('parcours_choose_without_lot'), expand: true, kind: PillKind.lime, busy: _busy, onPressed: _withoutParcours),
         );
       case CatalogueStatus.notReceived:
         return _stateView(
@@ -100,7 +136,7 @@ class _ChooseState extends ConsumerState<ChooseParcoursScreen> {
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       const Icon(Icons.info_outline, size: 16, color: RfColors.textMuted),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(context.tr('parcours_margin_note'), style: RfType.body(size: 12, color: RfColors.textMuted, height: 1.4))),
+                      Expanded(child: Text(context.tr('parcours_margin_note', {'basis': context.tr('parcours_marge_prix_moyens_pays')}), style: RfType.body(size: 12, color: RfColors.textMuted, height: 1.4))),
                     ]),
                   ),
               ],
@@ -114,14 +150,20 @@ class _ChooseState extends ConsumerState<ChooseParcoursScreen> {
                 expand: true,
                 onPressed: selected == null
                     ? null
-                    : () => context.push('/parcours/start/${widget.batchId}?ref=${Uri.encodeQueryComponent(selected)}'),
+                    : () {
+                        final o = view.options.firstWhere((o) => o.ref == selected);
+                        context.push('/parcours/start/${widget.batchId}'
+                            '?ref=${Uri.encodeQueryComponent(selected)}&anchor=${o.anchor.name}');
+                      },
               ),
               const SizedBox(height: 4),
+              _errorLine(context),
               PillButton(
                 label: context.tr('parcours_choose_without'),
                 expand: true,
                 kind: PillKind.outline,
                 bold: false,
+                busy: _busy,
                 onPressed: _withoutParcours,
               ),
             ]),
@@ -150,6 +192,7 @@ class _ChooseState extends ConsumerState<ChooseParcoursScreen> {
                 const SizedBox(height: 8),
                 Text(body, textAlign: TextAlign.center, style: RfType.body(size: 14, color: RfColors.textMuted, height: 1.4)),
                 const SizedBox(height: 16),
+                _errorLine(context),
                 action,
               ]),
             ),
@@ -194,18 +237,20 @@ class _OptionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final lang = context.lang;
     final o = option;
-    final margin = o.marginMinor == null || o.currency == null
+    final amount = o.marginMinor == null || o.currency == null
         ? null
-        : context.tr('parcours_margin_value', {
-            'amount': parcoursMoney(o.marginMinor!, o.currency!, o.currencyMinorUnit, lang),
-            'noun': o.subjectNoun,
-          });
-    final source = o.isOrg
-        ? (o.orgAdapted ? context.tr('parcours_source_org_adapted') : o.orgName!)
-        : context.tr('parcours_source_recallfarm');
+        : parcoursMoney(o.marginMinor!, o.currency!, o.currencyMinorUnit ?? 0, lang);
+    final margin = amount == null
+        ? null
+        : o.subjectNoun.isEmpty
+            ? context.tr('parcours_margin_value_plain', {'amount': amount})
+            : context.tr('parcours_margin_value', {'amount': amount, 'noun': o.subjectNoun});
+    final source = o.isOrg ? o.orgName! : context.tr('parcours_source_recallfarm');
+    final orgTag = o.isOrg ? context.tr(o.orgAdapted ? 'parcours_source_org_adapted' : 'parcours_source_org') : null;
     final semanticsLabel = [
       o.title,
       source,
+      if (orgTag != null) orgTag,
       '${context.tr('parcours_duration')} ${context.tr('parcours_duration_days', {'n': o.durationDays})}',
       if (margin != null) '${context.tr('parcours_margin')} $margin',
       if (o.difficulty != null) '${context.tr('parcours_difficulty')} ${context.tr('parcours_difficulty_${o.difficulty!.name}')}',
@@ -239,6 +284,18 @@ class _OptionCard extends StatelessWidget {
               ],
               Expanded(child: Text(source, style: RfType.body(size: 13, color: o.isOrg ? RfColors.cyan : RfColors.textMuted))),
             ]),
+            if (orgTag != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Wrap(children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(RfRadii.pill), border: Border.all(color: RfColors.cyan)),
+                    child: Text(orgTag, style: RfType.body(size: 12, weight: FontWeight.w600, color: RfColors.cyan)),
+                  ),
+                ]),
+              ),
             const SizedBox(height: 6),
             _line(context, context.tr('parcours_duration'), context.tr('parcours_duration_days', {'n': o.durationDays})),
             if (margin != null) _line(context, context.tr('parcours_margin'), margin),

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'batch_plan_screen.dart';
 import 'choose_parcours_screen.dart';
 import 'complete_task_screen.dart';
+import 'parcours_models.dart';
 import 'parcours_widgets.dart';
 import 'start_batch_screen.dart';
 
@@ -20,6 +21,7 @@ List<RouteBase> parcoursRoutes(GlobalKey<NavigatorState> rootKey) => [
         builder: (_, s) => StartBatchScreen(
           batchId: s.pathParameters['batchId']!,
           parcoursRef: s.uri.queryParameters['ref'] ?? '',
+          anchor: s.uri.queryParameters['anchor'] == 'cible' ? ParcoursAnchor.cible : ParcoursAnchor.debut,
         ),
       ),
       GoRoute(
@@ -33,7 +35,6 @@ List<RouteBase> parcoursRoutes(GlobalKey<NavigatorState> rootKey) => [
         builder: (_, s) => CompleteTaskScreen(
           batchId: s.pathParameters['batchId']!,
           taskKey: s.pathParameters['taskKey']!,
-          batchLabel: s.uri.queryParameters['label'] ?? '',
         ),
       ),
       GoRoute(
