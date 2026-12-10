@@ -22,15 +22,15 @@ const G_DEFAULT = { doc: 'mini', enrollment: { start_date: '2026-03-01', start_d
 function generate(spec) {
   const c = { ...G_DEFAULT, ...spec };
   const doc = docOf(c.doc, c.patch);
-  const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day }, c.journal);
+  const adj = O.applyFarmAdjustments(doc, { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day, first_realisation_at: O.firstRealisationAt(c.entries), utc_offset_minutes: c.ctx?.utc_offset_minutes }, c.journal);
   const enr = { ...c.enrollment, start_date: adj.ok ? adj.start_date : c.enrollment.start_date };
   return O.generateTasks(doc, enr, adj.ok ? adj : null, c.entries, c.ctx);
 }
 const policyOf = (c) => ({ ...clone(V.fixtures[c.policy]), ...(c.policy_patch ?? {}) });
 
 test('vecteurs : version 1, groupes attendus, noms uniques par groupe', () => {
-  assert.equal(V.version, 1);
-  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health'];
+  assert.equal(V.version, 2);
+  const groups = ['structure', 'phase', 'adjustments', 'generation', 'reminders', 'report', 'budget', 'targets', 'alerts', 'resolution', 'degree_days', 'withdrawal', 'anchor', 'health', 'task_log_id', 'business_date', 'first_realisation', 'remap'];
   for (const g of groups) {
     assert.ok(Array.isArray(V[g]) && V[g].length > 0, g);
     const names = V[g].map((c) => c.name);
@@ -52,6 +52,7 @@ test('ajustements de la ferme (journal rejoue) : bornes refusees a l identique e
     const r = O.applyFarmAdjustments(docOf(c.doc, c.patch), c.ctx, c.journal);
     subset(r, c.expected ?? {}, c.name);
     if (c.values) subset(r.values, c.values, `${c.name} (values)`);
+    if (c.personal_codes) assert.deepEqual(r.personal_tasks.map((t) => t.code), c.personal_codes, `${c.name} (taches personnelles)`);
   }
 });
 
@@ -59,7 +60,8 @@ test('generation des taches : statuts, fenetres, cles stables, idempotence', () 
   for (const c of V.generation) {
     const r = generate(c);
     assert.deepEqual(generate(c), r, `${c.name} : deux generations identiques`);
-    const { occurrences, by_key: byKey, count, ...rest } = c.expected;
+    const { occurrences, by_key: byKey, count, order, ...rest } = c.expected;
+    if (order) assert.deepEqual(r.occurrences.map((o) => o.key), order, `${c.name} : ordre complet`);
     subset(r, rest, c.name);
     if (occurrences) {
       assert.equal(r.occurrences.length, occurrences.length, `${c.name} : nombre`);
@@ -77,7 +79,7 @@ test('generation des taches : statuts, fenetres, cles stables, idempotence', () 
 test('rappels de taches (taskReminders)', () => {
   for (const c of V.reminders) {
     const g = generate(c.generation);
-    const r = O.taskReminders(g.occurrences, policyOf(c), c.today);
+    const r = O.taskReminders(g.occurrences, policyOf(c), c.today, c.closed_on);
     assert.equal(r.ok, true, c.name);
     assert.equal(r.reminders.length, c.expected.reminders.length, `${c.name} : nombre`);
     c.expected.reminders.forEach((x, i) => subset(r.reminders[i], x, `${c.name} [${i}]`));
@@ -124,8 +126,13 @@ test('alertes de seuil (fixe, par age, phases, blocages)', () => {
 
 test('resolution global + org : politiques §1, resserrement sanitaire, verrous de Structure', () => {
   for (const c of V.resolution) {
-    const r = O.resolveParcours(docOf(c.global), c.overlay);
-    const { task_codes: codes, task, step, param, ...rest } = c.expected;
+    const r = O.resolveParcours(docOf(c.global, c.global_patch), c.overlay);
+    const { task_codes: codes, task, step, param, critical_effective: crit, ...rest } = c.expected;
+    for (const [path, want] of Object.entries(crit ?? {})) {
+      const [list, code] = path.split('.');
+      const el = r.doc[list].find((x) => x.code === code);
+      assert.equal(list === 'health_steps' ? el.critical !== false : el.critical === true, want, `${c.name} : criticite effective de ${path}`);
+    }
     subset(r, rest, c.name);
     if (codes) assert.deepEqual(r.doc.tasks.map((t) => t.code), codes, `${c.name} : taches`);
     for (const [k, v] of Object.entries(task ?? {})) subset(r.doc.tasks.find((t) => t.code === k), v, `${c.name} ${k}`);
@@ -152,4 +159,36 @@ test('l oracle detecte une mutation : un vecteur modifie fait echouer la compara
   c.expected.rejected = [];
   const r = O.applyFarmAdjustments(docOf(c.doc), c.ctx, c.journal);
   assert.throws(() => subset(r, c.expected, c.name));
+});
+
+test('B4 : identifiant deterministe des lignes parcours_task_logs (UUID v5, verifie sur l exemple de la RFC 4122)', () => {
+  const F = readJson('docs/contracts/parcours.openapi.json');
+  assert.equal(F['x-task-log'].namespace, O.TASK_LOG_NAMESPACE);
+  for (const c of V.task_log_id) {
+    const got = c.namespace ? O.uuidV5(c.namespace, c.name_input) : O.taskLogId(c.enrollment_id, c.log_date);
+    assert.equal(got, c.expected, c.name);
+  }
+});
+
+test('B4 : l entree valide la plus recente decide, independamment de l ordre des lignes', () => {
+  const a = generate(V.generation.find((c) => c.name.includes('ordre des lignes 1')));
+  const b = generate(V.generation.find((c) => c.name.includes('ordre des lignes 2')));
+  assert.deepEqual(a.occurrences, b.occurrences);
+});
+
+test('point 16 : bascule de version, rattachement des realisations par code et jour du parcours', () => {
+  for (const c of V.remap) {
+    const oldDoc = docOf(c.old, c.old_patch); const newDoc = docOf(c.new, c.new_patch);
+    const ctx = { currency: 'XAF', start_date: c.enrollment.start_date, start_day: c.enrollment.start_day };
+    const r = O.remapEntries(oldDoc, newDoc, c.enrollment, O.applyFarmAdjustments(oldDoc, ctx, []), O.applyFarmAdjustments(newDoc, ctx, []), c.entries, c.switched_at);
+    assert.equal(r.ok, c.expected.ok, c.name);
+    assert.deepEqual(r.orphans, c.expected.orphans, `${c.name} : orphelines`);
+    assert.equal(r.entries.length, c.expected.entries.length, `${c.name} : nombre`);
+    c.expected.entries.forEach((e, i) => subset(r.entries[i], e, `${c.name} [${i}]`));
+  }
+});
+
+test('date metier d un instant (decalage du pays) et premiere realisation', () => {
+  for (const c of V.business_date) { const d = O.businessDate(c.at, c.offset); assert.equal(d === null ? null : O.dateOf(d), c.expected, c.name); }
+  for (const c of V.first_realisation) assert.equal(O.firstRealisationAt(c.entries), c.expected, c.name);
 });
