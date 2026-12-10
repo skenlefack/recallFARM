@@ -271,6 +271,9 @@ class _Analysis {
   final _Info info;
 }
 
+/// A window of the contract (both bounds integers in 0..365).
+bool _okWindow(Object? w) => _windowOk(w);
+
 bool _windowOk(Object? w) {
   if (w is! Map) return false;
   final b = w['before_days'];
@@ -893,56 +896,6 @@ Map? _phaseAt(Map doc, int d) {
   return null;
 }
 
-/// First occurrence day (>= start day) of each source, to know whether a window is already closed (B3): smallest
-/// `day0 + day + after_days` (window in force). Milestones are not counted (prudent computation).
-int? _earliestWindowEnd(Map doc, int day0, int startDay, Map values, Object? Function(Object?, Object?) windowOf, List personal) {
-  final last = _int(doc['duration_days']) - 1;
-  int? best;
-  void consider(Object? d, Object? w) {
-    if (!_isInt(d)) return;
-    final day = _int(d);
-    if (day < startDay || day > last) return;
-    final end = day0 + day + _int(_v(w, 'after_days') ?? 0);
-    if (best == null || end < best!) best = end;
-  }
-
-  Object? firstOf(Object? from, Object? to, Object? every) {
-    final f = _int(from);
-    if (f >= startDay) return f;
-    final e = _int(every);
-    final k = ((startDay - f) / e).ceil();
-    final day = f + k * e;
-    return day <= _int(to) ? day : null;
-  }
-
-  final lead = doc['lead_days'] == null ? 0 : _int(doc['lead_days']);
-  for (final t in ((doc['tasks'] as List?) ?? const []).cast<Map>()) {
-    Map? ph;
-    if (_truthy(t['phase'])) {
-      for (final p in doc['phases'] as List) {
-        if (p['code'] == t['phase']) {
-          ph = p as Map;
-          break;
-        }
-      }
-    }
-    final Object? day = _isInt(t['day'])
-        ? t['day']
-        : _truthy(t['day_param'])
-            ? values[t['day_param']]
-            : firstOf(t['from_day'] ?? (ph != null ? ph['from_day'] : -lead), t['to_day'] ?? (ph != null ? ph['to_day'] : last),
-                t['every_days']);
-    consider(day, windowOf(t['code'], t['window']));
-  }
-  for (final st in ((doc['health_steps'] as List?) ?? const []).cast<Map>()) {
-    consider(st['offset_days'], st['window']);
-  }
-  for (final t in personal.cast<Map>()) {
-    consider(_isInt(t['day']) ? t['day'] : firstOf(t['from_day'], t['to_day'], t['every_days']), windowOf(t['code'], t['window']));
-  }
-  return best;
-}
-
 /// Keys of an occurrence (§9.6 point 7), in output order; the first 13 are always present (`category` when the source
 /// declares one).
 const List<String> _occKeys = [
@@ -1186,6 +1139,26 @@ abstract final class ParcoursEngine {
             r['late_limit_days'] = gl2;
             reject('$listName.$code.late_limit_days', 'desserrement');
           }
+          // Engine review S6: no time loosening of a protected element. The disease never changes; the period never gets
+          // longer; day, offset and range move only under an explicit `bornee` policy of the global (already applied by
+          // §1), never under `libre` or without a policy.
+          if (_own(gi, 'disease') && !_same(_g(r, 'disease'), _g(gi, 'disease'))) {
+            restore(r, gi, 'disease');
+            reject('$listName.$code.disease', 'desserrement');
+          }
+          final ge = _v(gi, 'every_days');
+          final re = r['every_days'];
+          if (_isInt(ge) && !(_isInt(re) && (re as num) <= (ge as num))) {
+            restore(r, gi, 'every_days');
+            reject('$listName.$code.every_days', 'desserrement');
+          }
+          for (final f in const ['day', 'day_param', 'offset_days', 'from_day', 'to_day']) {
+            if (_canon(_g(r, f)) == _canon(_g(gi, f))) continue;
+            final pf = ov.containsKey('$listName.$f') ? ov['$listName.$f'] : pol(f);
+            if (pf is Map && pf['policy'] == 'bornee') continue;
+            restore(r, gi, f);
+            reject('$listName.$code.$f', 'desserrement');
+          }
         }
       }
     }
@@ -1355,6 +1328,7 @@ abstract final class ParcoursEngine {
     final offset = _isInt(c['utc_offset_minutes']) ? _int(c['utc_offset_minutes']) : 0;
     final startDay = _isInt(c['start_day']) ? _int(c['start_day']) : 0;
     final firstDone = _instantKey(c['first_realisation_at']);
+    final maxBack = _isInt(c['max_backdate_days']) ? _int(c['max_backdate_days']) : 7;
     final docParams = (d['params'] as List?) ?? const [];
     final docTasks = (d['tasks'] as List?) ?? const [];
     final docSteps = (d['health_steps'] as List?) ?? const [];
@@ -1369,6 +1343,8 @@ abstract final class ParcoursEngine {
     final milestones = <String, dynamic>{};
     final personal = <Map<String, dynamic>>[];
     final off = <String>{};
+    final removedPersonal = <String, Map<String, dynamic>>{};
+    final removedEvents = <String, List<Map<String, dynamic>>>{};
     final accepted = <String>[];
     final rejected = <Map<String, dynamic>>[];
     final entries = journal is List ? journal : const [];
@@ -1384,6 +1360,42 @@ abstract final class ParcoursEngine {
         if (_same(p['code'], code)) return p;
       }
       return null;
+    }
+
+    // A6: effective instant of an entry = max(at, received_at) (server reception of the entry, else ctx.received_at for
+    // the entry judged at reception; absent offline). An `at` older than max_backdate_days (business dates) than the
+    // reception is refused `antidate`.
+    ({String eff, bool back})? effective(Map x) {
+      final at = _instantKey(_v(x, 'at'));
+      if (at == null) return null;
+      final rc = _instantKey(_v(x, 'received_at') ?? c['received_at']);
+      if (rc == null) return (eff: at, back: false);
+      return (eff: rc.compareTo(at) > 0 ? rc : at, back: businessDate(rc, offset)! - businessDate(at, offset)! > maxBack);
+    }
+
+    // Engine review B1: smallest EFFECTIVE window end of the occurrences of the calendar in force, computed by the
+    // generation itself (window of the source, then window events while the occurrence is not closed, milestones
+    // included), REMOVED personal tasks included (a removal followed by a revert must not reopen an occurrence).
+    int? firstClose() {
+      final all = <String, Map<String, dynamic>>{...removedPersonal};
+      for (final t in personal) {
+        all[t['code'] as String] = t;
+      }
+      final g = generateTasks(d, {'start_date': parcoursDate(start), 'start_day': startDay}, {
+        'values': values,
+        'window_events': {...removedEvents, ...events},
+        'milestones': milestones,
+        'personal_tasks': all.values.toList(),
+        'reminders_off': const [],
+        'adjusted': {'params': const [], 'tasks': const [], 'start_date': false},
+      }, const [], const {'today': '9999-12-31'});
+      if (g['ok'] != true) return null;
+      int? best;
+      for (final o in g['occurrences'] as List) {
+        final e = parcoursDay((o as Map)['window_end'])!;
+        if (best == null || e < best) best = e;
+      }
+      return best;
     }
 
     bool isStep(Object? code) => code is String && steps.contains(code);
@@ -1406,12 +1418,12 @@ abstract final class ParcoursEngine {
           final sda = d['start_date_adjust'];
           if (sda is! Map) return 'non_ajustable';
           final nd = parcoursDay(x['date']);
-          final atD = businessDate(_v(x, 'at'), offset);
-          if (nd == null || atD == null) return 'type';
-          final k = _instantKey(x['at'])!;
-          if (firstDone != null && k.compareTo(firstDone) >= 0) return 'fige';
-          final close = _earliestWindowEnd(d, start - startDay, startDay, values, windowOf, personal);
-          if (close != null && atD > close) return 'fige';
+          final ef = effective(x);
+          if (nd == null || ef == null) return 'type';
+          if (ef.back) return 'antidate';
+          if (firstDone != null && ef.eff.compareTo(firstDone) >= 0) return 'fige';
+          final close = firstClose();
+          if (close != null && businessDate(ef.eff, offset)! > close) return 'fige';
           if (nd - origin < -_int(sda['max_days_before']) || nd - origin > _int(sda['max_days_after'])) return 'hors_bornes';
           for (final m in ((d['milestones'] as List?) ?? const []).cast<Map>()) {
             final md = parcoursDay(milestones[m['code']]);
@@ -1426,10 +1438,12 @@ abstract final class ParcoursEngine {
           final pt = personalOf(code);
           if (t == null && pt == null) return isStep(code) ? 'non_ajustable' : 'inconnu';
           if (t != null && (_windowGuarded(t) || t['window_adjust'] is! Map)) return 'non_ajustable';
-          final atD = businessDate(_v(x, 'at'), offset);
+          final ef = effective(x);
           final b = x['before_days'];
           final a = x['after_days'];
-          if (!_isInt(b) || !_isInt(a) || atD == null) return 'type';
+          if (!_isInt(b) || !_isInt(a) || ef == null) return 'type';
+          if (ef.back) return 'antidate';
+          final atD = businessDate(ef.eff, offset)!;
           final maxB = t != null ? _int((t['window_adjust'] as Map)['before_max']) : 30;
           final maxA = t != null ? _int((t['window_adjust'] as Map)['after_max']) : 30;
           if ((b as num) < 0 || (a as num) < 0 || b > maxB || a > maxA) return 'hors_bornes';
@@ -1484,10 +1498,15 @@ abstract final class ParcoursEngine {
           final removed = personal.removeAt(k);
           final ev = events.remove(code);
           final wasOff = off.remove(code);
+          removedPersonal[removed['code'] as String] = removed;
+          if (ev != null) removedEvents[removed['code'] as String] = ev;
           return {'type': '_restore_personal', 'task': removed, 'events': ev, 'off': wasOff, 'index': k};
         case '_restore_personal':
           final task = x['task'] as Map<String, dynamic>;
           if (personalOf(task['code']) != null) return 'doublon';
+          if (personal.length >= maxPerso) return 'limite';
+          removedPersonal.remove(task['code']);
+          removedEvents.remove(task['code']);
           final index = x['index'] as int;
           personal.insert(index < personal.length ? index : personal.length, task);
           if (x['events'] != null) events[task['code'] as String] = x['events'] as List<Map<String, dynamic>>;
@@ -1554,7 +1573,7 @@ abstract final class ParcoursEngine {
           reject('revert_invalide');
           continue;
         }
-        final r = apply({...inv, 'at': _g(x, 'at')});
+        final r = apply({...inv, 'at': _g(x, 'at'), 'received_at': _g(x, 'received_at')});
         if (r is String) {
           reject(r);
           continue;
@@ -1581,11 +1600,16 @@ abstract final class ParcoursEngine {
         if (e.value.isNotEmpty) e.key: _clone(e.value.last['window']),
     };
     Object baseWindow(String code) => tasks[code]?['window'] ?? personalOf(code)?['window'] ?? const {'before_days': 0, 'after_days': 0};
-    final adjustedTasks = <String>{
-      for (final e in events.entries)
-        if (e.value.isNotEmpty && _canon(windows[e.key]) != _canon(baseWindow(e.key))) e.key,
-      ...off,
-    };
+    // A1: written order = order of the parcours tasks, then of the personal tasks (never the key order of an object).
+    bool isAdj(String code) {
+      final ev = events[code];
+      return (ev != null && ev.isNotEmpty && _canon(windows[code]) != _canon(baseWindow(code))) || off.contains(code);
+    }
+
+    final adjustedTasks = [
+      for (final t in docTasks) t['code'] as String,
+      for (final t in personal) t['code'] as String,
+    ].where(isAdj);
     return {
       'ok': true,
       'values': values,
@@ -1644,14 +1668,16 @@ abstract final class ParcoursEngine {
     if (closedRaw != null && closed == null) return _fail('invalid_date');
     final d = doc as Map;
     final c = ctx as Map;
+    // Engine review (a): `adj` read defensively (a forged shape = neutral value), never an exception.
     final a = adj is Map ? adj : const <String, dynamic>{};
+    List strs(Object? v) => v is List ? v.whereType<String>().toList() : const [];
     final aValues = a['values'] is Map ? a['values'] as Map : const {};
     final aEvents = a['window_events'] is Map ? a['window_events'] as Map : const {};
-    final aAdjTasks = _v(a['adjusted'], 'tasks');
-    final aMilestones = a['milestones'];
-    final aOff = a['reminders_off'] is List ? a['reminders_off'] as List : const [];
+    final aAdjTasks = strs(_v(a['adjusted'], 'tasks'));
+    final aMilestones = a['milestones'] is Map ? a['milestones'] : const {};
+    final aOff = strs(a['reminders_off']);
     final aPersonal = a['personal_tasks'] is List ? a['personal_tasks'] as List : const [];
-    final aAdjParams = _v(a['adjusted'], 'params');
+    final aAdjParams = strs(_v(a['adjusted'], 'params'));
     final optional = c['optional_statuses'] is List ? c['optional_statuses'] as List : const [];
     final offset = _isInt(c['utc_offset_minutes']) ? _int(c['utc_offset_minutes']) : 0;
     final maxBack = _isInt(c['max_backdate_days']) ? _int(c['max_backdate_days']) : 7;
@@ -1680,8 +1706,8 @@ abstract final class ParcoursEngine {
     final occ = <_Occ>[];
     // [days]: (day of the parcours, rank in the WHOLE series) pairs; the rank makes the stable key.
     void push(Object? code, String kind, List<(int, int)> days, Object? win, _Extra extra) {
-      final baseBefore = win == null ? 0 : _int(_v(win, 'before_days') ?? 0);
-      final baseAfter = win == null ? 0 : _int(_v(win, 'after_days') ?? 0);
+      final baseBefore = _okWindow(win) ? _int((win as Map)['before_days']) : 0;
+      final baseAfter = _okWindow(win) ? _int((win as Map)['after_days']) : 0;
       final evs = code is String && aEvents[code] is List ? aEvents[code] as List : const [];
       for (final (day, rank) in days) {
         if (day < b.sd || day > last) continue;
@@ -1691,10 +1717,11 @@ abstract final class ParcoursEngine {
         var before = baseBefore;
         var after = baseAfter;
         for (final ev in evs) {
-          if (due + after < _num(_v(ev, 'date'))) break;
-          final w = _v(ev, 'window');
-          before = _int(_v(w, 'before_days') ?? 0);
-          after = _int(_v(w, 'after_days') ?? 0);
+          if (ev is! Map || !_isInt(ev['date']) || !_okWindow(ev['window'])) continue;
+          if (due + after < _int(ev['date'])) break;
+          final w = ev['window'] as Map;
+          before = _int(w['before_days']);
+          after = _int(w['after_days']);
         }
         occ.add(_Occ(occ.length, '${_str(code)}#$rank', code, rank, kind, day, due, due - before, due + after, before, after,
             _phaseAt(d, day)?['code'] as String?, extra));
@@ -1779,6 +1806,7 @@ abstract final class ParcoursEngine {
                 ajuste: false));
       }
       for (final t in aPersonal.whereType<Map>()) {
+        if (t['code'] is! String || !_perso.hasMatch(t['code'] as String)) continue; // forged personal task: ignored
         final days = _isInt(t['day']) ? [(_int(t['day']), 0)] : range(t['from_day'], t['to_day'], t['every_days']);
         push(t['code'], 'perso', days, t['window'],
             _Extra(critical: false, hasCategory: true, category: t['category'], reminder: _listHas(aOff, t['code']) ? 'aucun' : 'app', ajuste: true));
@@ -1991,6 +2019,9 @@ abstract final class ParcoursEngine {
     final newKey = <String, String>{for (final o in (gn['occurrences'] as List).cast<Map>()) '${_str(o['code'])}@${o['day']}': o['key'] as String};
     final out = <Object?>[];
     final orphans = <Object?>[];
+    // Orphan entries are NOT in `entries` (they count for no occurrence); they are returned apart, intact, in
+    // `orphan_entries` (never deleted).
+    final orphanEntries = <Object?>[];
     for (final e in entries is List ? entries : const []) {
       final at = e is Map ? _instantKey(e['at']) : null;
       if (e is! Map || at == null || at.compareTo(sw) >= 0) {
@@ -2001,11 +2032,12 @@ abstract final class ParcoursEngine {
       final k = key is String && oldDay[key] != null ? newKey[oldDay[key]] : null;
       if (k == null) {
         if (!_listHas(orphans, key)) orphans.add(key);
+        orphanEntries.add(e);
         continue;
       }
       out.add(k == key ? e : {...e, 'key': k, 'previous_key': key});
     }
-    return {'ok': true, 'entries': out, 'orphans': orphans};
+    return {'ok': true, 'entries': out, 'orphans': orphans, 'orphan_entries': orphanEntries};
   }
 
   /// §9.7 Health steps as a `vaccination_protocol` for the reminder engine (§2), reference = start date (day 0).
@@ -2052,17 +2084,23 @@ abstract final class ParcoursEngine {
     final closed = closedOn == null ? null : parcoursDay(closedOn);
     if (closedOn != null && closed == null) return _fail('invalid_date');
     final r = _v(policy, 'reminders');
-    final maxRel = _g(_v(policy, 'limits'), 'max_relances_per_task');
+    // Engine review (b): a missing or invalid key of the policy -> that moment is ignored (never NaN nor an implicit 0);
+    // no max_relances_per_task -> no follow-up.
+    bool nat(Object? v) => _isInt(v) && (v as num) >= 0 && v <= 30;
+    final mr = _v(_v(policy, 'limits'), 'max_relances_per_task');
+    final maxRel = _isInt(mr) && (mr as num) >= 0 ? _int(mr) : 0;
     // Policy read once (hot loop over every occurrence of the lot).
-    final beforeOpen = _int(_v(r, 'before_open_days') ?? 0);
-    final atClose = _truthy(_v(r, 'at_close'));
+    final bo = _v(r, 'before_open_days');
+    final open = nat(bo);
+    final beforeOpen = open ? _int(bo) : 0;
+    final atClose = _v(r, 'at_close') == true;
     final acd = _v(r, 'after_close_days');
-    final late = _gt(acd, 0) && _lt(0, maxRel);
+    final late = nat(acd) && (acd as num) > 0 && maxRel > 0;
     final esc = _v(r, 'escalation');
-    final escOn = _truthy(esc);
-    final escCriticalOnly = escOn && _truthy(_v(esc, 'critical_only'));
-    final escDays = escOn ? _int(_v(esc, 'after_close_days') ?? 0) : 0;
-    final escAfterLate = _lt(1, maxRel);
+    final escOn = esc is Map && nat(esc['after_close_days']);
+    final escCriticalOnly = escOn && esc['critical_only'] == true;
+    final escDays = escOn ? _int(esc['after_close_days']) : 0;
+    final escAfterLate = maxRel > 1;
     final out = <(Map<String, dynamic>, int, int, int)>[];
     final occ = occurrences is List ? occurrences : const [];
     final dates = <int, String>{};
@@ -2093,10 +2131,10 @@ abstract final class ParcoursEngine {
         ));
       }
 
-      offer('ouverture', 0, ws - beforeOpen, cls);
+      if (open) offer('ouverture', 0, ws - beforeOpen, cls);
       if (atClose && we > ws) offer('fermeture', 1, we, cls);
       if (late) offer('retard', 2, we + _int(acd), cls);
-      if (escOn && o['kind'] != 'perso' && (o['critical'] == true || !escCriticalOnly) && (late ? escAfterLate : _lt(0, maxRel))) {
+      if (escOn && o['kind'] != 'perso' && (o['critical'] == true || !escCriticalOnly) && (late ? escAfterLate : maxRel > 0)) {
         offer('escalade', 3, we + escDays, 'externe');
       }
     }
@@ -2106,7 +2144,9 @@ abstract final class ParcoursEngine {
 
   /// §9.9 Execution report: counts and rates per status, by phase and by category (sorted codes, null phase `_`).
   static Map<String, dynamic> executionReport(Object? occurrences, Object? policy) {
-    final grave = _v(policy, 'grave_delay_days');
+    // Engine review (b): grave_delay_days missing or invalid -> no count of serious delays (`grave: null`).
+    final gd = _v(policy, 'grave_delay_days');
+    final int? grave = _isInt(gd) && (gd as num) >= 1 ? _int(gd) : null;
     final occ = (occurrences is List ? occurrences : const []).whereType<Map>().toList();
     Map<String, dynamic> metrics(List<Map> list) {
       final by = <String, dynamic>{for (final s in kParcoursTaskStatuses) s: 0};
@@ -2118,7 +2158,7 @@ abstract final class ParcoursEngine {
         if (s == 'realisee_hors_delais' && _gt(ecart, 0)) {
           lateSum += _int(ecart);
           lateN++;
-          if (_num(ecart) >= _num(grave)) g++;
+          if (grave != null && _num(ecart) >= grave) g++;
         }
         if (s == 'non_realisee') {
           g++;
@@ -2133,7 +2173,7 @@ abstract final class ParcoursEngine {
         'on_time_bp': den != 0 ? _roundDiv(10000 * (by['realisee_dans_les_delais'] as int), den) : null,
         'late_mean_tenths': lateN != 0 ? _roundDiv(10 * lateSum, lateN) : null,
         'critical_missed': crit,
-        'grave': g,
+        'grave': grave == null ? null : g,
         'adjusted': adj,
       };
     }
@@ -2169,7 +2209,7 @@ abstract final class ParcoursEngine {
     final missing = <Object?>[];
     var cost = 0, revenue = 0;
     for (final l in ((d['budget_lines'] as List?) ?? const []).cast<Map>()) {
-      final q = l.containsKey('quantity') ? l['quantity'] : _v(values, _str(l['quantity_param']));
+      final q = l['quantity'] ?? _v(values, _str(l['quantity_param'])); // A2: null is absent
       if (!_dec(q, 3) || (q as num) < 0) return {'ok': false, 'error': 'invalid_quantity', 'line': l['code']};
       final qm = _jsRound(q * 1000);
       final base = l['basis'] == 'sujet_initial' ? n : (l['basis'] == 'sujet_final' ? finalCount : 1);

@@ -5,7 +5,7 @@
 // (fails as soon as Dart and the oracle disagree on one case), and a timed budget (§9.15).
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
+import 'dart:math' show Random;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/core/params/parcours_engine.dart';
@@ -64,7 +64,9 @@ void main() {
     }, c['journal']);
     final ok = adj['ok'] == true;
     final enr2 = {...enr, 'start_date': ok ? adj['start_date'] : enr['start_date']};
-    return ParcoursEngine.generateTasks(doc, enr2, ok ? adj : null, c['entries'], c['ctx']);
+    // adj_patch: first-level properties of the adj replaced (forged adj, engine review (a)).
+    final a2 = ok && c['adj_patch'] is Map ? {...adj, ..._clone(c['adj_patch']) as Map<String, dynamic>} : adj;
+    return ParcoursEngine.generateTasks(doc, enr2, a2['ok'] == true ? a2 : null, c['entries'], c['ctx']);
   }
 
   J policyOf(J c) => {...(_clone(fixtures[c['policy']]) as J), ...((c['policy_patch'] as Map?) ?? const {})};
@@ -306,6 +308,9 @@ void main() {
         final e = c['expected'] as Map;
         expect(r['ok'], e['ok']);
         expect(r['orphans'], e['orphans']);
+        if (e['orphan_entry_ids'] != null) {
+          expect([for (final x in r['orphan_entries'] as List) (x as Map)['id']], e['orphan_entry_ids'], reason: 'orphan entries returned apart');
+        }
         final got = r['entries'] as List;
         final want = e['entries'] as List;
         expect(got.length, want.length);
@@ -623,7 +628,23 @@ void main() {
         expect([for (final x in f) x['key']], ['f_x#1000002', 'f_x#1000003']);
       });
 
-      test('day_param not an integer or outside [min, max]: the parameter default (7)', () {
+      test('forged window events (not an object, date not an integer, window out of the contract) are ignored', () {
+      final clean = occ(const {});
+      final forged = occ({
+        'window_events': {
+          't_j5': [
+            5,
+            {'date': 'x', 'window': {'before_days': 9, 'after_days': 9}},
+            {'date': 20000, 'window': {'before_days': -1, 'after_days': 400}},
+            {'date': 20000, 'window': 'w'},
+          ],
+          't_rec': 'x',
+        },
+      });
+      expect(jsonEncode(forged), jsonEncode(clean));
+    });
+
+    test('day_param not an integer or outside [min, max]: the parameter default (7)', () {
         for (final v in <Object?>[7.5, 'x', null, 5, 10, -1, 1000000]) {
           final tp = occ({'values': {'p_day': v}}).singleWhere((x) => x['code'] == 't_param');
           expect([tp['day'], tp['due_date']], [7, '2026-03-08'], reason: '$v');
@@ -660,11 +681,44 @@ void main() {
     });
   });
 
-  // Cross test (RG-PAR-02): the same generated corpus is computed by this engine and by the architect's oracle
+  // Cross corpus (RG-PAR-02, engine review (c)): packages/params/vectors/parcours-corpus.json, generated on the contract
+  // side (tools/make-corpus.mjs, mulberry32, fixed seed) with the oracle outputs; the TS twin replays the same file.
+  group('shared cross corpus (parcours-corpus.json): every case equal to the oracle result', () {
+    final corpus = loadJson('vectors/parcours-corpus.json');
+    final docs = corpus['docs'] as List;
+    final all = (corpus['cases'] as List).cast<Map>();
+
+    test('600 cases or more, the 16 functions, mulberry32 portable (prng_check of the seed)', () {
+      expect(corpus['version'], 1);
+      expect(all.length, greaterThanOrEqualTo(600));
+      expect(all.map((c) => c['fn']).toSet().length, 16);
+      final r = _mulberry32(corpus['seed'] as int);
+      expect([for (var i = 0; i < 3; i++) (r() * 1e9).floor()], corpus['prng_check']);
+    });
+
+    test('replay', () {
+      final perFn = <String, int>{};
+      for (var i = 0; i < all.length; i++) {
+        final c = all[i];
+        final args = [
+          for (final x in c['args'] as List)
+            x is Map && x.length == 1 && x['\$doc'] is int ? _clone(docs[x['\$doc'] as int]) : _clone(x),
+        ];
+        final got = jsonDecode(jsonEncode(_runCase(c['fn'] as String, args)));
+        expect(got, c['result'], reason: 'case $i ${c['fn']}');
+        perFn.update(c['fn'] as String, (n) => n + 1, ifAbsent: () => 1);
+      }
+      // ignore: avoid_print
+      print('parcours shared corpus: ${all.length} cases identical to the oracle $perFn');
+    });
+  });
+
+  // Local oracle check (in addition to the shared corpus): a deterministic corpus (portable mulberry32, fixed seed) of
+  // rare branches computed by this engine and by the architect's oracle
   // (tests/contract/parcours/lib/parcours-oracle.mjs, run with node). One divergence fails the test, with the case.
-  test('cross test: Dart engine == oracle on a generated corpus (every function)', () {
+  test('local oracle check: Dart engine == oracle (node) on a deterministic corpus of rare branches', () {
     // Through JSON, as the oracle reads it: no object shared between two places of a case.
-    final corpus = jsonDecode(jsonEncode(_Corpus(fixtures, Random(20261210)).build())) as List;
+    final corpus = jsonDecode(jsonEncode(_Corpus(fixtures, _Mulberry(20261210)).build())) as List;
     final dir = Directory.systemTemp.createTempSync('parcours_cross_');
     try {
       final inFile = File('${dir.path}/corpus.json')..writeAsStringSync(jsonEncode(corpus));
@@ -706,6 +760,7 @@ void main() {
   },
       timeout: const Timeout(Duration(minutes: 3)),
       skip: _skipOracle ? 'PARCOURS_SKIP_ORACLE=true : test croise RG-PAR-02 ignore explicitement' : false);
+
 
   test('budget (§9.15): 365 days x 20 tasks, and 500 tasks, timed', () {
     final doc = benchDoc(tasks: 20, duration: 365);
@@ -771,15 +826,11 @@ Map<String, dynamic> benchDoc({required int tasks, required int duration, int ev
       ],
     };
 
-/// Explicit opt-out of the cross test (never the default): `flutter test --dart-define=PARCOURS_SKIP_ORACLE=true`.
-const bool _skipOracle = bool.fromEnvironment('PARCOURS_SKIP_ORACLE');
-
-/// Root of the repository, found upwards from the working directory (works from apps/mobile, the repository root or
-/// anywhere below it).
+/// Root of the repository, found upwards from the working directory (works from apps/mobile or anywhere below the root).
 Directory _repoRoot() {
   var d = Directory.current.absolute;
   while (true) {
-    if (File('${d.path}/tests/contract/parcours/lib/parcours-oracle.mjs').existsSync()) return d;
+    if (File('${d.path}/packages/params/vectors/parcours.json').existsSync()) return d;
     final parent = d.parent;
     if (parent.path == d.path) {
       throw StateError('repository root not found above ${Directory.current.absolute.path}');
@@ -787,6 +838,65 @@ Directory _repoRoot() {
     d = parent;
   }
 }
+
+/// mulberry32 of tests/contract/parcours/tools/make-corpus.mjs (32-bit unsigned arithmetic), to check the portability
+/// of the shared corpus generator (`prng_check`).
+double Function() _mulberry32(int seed) {
+  var a = seed & 0xffffffff;
+  int imul(int x, int y) => (x * y) & 0xffffffff;
+  return () {
+    a = (a + 0x6d2b79f5) & 0xffffffff;
+    var t = a;
+    t = imul(t ^ (t >> 15), t | 1);
+    t = (t ^ ((t + imul(t ^ (t >> 7), t | 61)) & 0xffffffff)) & 0xffffffff;
+    return ((t ^ (t >> 14)) & 0xffffffff) / 4294967296;
+  };
+}
+
+/// Runs one case of the shared corpus as `O[fn](...args)` does: missing trailing arguments are JS `undefined`.
+Object? _runCase(String fn, List args) {
+  Object? at(int i) => i < args.length ? args[i] : null;
+  switch (fn) {
+    case 'parcoursErrors':
+      return [for (final e in ParcoursEngine.parcoursErrors(at(0))) e.toJson()];
+    case 'phaseOn':
+      return ParcoursEngine.phaseOn(at(0), at(1), at(2));
+    case 'applyFarmAdjustments':
+      return ParcoursEngine.applyFarmAdjustments(at(0), at(1), at(2));
+    case 'generateTasks':
+      return ParcoursEngine.generateTasks(at(0), at(1), at(2), at(3), at(4));
+    case 'taskReminders':
+      return ParcoursEngine.taskReminders(at(0), at(1), at(2), at(3));
+    case 'executionReport':
+      return ParcoursEngine.executionReport(at(0), at(1));
+    case 'budget':
+      return ParcoursEngine.budget(at(0), at(1), at(2), at(3));
+    case 'resolveParcours':
+      return ParcoursEngine.resolveParcours(at(0), at(1));
+    case 'kpiGaps':
+      return ParcoursEngine.kpiGaps(at(0), at(1), at(2), at(3));
+    case 'alertsOn':
+      return ParcoursEngine.alertsOn(at(0), at(1), at(2), at(3));
+    case 'healthProtocol':
+      return ParcoursEngine.healthProtocol(at(0), at(1));
+    case 'startFromTarget':
+      return ParcoursEngine.startFromTarget(at(0), at(1));
+    case 'degreeDaysEnd':
+      return ParcoursEngine.degreeDaysEnd(at(0), at(1), at(2), at(3));
+    case 'withdrawalUntil':
+      return ParcoursEngine.withdrawalUntil(at(0), at(1), at(2));
+    case 'businessDate':
+      final d = args.length > 1 ? ParcoursEngine.businessDate(args[0], args[1]) : ParcoursEngine.businessDate(at(0));
+      return d == null ? null : parcoursDate(d);
+    case 'firstRealisationAt':
+      return ParcoursEngine.firstRealisationAt(at(0));
+  }
+  throw StateError('unknown fn $fn');
+}
+
+/// Explicit opt-out of the cross test (never the default): `flutter test --dart-define=PARCOURS_SKIP_ORACLE=true`.
+const bool _skipOracle = bool.fromEnvironment('PARCOURS_SKIP_ORACLE');
+
 
 // ---- Cross test ------------------------------------------------------------------------------------------------------
 
@@ -1229,6 +1339,12 @@ class _Corpus {
     // rare journal branches, written out
     for (final j in <List<Object?>>[
       [
+        {'id': 'w1', 'type': 'task_window', 'task': 't_j5', 'before_days': 2, 'after_days': 3, 'at': '2026-03-01T08:00:00Z'},
+        {'id': 'w2', 'type': 'task_window', 'task': 't_j5', 'before_days': 0, 'after_days': 1, 'at': '2026-03-02T08:00:00Z', 'received_at': '2026-03-12T08:00:00Z'},
+        {'id': 'w3', 'type': 'task_window', 'task': 't_j5', 'before_days': 0, 'after_days': 1, 'at': '2026-03-02T08:00:00Z', 'received_at': '2026-03-03T08:00:00Z'},
+        {'id': 'r1', 'type': 'revert', 'target': 'w3', 'at': '2026-03-03T09:00:00Z'},
+      ],
+      [
         {'id': 'a1', 'type': 'param', 'code': 'p_day', 'value': 8},
         {'id': 'r1', 'type': 'revert', 'target': 'a1'},
         {'id': 'r2', 'type': 'revert', 'target': 'a1'},
@@ -1259,6 +1375,19 @@ class _Corpus {
       ],
     ]) {
       add('applyFarmAdjustments', [mini(), {'currency': 'XAF', 'start_date': '2026-03-01'}, j]);
+    }
+    // B1: the window events of a REMOVED personal task still count for the closing of the calendar (entry at day 4)
+    for (final at in ['2026-03-05T08:00:00Z', '2026-03-06T08:00:00Z', '2026-03-07T08:00:00Z']) {
+      add('applyFarmAdjustments', [
+        mini(),
+        {'currency': 'XAF', 'start_date': '2026-03-05', 'start_day': 4},
+        [
+          {'id': 'a1', 'type': 'task_add', 'task': {'code': 'f_a', 'label': 'Eau', 'day': 4}},
+          {'id': 'a2', 'type': 'task_window', 'task': 'f_a', 'before_days': 0, 'after_days': 3, 'at': '2026-03-01T08:00:00Z'},
+          {'id': 'a3', 'type': 'task_remove', 'code': 'f_a'},
+          {'id': 'a4', 'type': 'start_date', 'date': '2026-03-06', 'at': at},
+        ],
+      ]);
     }
     // phase of the day
     for (var i = 0; i < 200; i++) {
@@ -1429,4 +1558,19 @@ class _Corpus {
     }
     return out;
   }
+}
+
+/// [Random] over the portable mulberry32 of the contract (no dependency on dart:math's generator).
+class _Mulberry implements Random {
+  _Mulberry(int seed) : _next = _mulberry32(seed);
+  final double Function() _next;
+
+  @override
+  int nextInt(int max) => (_next() * max).floor();
+
+  @override
+  double nextDouble() => _next();
+
+  @override
+  bool nextBool() => _next() < 0.5;
 }
