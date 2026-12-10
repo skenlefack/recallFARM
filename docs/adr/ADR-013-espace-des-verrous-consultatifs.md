@@ -54,7 +54,8 @@ Registre des espaces (forme a deux int4, premier argument) :
 | 1 | billing | plafonds journaliers des agregateurs de paiement (ADR-017 D4) : `pg_advisory_xact_lock(1, hashtext('limit:<connecteur>:<jour>'))` ; le checkout garde sa forme actuelle (migration future) |
 | 2 | notifications | reserve (migration future USSD) |
 | 3 | params | reserve (migration future du recalcul) |
-| 4+ | demande a l'architecte | ajouter une ligne ici dans le meme commit que le code |
+| 4 | parcours (backend-elevage) | ecritures d une inscription a un parcours (ajustements, realisations, bascule) : `pg_advisory_xact_lock(4, hashtext('enrollment:<id>'))`, exclusif, dans la transaction de l ecriture (`ADVISORY_SPACE_PARCOURS`, `livestock/parcours/parcours-farm.service.ts`, BE-PARC-01 ; exception accordee par l orchestrateur) |
+| 5+ | demande a l'architecte | ajouter une ligne ici dans le meme commit que le code |
 
 ## Consequences
 - Revue : tout `pg_advisory` dans un diff est confronte a R1-R4 (relecteur, architecte).

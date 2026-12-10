@@ -38,6 +38,7 @@ export const ALLOWED_WRITES: readonly RouteRule[] = [
   { method: 'POST', path: '/v1/me/delete/cancel', why: 'retractation de la suppression' },
   { method: 'POST', path: '/v1/subscriptions/checkout', why: 'payer pour sortir de la lecture seule' },
   { method: 'POST', path: '/v1/analytics/events', why: "mesure d'usage (pas une donnee d'elevage)" },
+  { method: 'POST', path: '/v1/parcours-enrollments/{enrollmentId}/start-date-preview', why: 'apercu sans ecriture (parcours.openapi.json, D-17 P-14) : lecture portee par POST' },
   { method: 'DELETE', path: '/v1/members/{id}', why: "retrait d'un membre ou depart d'une organisation (revue M-4)" },
   {
     method: 'POST',

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "RecallFarm — inscription en libre service, essai et lecture seule (fragment ADR-018)",
-    "version": "0.5.4",
+    "version": "0.5.5",
     "description": "Fragment a fusionner dans apps/api/openapi.json par la tache BE-08 (export OpenAPI, comme le fragment de paiement ; le fichier genere reste la source finale). Decision PO D-11 (2026-12-05). Les erreurs suivent ErrorView (apps/api/src/common/errors.ts) : AUCUN code nouveau, la regle stable est dans details.rule (SUB-READ-ONLY, SIGNUP-TRIAL-USED ; les regles SIGNUP-* et AUTH-* de l'inscription sont dans auth-mot-de-passe.openapi.json), comme PAY-* pour le paiement. Instants en UTC (ISO 8601), dates metier YYYY-MM-DD au fuseau du pays du compte (pack pays, ENGINES.md §6). Les chemins existants modifies sont decrits dans x-changes-to-existing ; GET /v1/subscriptions/current est decrit en entier (x-existing). 0.2.0 (2026-12-05) : complements PO D-11 points 6 a 9 et revue independante : code e-mail d'abord puis SMS (M-5), droits par ferme dans le jeton (B-1), confirmation de rappel permise en lecture seule par tous les canaux (Q-ESSAI-07), rejeu hors ligne des actions en file (M-1, M-6), objet de pack entitlement_policy, retrait de membre permis (M-4), prefixes hors politique (m-14). INCOMPATIBLE avec 0.1.0 (verify ne prend plus que sms_code ; nouvelle etape verify-email) : aucun client n'est encore livre. 0.2.1 (2026-12-05, contre-revue) : etapes numerotees 1 a 3, rappel ouvert defini par le moteur de rappels, quota_period essai, inscription assistee par un agent (option SEC-01), le web n'envoie jamais X-RF-Replay ; compatible avec 0.2.0. 0.3.0 (2026-12-05, SEC-01 et questions web) : limites SIG-L01 a L31 (cles propres a l'etape 1, IP = IPv4 ou /64, prefixe = /24 ou /48), motif phone aligne sur le code (8 a 15 chiffres), normalisation d'identite, inscription assistee tranchee (option a en V1), regle C01 sur /auth/otp/request (BE-07), GET /v1/countries et GET /v1/legal/texts (Q-WEB-INS-01, 02), POST /v1/me/trial (Q-SEC01-01, confirme le 2026-12-08), preuve d'adresse prioritaire (hypothese Q-SEC01-02). Un numero a 7 chiffres apres l'indicatif, accepte en 0.2.x, est refuse (le code le refusait deja). 0.4.0 (2026-12-08, D-13 lignes I-1 a I-15) : l'inscription se fait par mot de passe + lien e-mail. Les routes /v1/auth/signup, /verify-email, /verify et /resend sont ABANDONNEES (jamais livrees, aucun client) et sortent du fragment ; l'inscription est decrite une seule fois, dans auth-mot-de-passe.openapi.json (POST /v1/auth/register, /v1/auth/email/verify, /v1/auth/email/resend) : voir x-signup-routes. Ce fragment garde les limites d'inscription SIG-L01 a L12 (x-register-rate-limits, appliquees a register), le demarrage de l'essai (x-trial-start), pays, textes legaux, essai, lecture seule, held[] et purge. INCOMPATIBLE avec 0.3.0 pour les seules routes retirees."
   },
   "servers": [
@@ -1333,6 +1333,11 @@
         "method": "POST",
         "path": "/v1/imports/{id}/cancel",
         "why": "annulation, dans les 24 h, d'un import deja valide : ne supprime que ce que cet import a cree, aucune donnee nouvelle (decision de l'architecte, revue globale vague 3 ; DI-05-bis retire assertOrgWritable du service, BB-07-bis)"
+      },
+      {
+        "method": "POST",
+        "path": "/v1/parcours-enrollments/{enrollmentId}/start-date-preview",
+        "why": "apercu sans ecriture (parcours.openapi.json, D-17 P-14) : lecture portee par POST"
       }
     ],
     "future_allowed": [
@@ -1423,7 +1428,7 @@
     ],
     "write_inventory": {
       "source": "apps/api/openapi.json",
-      "rule": "Chaque ecriture de apps/api/openapi.json est classee une fois : allowed_writes, public_writes, out_of_policy (prefixe) ou refused (liste ci-dessous, refusee en lecture seule). Une route nouvelle non classee fait echouer le test de contrat : l'architecte la classe avant la fusion.",
+      "rule": "Chaque ecriture de apps/api/openapi.json est classee une fois : allowed_writes, public_writes, out_of_policy (prefixe) ou refused (liste ci-dessous, refusee en lecture seule). Une route nouvelle non classee fait echouer le test de contrat : l'architecte la classe avant la fusion. Les ecritures des fragments de contrat listes dans `fragments` (routes pas encore dans apps/api/openapi.json) sont classees de meme, avant leur implementation ; une route refusee doit exister dans apps/api/openapi.json OU dans un de ces fragments.",
       "refused": [
         "DELETE /v1/animals/{id}",
         "DELETE /v1/batches/{id}",
@@ -1438,10 +1443,12 @@
         "PATCH /v1/members/{id}",
         "POST /v1/farms",
         "POST /v1/farms/{farmId}/animals",
+        "POST /v1/farms/{farmId}/baselines",
         "POST /v1/farms/{farmId}/batches",
         "POST /v1/farms/{farmId}/daily-logs",
         "POST /v1/farms/{farmId}/dogs",
         "POST /v1/farms/{farmId}/expenses",
+        "POST /v1/farms/{farmId}/parcours-enrollments",
         "POST /v1/farms/{farmId}/sales",
         "POST /v1/farms/{farmId}/stock-movements",
         "POST /v1/farms/{farmId}/tasks",
@@ -1450,11 +1457,19 @@
         "POST /v1/imports/{id}/commit",
         "POST /v1/mating-checks",
         "POST /v1/organisations/{id}/members",
+        "POST /v1/parcours-enrollments/{enrollmentId}/adjustments",
+        "POST /v1/parcours-enrollments/{enrollmentId}/close",
+        "POST /v1/parcours-enrollments/{enrollmentId}/task-entries",
+        "POST /v1/parcours-enrollments/{enrollmentId}/upgrade",
         "POST /v1/reminders/{id}/cancel",
         "POST /v1/reminders/{id}/snooze",
         "POST /v1/sync/push",
         "POST /v1/tasks/{id}/done",
-        "PUT /v1/farms/{id}/settings"
+        "PUT /v1/farms/{id}/settings",
+        "PUT /v1/organisations/{orgId}/parcours-messaging"
+      ],
+      "fragments": [
+        "docs/contracts/parcours.openapi.json"
       ]
     },
     "conditional_exemptions": [
@@ -1687,6 +1702,11 @@
       "version": "0.5.4",
       "date": "2026-12-09",
       "change": "D-15 (Q-V3-19) : rappel_fait par la synchro aligne sur /confirm : open_reminder = etape non faite et non annulee du moteur, y compris a venir (avant : due ou en retard seulement) ; sync_act_restrictions (sujet et maladie imposes, ni consume_stock, ni stock_movement_id, ni cout). Tache BE-03-bis (sync-write-gate.ts). La version 0.5.3 est celle de BB-07-bis (annulation d'import dans allowed_writes) ; a la fusion, garder l'ordre 0.5.3 puis 0.5.4."
+    },
+    {
+      "version": "0.5.5",
+      "date": "2026-12-10",
+      "change": "Parcours (D-17, BE-PARC-01) : les 6 ecritures de la ferme (inscription, situation de depart, cloture, bascule, ajustement, realisation) et PUT parcours-messaging de la Structure classees `refused` en lecture seule ; l'apercu de deplacement de date (POST start-date-preview, sans ecriture) classe permis ; studio et admin restent hors politique (prefixes). Nouveau champ write_inventory.fragments : les routes d'un fragment de contrat sont classees avant leur implementation."
     }
   ],
   "x-pack-policy-example": {

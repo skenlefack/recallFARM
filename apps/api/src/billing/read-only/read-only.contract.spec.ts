@@ -27,12 +27,24 @@ const fragment: { 'x-read-only-policy': { conditional_exemptions: Rule[]; allowe
   readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'docs', 'contracts', 'inscription-essai.openapi.json'), 'utf8'),
 );
 const policy = fragment['x-read-only-policy'];
+/** inscription-essai 0.5.5 `write_inventory.fragments`: contract fragments whose writes are classified before they are implemented. */
+const fragmentFiles: string[] = (policy.write_inventory as { fragments?: string[] }).fragments ?? [];
 
-const writes = Object.entries(openapi.paths).flatMap(([path, ops]) =>
-  Object.entries(ops)
-    .filter(([m]) => WRITE_METHODS.includes(m.toUpperCase()))
-    .map(([m, op]) => ({ method: m.toUpperCase(), path, public: !op.security || op.security.length === 0 })),
-);
+const writesOf = (doc: { paths: Record<string, Record<string, Op>> }) =>
+  Object.entries(doc.paths).flatMap(([path, ops]) =>
+    Object.entries(ops)
+      .filter(([m]) => WRITE_METHODS.includes(m.toUpperCase()))
+      .map(([m, op]) => ({ method: m.toUpperCase(), path, public: !op.security || op.security.length === 0 })),
+  );
+const own = writesOf(openapi);
+const ownKeys = new Set(own.map((w) => `${w.method} ${normalisePath(w.path)}`));
+/** Writes of openapi.json, plus those of the listed fragments not implemented yet (a route refused must exist in one of them). */
+const writes = [
+  ...own,
+  ...fragmentFiles.flatMap((f) =>
+    writesOf(JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', '..', f), 'utf8'))).filter((w) => !ownKeys.has(`${w.method} ${normalisePath(w.path)}`)),
+  ),
+];
 const key = (m: string, p: string) => `${m.toUpperCase()} ${normalisePath(p)}`;
 const keyOf = (r: Rule) => `${key(r.method, r.path)}${r.fields ? ` [${r.fields.join(',')}]` : ''}`;
 
