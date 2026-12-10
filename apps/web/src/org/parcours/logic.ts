@@ -114,10 +114,14 @@ export function parseNum(raw: string): number | null {
 export function adjustersCount(farms: number, shareBp: number | null): number | null {
   return shareBp === null ? null : (farms * shareBp) / 10_000;
 }
-export const showsAdjustedValues = (farms: number, shareBp: number | null): boolean => {
+/** Appuye sur `contributors` (fermes distinctes ayant fourni la valeur) quand le serveur le donne ; sinon sur farms x part (defense). */
+export const showsAdjustedValues = (farms: number, shareBp: number | null, contributors?: number | null): boolean => {
+  if (typeof contributors === 'number') return contributors >= K_MIN;
   const n = adjustersCount(farms, shareBp);
   return n !== null && n >= K_MIN;
 };
+/** Une valeur d'indicateur ou la part « a temps » se montre si assez de fermes distinctes l'ont fournie (F6). */
+export const hasEnoughContributors = (n: number | null | undefined): boolean => typeof n !== 'number' || n >= K_MIN;
 
 export function rowsFrom(params: ParamBounds[], locks: ParamLock[] | undefined): LockRow[] {
   return params.map((p) => {

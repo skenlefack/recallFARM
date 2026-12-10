@@ -11,7 +11,7 @@ const shortId = (id: string) => id.slice(0, 8);
 export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView; canDetail: boolean }) {
   const [detail, setDetail] = useState(false);
   // un reglage masque ne reapparait pas dans le detail par ferme
-  const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a) || !showsAdjustedValues(a.farms, a.share_adjusted_bp)).map((a) => a.param));
+  const hiddenParams = new Set(view.aggregate.filter((a) => !isAggregatePublished(a) || !showsAdjustedValues(a.farms, a.share_adjusted_bp, a.contributors)).map((a) => a.param));
   return (
     <>
       <div className="table-wrap">
@@ -34,7 +34,7 @@ export function AdjustmentsTable({ view, canDetail }: { view: OrgAdjustmentsView
                     <span className="cell-sub mono">{a.param}</span>
                   </td>
                   <td className="num">{a.farms}</td>
-                  {showsAdjustedValues(a.farms, a.share_adjusted_bp) ? (
+                  {showsAdjustedValues(a.farms, a.share_adjusted_bp, a.contributors) ? (
                     <>
                       <td className="num">{bpText(a.share_adjusted_bp as number)}</td>
                       <td className="num">{valueText(a.median)}</td>

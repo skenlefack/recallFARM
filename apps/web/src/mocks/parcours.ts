@@ -74,9 +74,10 @@ function impact(period: string, speculation: string | null): OrgImpactView {
       masked: false,
       farms: c.farms,
       on_time_bp: c.on_time,
+      on_time_contributors: c.farms,
       indicators: [
-        { kpi: 'mortalite_pct', label: 'Mortalité (%)', kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
-        { kpi: 'marge_par_sujet', label: 'Marge par sujet', kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
+        { kpi: 'mortalite_pct', label: 'Mortalité (%)', contributors: c.farms, kind: 'nombre', direction: 'min', before: c.before, now: c.now, evolution: 'amelioration' },
+        { kpi: 'marge_par_sujet', label: 'Marge par sujet', contributors: c.farms, kind: 'montant', direction: 'max', before: { amount_minor: c.margin - 90, currency: 'XAF' }, now: { amount_minor: c.margin, currency: 'XAF' }, evolution: 'amelioration', provisional: true },
       ],
     };
   });
@@ -88,9 +89,9 @@ function adjustments(): OrgAdjustmentsView {
     organisation_id: ORG_ID,
     k_min: 5,
     aggregate: [
-      { param: 'age_vente_j', param_label: 'Âge de vente', farms: 31, masked: false, median: 42, share_adjusted_bp: 5800 },
-      { param: 'prix_vente_poulet', param_label: 'Prix de vente d’un poulet', farms: 23, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8100 },
-      { param: 'reminder_off', param_label: 'Rappel coupé', farms: 12, masked: false, median: null, share_adjusted_bp: 1600 },
+      { param: 'age_vente_j', param_label: 'Âge de vente', farms: 31, contributors: 18, masked: false, median: 42, share_adjusted_bp: 5800 },
+      { param: 'prix_vente_poulet', param_label: 'Prix de vente d’un poulet', farms: 23, contributors: 19, masked: false, median: { amount_minor: 3200, currency: 'XAF' }, share_adjusted_bp: 8100 },
+      { param: 'reminder_off', param_label: 'Rappel coupé', farms: 12, contributors: 2, masked: false, median: null, share_adjusted_bp: 1600 },
       { param: 'densite_finale', param_label: null, farms: null, masked: true, median: null, share_adjusted_bp: null },
     ],
     by_farm: [

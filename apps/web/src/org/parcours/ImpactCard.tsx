@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { parcoursConsole, type OrgImpactCell, type OrgImpactView } from '../../api/parcoursConsole';
 import { Card, EmptyState, ErrorState, Pill, SkeletonRows } from '../../components/ui';
 import { t } from '../../lib/i18n';
-import { bpText, humanize, isPublished, K_MIN, periodLabel, tOr, valueText } from './logic';
+import { bpText, hasEnoughContributors, humanize, isPublished, K_MIN, periodLabel, tOr, valueText } from './logic';
 import './i18n';
 
 const EVO_TONE = { amelioration: 'ok', stable: 'neutral', degradation: 'crit', inconnu: 'neutral' } as const;
@@ -15,7 +15,7 @@ function cellLabel(c: OrgImpactCell & { farms: number }): string {
 
 /** Barres SVG faites main : une par cellule publiee, valeur ecrite et aria-label ; aucune barre ni nom pour une cellule masquee. */
 function OnTimeChart({ cells, hidden }: { cells: (OrgImpactCell & { farms: number })[]; hidden: number }) {
-  const bars = cells.filter((c) => typeof c.on_time_bp === 'number');
+  const bars = cells.filter((c) => typeof c.on_time_bp === 'number' && hasEnoughContributors(c.on_time_contributors));
   if (bars.length === 0 && hidden === 0) return null;
   const W = 520;
   const rowH = 30;
@@ -81,7 +81,13 @@ export function ImpactTable({ view, period }: { view: OrgImpactView; period: str
                   <td className="num">{c.farms}</td>
                   <td>
                     <ul className="plain-list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                      {c.indicators.map((ind) => (
+                      {c.indicators.map((ind) =>
+                        !hasEnoughContributors(ind.contributors) ? (
+                          // moins de 5 fermes ont fourni cette valeur : ni libelle, ni valeur (F6)
+                          <li key={ind.kpi} data-masked="true">
+                            <Pill tone="neutral">{t('porg.masked')}</Pill> <span className="muted">{t('porg.masked.long', { k: String(K_MIN) })}</span>
+                          </li>
+                        ) : (
                         <li key={ind.kpi}>
                           {ind.label ?? humanize(ind.kpi)} : {valueText(ind.before)} → <b>{valueText(ind.now)}</b>{' '}
                           <Pill tone={EVO_TONE[ind.evolution] ?? 'neutral'}>
@@ -90,10 +96,11 @@ export function ImpactTable({ view, period }: { view: OrgImpactView; period: str
                           </Pill>
                           {ind.provisional && <span className="cell-sub">{t('porg.provisional')}</span>}
                         </li>
-                      ))}
+                        ),
+                      )}
                     </ul>
                   </td>
-                  <td className="num">{typeof c.on_time_bp === 'number' ? bpText(c.on_time_bp) : '—'}</td>
+                  <td className="num">{typeof c.on_time_bp === 'number' && hasEnoughContributors(c.on_time_contributors) ? bpText(c.on_time_bp) : '—'}</td>
                 </tr>
               ) : (
                 // Masquee : le texte fixe ci-dessous est tout ce qui est rendu (ni parcours, ni classe, ni fermes, ni valeurs).

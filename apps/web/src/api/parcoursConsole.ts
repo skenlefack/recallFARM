@@ -84,6 +84,8 @@ export type Gap = 'atteint' | 'proche' | 'ecart' | 'inconnu';
 export interface ImpactIndicator {
   kpi: string;
   label?: string | null;
+  /** Fermes distinctes qui ont fourni cette valeur (agregats de Structure) ; sous 5, valeurs et libelle nuls. */
+  contributors?: number | null;
   kind: 'nombre' | 'montant';
   direction: 'max' | 'min';
   before: number | Money | null;
@@ -104,6 +106,7 @@ export interface OrgImpactCell {
   farms: number | null;
   indicators: ImpactIndicator[] | null;
   on_time_bp: number | null;
+  on_time_contributors?: number | null;
 }
 
 export interface OrgImpactView {
@@ -116,6 +119,8 @@ export interface OrgImpactView {
 export interface OrgAdjustmentAggregate {
   param: string;
   param_label?: string | null;
+  /** Fermes distinctes qui ont ajuste ce parametre (base de la mediane) ; sous 5, mediane nulle. */
+  contributors?: number | null;
   farms: number | null;
   masked: boolean;
   median: number | Money | null;

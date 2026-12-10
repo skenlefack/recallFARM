@@ -568,4 +568,19 @@ describe('Revue WEB-PARC-02 : C2, C3, C4, C5, libelles resolus, messages et quot
     const detail = await screen.findByRole('table', { name: 'Réglages ajustés par ferme' });
     expect(detail.textContent).toContain('age vente j');
   });
+
+  it('F6 : contributors sous 5 -> libelle, valeurs, part a temps et mediane absents du DOM, meme avec farms >= 5', async () => {
+    login('u-aicha');
+    const impact: OrgImpactView = {
+      ...HOSTILE_IMPACT,
+      cells: [{ period: '2026-S2', speculation: 's', parcours: 'p', parcours_label: 'Parcours visible', masked: false, farms: 9, on_time_bp: 7373, on_time_contributors: 3, indicators: [{ kpi: 'k_rare', label: 'LIBELLE-RARE', contributors: 2, kind: 'nombre', direction: 'max', before: 6161, now: 6262, evolution: 'amelioration' }, { kpi: 'k_ok', label: 'KPI courant', contributors: 8, kind: 'nombre', direction: 'max', before: 1, now: 2, evolution: 'stable' }] }],
+    };
+    const adj: OrgAdjustmentsView = { organisation_id: ORG_ID, k_min: 5, aggregate: [{ param: 'p_rare', param_label: 'Réglage courant', contributors: 3, farms: 40, masked: false, median: 5151, share_adjusted_bp: 9000 }], by_farm: [] };
+    setTransport(override((_m, u) => (u.includes('/parcours-impact') ? json(impact) : u.includes('/parcours-adjustments') ? json(adj) : null)));
+    const { container } = page();
+    await screen.findByText(/KPI courant/);
+    const html = container.innerHTML;
+    for (const leak of ['LIBELLE-RARE', 'k_rare', '6161', '6262', '74 %', '7373', '5151', '90 %']) expect(html, leak).not.toContain(leak);
+    expect(container.querySelector('svg')).toBeNull();
+  });
 });
