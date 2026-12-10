@@ -45,10 +45,7 @@ List<RouteBase> parcoursRoutes(GlobalKey<NavigatorState> rootKey) => [
       GoRoute(
         path: '/parcours/settings/:batchId',
         parentNavigatorKey: rootKey,
-        builder: (_, s) => SettingsScreen(
-          batchId: s.pathParameters['batchId']!,
-          showTabs: s.uri.queryParameters['tabs'] != '0',
-        ),
+        builder: (_, s) => SettingsScreen(batchId: s.pathParameters['batchId']!),
       ),
       GoRoute(
         path: '/parcours/baseline/:batchId',

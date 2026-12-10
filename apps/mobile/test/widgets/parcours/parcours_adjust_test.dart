@@ -5,8 +5,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recallfarm/features/parcours/parcours_adjust_models.dart';
+import 'package:recallfarm/features/parcours/parcours_repository.dart';
 import 'package:recallfarm/features/parcours/parcours_adjust_strings.dart';
 import 'package:recallfarm/features/parcours/parcours_adjust_widgets.dart';
 import 'package:recallfarm/features/parcours/parcours_tabs.dart';
@@ -25,7 +27,7 @@ Finder txc(String s) => find.byWidgetPredicate((w) => w is Text && w.data != nul
 
 Finder fieldOf(String code) => find.descendant(of: find.byKey(ValueKey('p-$code')), matching: find.byType(TextField));
 
-Finder stepOf(String code, String label) => find.descendant(of: find.byKey(ValueKey('p-$code')), matching: find.bySemanticsLabel(label));
+Finder stepOf(String code, String label) => find.descendant(of: find.byKey(ValueKey('p-$code')), matching: find.bySemanticsLabel(RegExp('^$label')));
 
 Future<void> _settings(WidgetTester t, FakeAdjustRepository repo,
     {bool offline = false, double scale = 1.0, Size size = const Size(360, 2400), String query = '', Locale locale = const Locale('fr')}) =>
@@ -40,11 +42,8 @@ void main() {
     test('figée dès la première réalisation', () {
       expect(startDateFreeze(hasRealisation: true), StartDateFreeze.realisation);
     });
-    test('libre tant qu aucune tâche n est réalisée', () {
+    test('libre tant qu aucune tâche n est réalisée (une fenêtre close ne suffit plus, Q-PARC-21)', () {
       expect(startDateFreeze(hasRealisation: false), StartDateFreeze.none);
-    });
-    test('la clôture d une fenêtre ne fige plus la date (Q-PARC-21 validée) : rien d autre ne peut figer', () {
-      expect(StartDateFreeze.values, [StartDateFreeze.none, StartDateFreeze.realisation]);
     });
   });
 
@@ -163,6 +162,22 @@ void main() {
       expect(fieldOf('vide_sanitaire'), findsNothing);
     });
 
+    testWidgets('libellés des pas à pas : « Plus, <réglage> » et « Moins, <réglage> »', (t) async {
+      await _settings(t, FakeAdjustRepository());
+      expect(find.bySemanticsLabel('Plus, Âge de vente'), findsOneWidget);
+      expect(find.bySemanticsLabel('Moins, Âge de vente'), findsOneWidget);
+      expect(find.bySemanticsLabel("Plus, Prix d'un poussin"), findsOneWidget);
+    });
+
+    testWidgets('retour avec saisie en cours : la valeur non validée part au moteur, rien n est perdu', (t) async {
+      final repo = FakeAdjustRepository();
+      await _settings(t, repo);
+      await t.enterText(fieldOf('age_vente'), '40');
+      await t.tap(find.byTooltip('Retour'));
+      await t.pumpAndSettle();
+      expect(repo.calls, ['param:age_vente:40']);
+    });
+
     testWidgets('verrou posé entre-temps : le moteur refuse, la ferme lit pourquoi', (t) async {
       final repo = FakeAdjustRepository()..refuseNext = 'verrouille_structure';
       await _settings(t, repo);
@@ -246,6 +261,18 @@ void main() {
       expect(repo.calls.last, startsWith('date:2026-1'));
     });
 
+    testWidgets('date refusée hors bornes : les bornes sont écrites', (t) async {
+      final repo = FakeAdjustRepository(settings: settingsB03(items: [itemDate(hasRealisation: false)]))..refuseNext = 'hors_bornes';
+      await _settings(t, repo);
+      await t.tap(find.byIcon(Icons.calendar_today_outlined));
+      await t.pumpAndSettle();
+      await t.tap(find.text('5').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('OK'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Date hors des limites : entre le 31 oct. et le 28 févr.'), findsOneWidget);
+    });
+
     testWidgets('refus du moteur sur la date : message de la raison', (t) async {
       final repo = FakeAdjustRepository(settings: settingsB03(items: [itemDate(hasRealisation: false)]))..refuseNext = 'fige';
       await _settings(t, repo);
@@ -303,12 +330,24 @@ void main() {
       expect(find.text('Fenêtre : Peser 10 oiseaux'), findsOneWidget);
       expect(find.text('De 0 à 3 jours'), findsNWidgets(2));
       final sheet = find.byType(BottomSheet);
-      await t.tap(find.descendant(of: sheet, matching: find.bySemanticsLabel('Plus')).first);
+      await t.tap(find.descendant(of: sheet, matching: find.bySemanticsLabel(RegExp('^Plus'))).first);
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: sheet, matching: find.text('Enregistrer')));
       await t.pumpAndSettle();
       expect(repo.calls, ['window:pesee:2:2']);
       expect(find.text('Fenêtre : Peser 10 oiseaux'), findsNothing);
+    });
+
+    testWidgets('tâche critique même déclarée ajustable : fenêtre fixée, aucune feuille', (t) async {
+      final repo = FakeAdjustRepository(
+          settings: settingsB03(windows: const [
+        TaskWindowItem(code: 'g', title: 'Vaccin critique', beforeDays: 1, afterDays: 2, adjustable: true, critical: true, maxBefore: 3, maxAfter: 3),
+      ]));
+      await _settings(t, repo);
+      expect(find.text('Fenêtre fixée : tâche indispensable.'), findsOneWidget);
+      await t.tap(find.text('Vaccin critique'));
+      await t.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
     });
 
     testWidgets('fenêtre d une tâche indispensable : fixée, pas de feuille', (t) async {
@@ -367,7 +406,7 @@ void main() {
         ]),
       );
       await _settings(t, repo);
-      await t.tap(find.text('Mes changements · 3'));
+      await t.tap(find.text('Mes changements · 2'));
       await t.pumpAndSettle();
       expect(txc('· Refusé'), findsOneWidget);
       expect(txc('Annulé'), findsWidgets);
@@ -392,6 +431,29 @@ void main() {
       await t.pumpAndSettle();
       expect(repo.calls, ['reset']);
       expect(find.text('2 changements annulés.'), findsOneWidget);
+    });
+
+    testWidgets('retour aux réglages en échec : message, et un seul envoi malgré un double appui', (t) async {
+      final repo = FakeAdjustRepository()..resetFails = true;
+      await _settings(t, repo);
+      await t.ensureVisible(find.text('Revenir aux réglages du parcours'));
+      await t.tap(find.text('Revenir aux réglages du parcours'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Revenir aux réglages'));
+      await t.pumpAndSettle();
+      expect(repo.calls, ['reset']);
+      expect(find.text('Non enregistré. Réessayez.'), findsOneWidget);
+    });
+
+    testWidgets('un seul changement annulé : singulier ; refus partiel : les deux nombres', (t) async {
+      final repo = FakeAdjustRepository()..resetCount = 1;
+      await _settings(t, repo);
+      await t.ensureVisible(find.text('Revenir aux réglages du parcours'));
+      await t.tap(find.text('Revenir aux réglages du parcours'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Revenir aux réglages'));
+      await t.pumpAndSettle();
+      expect(find.text('1 changement annulé.'), findsOneWidget);
     });
 
     testWidgets('sans changement : pas de bouton de retour, journal vide expliqué', (t) async {
@@ -474,12 +536,12 @@ void main() {
       expect(find.text('Âge de vente'), findsOneWidget);
     });
 
-    testWidgets('cibles >= 44 dp, rien ne déborde à 1,3x', (t) async {
+    testWidgets('cibles >= 48 dp, rien ne déborde à 1,3x', (t) async {
       await pumpParcours(t, '/parcours/plan/$kBatch',
           repo: FakeParcoursRepository(), adjust: FakeAdjustRepository(), adjustRoutes: true, size: const Size(360, 640), textScale: 1.3);
       for (final label in ['Tâches', 'Réglages', 'Résultats']) {
         final box = find.ancestor(of: find.text(label), matching: find.byType(InkWell)).first;
-        expect(t.getSize(box).height, greaterThanOrEqualTo(44), reason: label);
+        expect(t.getSize(box).height, greaterThanOrEqualTo(48), reason: label);
       }
       expect(t.takeException(), isNull);
     });
@@ -489,19 +551,19 @@ void main() {
       expect(find.byType(ParcoursTabs), findsNothing);
     });
 
-    testWidgets('depuis « Démarrer le lot » : réglages sans onglets (le plan n existe pas encore)', (t) async {
-      await _settings(t, FakeAdjustRepository(), query: '?tabs=0');
-      expect(find.byType(ParcoursTabs), findsNothing);
-      expect(find.text('Âge de vente'), findsOneWidget);
-    });
-
-    testWidgets('« Mes réglages » de M02 ouvre les réglages, « Vos lots d avant » la situation de départ', (t) async {
+    testWidgets('M02 avant inscription : pas de lien vers les réglages, seulement la situation de départ', (t) async {
       await pumpParcours(t, '/parcours/start/$kBatch?ref=x',
           repo: FakeParcoursRepository(), adjust: FakeAdjustRepository(), adjustRoutes: true, size: const Size(360, 1400));
-      await t.tap(find.text('Mes réglages'));
+      expect(find.text('Mes réglages'), findsNothing);
+      await t.tap(find.text("Vos lots d'avant"));
       await t.pumpAndSettle();
-      expect(find.text('Âge de vente'), findsOneWidget);
-      expect(find.byType(ParcoursTabs), findsNothing);
+      expect(find.text('Sur 100 poussins, combien mouraient ?'), findsOneWidget);
+    });
+
+    test('drapeau des routes : faux par défaut, le socle le passe à vrai en branchant le dépôt réel', () {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      expect(c.read(parcoursAdjustRoutesProvider), isFalse);
     });
   });
 
@@ -545,9 +607,9 @@ void main() {
       await t.tap(find.text('Elle se répète'));
       await t.pumpAndSettle();
       expect(find.text('Tous les 7 jours'), findsNWidgets(2));
-      await t.tap(find.bySemanticsLabel('Plus').first);
+      await t.tap(find.bySemanticsLabel(RegExp('^Plus')).first);
       await t.pumpAndSettle();
-      await t.tap(find.bySemanticsLabel('Plus').last);
+      await t.tap(find.bySemanticsLabel(RegExp('^Plus')).last);
       await t.pumpAndSettle();
       await t.tap(find.text('Ajouter au plan'));
       await t.pumpAndSettle();
@@ -584,8 +646,6 @@ void main() {
     Future<void> open(WidgetTester t, FakeAdjustRepository repo, {double scale = 1.0, Size size = const Size(360, 2000), bool offline = false}) =>
         pumpParcours(t, '/parcours/baseline/$kBatch',
             repo: FakeParcoursRepository(), adjust: repo, adjustRoutes: true, textScale: scale, size: size, offline: offline);
-
-    Finder box(String label) => find.byWidgetPredicate((w) => w is TextField, description: 'champ').at(0);
 
     testWidgets('les questions viennent du formulaire du pack, avec unités, devise et aide', (t) async {
       await open(t, FakeAdjustRepository());
@@ -670,6 +730,16 @@ void main() {
       expect(find.text('Valeur impossible : entre 0 et 100 poussins.'), findsOneWidget);
     });
 
+    testWidgets('refus sur un champ inconnu de l écran : jamais sous silence', (t) async {
+      final repo = FakeAdjustRepository()..baselineErrors = {'champ_futur': 'type'};
+      await open(t, repo);
+      await t.enterText(find.byType(TextField).first, '8');
+      await t.ensureVisible(find.text('Enregistrer'));
+      await t.tap(find.text('Enregistrer'));
+      await t.pumpAndSettle();
+      expect(find.text('Non enregistré. Vérifiez vos réponses.'), findsOneWidget);
+    });
+
     testWidgets('« Plus tard » revient sans rien enregistrer', (t) async {
       final repo = FakeAdjustRepository();
       await open(t, repo);
@@ -703,7 +773,7 @@ void main() {
     testWidgets('360 x 640 à 1,3x sans débordement', (t) async {
       await open(t, FakeAdjustRepository(), scale: 1.3, size: const Size(360, 640));
       expect(t.takeException(), isNull);
-      expect(box('x'), findsWidgets);
+      expect(find.byType(TextField), findsWidgets);
     });
 
     testWidgets('cases « Je ne sais pas » >= 48 dp', (t) async {
@@ -824,9 +894,13 @@ void main() {
       expect(find.text('Better'), findsNWidgets(3));
     });
 
-    testWidgets('360 x 640 à 1,3x sans débordement, cibles des onglets', (t) async {
+    testWidgets('360 x 640 à 1,3x sans débordement, onglets >= 48 dp', (t) async {
       await open(t, FakeAdjustRepository(), scale: 1.3, size: const Size(360, 640));
       expect(t.takeException(), isNull);
+      for (final label in ['Tâches', 'Réglages', 'Résultats']) {
+        final tab = find.ancestor(of: find.text(label), matching: find.byType(InkWell)).first;
+        expect(t.getSize(tab).height, greaterThanOrEqualTo(48), reason: label);
+      }
       await t.drag(find.byType(ListView).first, const Offset(0, -4000));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
@@ -887,6 +961,7 @@ void main() {
         'parcours_adjust_widgets.dart',
         'parcours_tabs.dart',
         'start_date_rule.dart',
+        'parcours_adjust_strings.dart',
       ]) {
         final code = const LineSplitter()
             .convert(File('lib/features/parcours/$name').readAsStringSync())
@@ -896,6 +971,8 @@ void main() {
         for (final w in forbidden) {
           expect(code.contains(w.toLowerCase()), isFalse, reason: '$name : $w');
         }
+        // « lot », jamais « bande » (D-17 P-13) ; « bandeau » est un autre mot
+        expect(RegExp(r'\bbandes?\b').hasMatch(code), isFalse, reason: '$name : « bande »');
       }
     });
   });

@@ -130,11 +130,17 @@ class _BaselineFormState extends ConsumerState<_BaselineForm> {
     }
     setState(() {
       _busy = false;
+      var unknownField = false;
       for (final e in res.fieldErrors.entries) {
         final f = widget.form.fields.where((x) => x.code == e.key).firstOrNull;
-        if (f != null) _errors[e.key] = _rangeMessage(f);
+        if (f != null) {
+          _errors[e.key] = _rangeMessage(f);
+        } else {
+          unknownField = true;
+        }
       }
-      _error = res.fieldErrors.isEmpty ? context.tr('parcours_base_not_saved') : null;
+      // un refus sur un champ que l'écran ne connaît pas ne passe jamais sous silence
+      _error = res.fieldErrors.isEmpty || unknownField ? context.tr('parcours_base_not_saved') : null;
     });
   }
 
@@ -209,7 +215,7 @@ class _BaselineFormState extends ConsumerState<_BaselineForm> {
             unit: unit,
             label: f.label,
             error: err != null,
-            decimal: true,
+            decimal: !money || f.minorUnit > 0,
             enabled: !unknown,
           ),
         ),

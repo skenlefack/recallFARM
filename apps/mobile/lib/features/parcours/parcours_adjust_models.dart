@@ -61,7 +61,7 @@ class SettingItem {
   /// Nom de la Structure qui a verrouillé le réglage (`lockedByOrg`).
   final String? lockedBy;
 
-  /// Date de démarrage : au moins une réalisation existe L'écran en déduit le
+  /// Date de démarrage : au moins une réalisation existe. L'écran en déduit le
   /// figement par `startDateFreeze` (start_date_rule.dart), une seule règle facile à changer (Q-PARC-21).
   final bool hasRealisation;
 

@@ -56,8 +56,6 @@ const Map<String, String> kParcoursStringsFr = {
   'parcours_start_first': 'Première tâche {when} : {title}.',
   'parcours_start_first_today': "aujourd'hui",
   'parcours_start_first_on': 'le {date}',
-  'parcours_start_settings': 'Mes réglages',
-  'parcours_start_settings_sub': 'Âge de vente, prix… (facultatif)',
   'parcours_start_baseline': "Vos lots d'avant",
   'parcours_start_baseline_sub': '1 minute pour mesurer vos progrès',
   // M03 / M04
@@ -240,8 +238,6 @@ const Map<String, String> kParcoursStringsEn = {
   'parcours_start_first': 'First task {when}: {title}.',
   'parcours_start_first_today': 'today',
   'parcours_start_first_on': 'on {date}',
-  'parcours_start_settings': 'My settings',
-  'parcours_start_settings_sub': 'Selling age, prices… (optional)',
   'parcours_start_baseline': 'Your previous batches',
   'parcours_start_baseline_sub': '1 minute to measure your progress',
   'parcours_plan_day': 'DAY {n} OF {total}',

@@ -111,5 +111,6 @@ final parcoursPreviewProvider = FutureProvider.autoDispose
         .preview(batchId: a.batchId, ref: a.ref, startDate: a.startDate, targetDate: a.targetDate));
 
 /// Les routes des réglages, de la situation de départ, des tâches personnelles et des résultats (ME-PARC-02) sont
-/// montées : vrai. Le drapeau reste pour couper les liens et les onglets si besoin (tests, déploiement progressif).
-final parcoursAdjustRoutesProvider = Provider<bool>((ref) => true);
+/// montées (les routes existent toujours) mais ce drapeau reste FAUX par défaut : le socle MS-PARC-01 le passera à vrai
+/// quand il branchera le dépôt réel `ParcoursAdjustRepository` ; faux, ni onglets ni liens ne mènent à un écran vide.
+final parcoursAdjustRoutesProvider = Provider<bool>((ref) => false);

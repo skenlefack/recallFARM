@@ -193,6 +193,10 @@ class FakeAdjustRepository implements ParcoursAdjustRepository {
   Map<String, num?>? savedBaseline;
   PersonalTaskInput? lastPersonal;
 
+  bool resetFails = false;
+  int resetCount = 2;
+  int resetRefused = 0;
+
   /// Raison imposée au prochain ajustement (verrou posé entre-temps, jalon…).
   String? refuseNext;
   Map<String, String>? baselineErrors;
@@ -297,7 +301,8 @@ class FakeAdjustRepository implements ParcoursAdjustRepository {
   @override
   Future<ResetOutcome> resetToParcours(String batchId) async {
     calls.add('reset');
-    return const ResetOutcome(reverted: 2);
+    if (resetFails) throw Exception('reset');
+    return ResetOutcome(reverted: resetCount, refused: resetRefused);
   }
 
   @override

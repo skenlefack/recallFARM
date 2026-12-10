@@ -2,6 +2,8 @@
 // refusée avec la borne en clair, réglage verrouillé par la coopérative, date de démarrage figée expliquée, fenêtres
 // de tâche, rappels (jamais coupables pour une tâche indispensable), journal « ajusté par la ferme » réversible.
 // Le moteur Dart (via le dépôt) décide et journalise ; l'écran ne fait qu'afficher et relayer.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,11 +22,8 @@ import 'parcours_widgets.dart';
 import 'start_date_rule.dart';
 
 class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key, required this.batchId, this.showTabs = true});
+  const SettingsScreen({super.key, required this.batchId});
   final String batchId;
-
-  /// Faux quand l'écran est ouvert depuis « Démarrer la bande » (le plan n'existe pas encore).
-  final bool showTabs;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -34,7 +33,7 @@ class SettingsScreen extends ConsumerWidget {
       body: SafeArea(
         child: Column(children: [
           ScreenHeader(title: v?.batchTitle ?? context.tr('parcours_set_title'), subtitle: v?.subtitle),
-          if (showTabs) ParcoursTabs(batchId: batchId, current: ParcoursTab.settings),
+          ParcoursTabs(batchId: batchId, current: ParcoursTab.settings),
           Expanded(
             child: settings.when(
               data: (s) => _Body(batchId: batchId, view: s),
@@ -67,6 +66,7 @@ class _Body extends ConsumerStatefulWidget {
 
 class _BodyState extends ConsumerState<_Body> {
   bool _journalOpen = false;
+  bool _resetting = false;
 
   SettingsView get v => widget.view;
 
@@ -84,15 +84,24 @@ class _BodyState extends ConsumerState<_Body> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    final r = await ref.read(parcoursAdjustRepositoryProvider).resetToParcours(widget.batchId);
+    if (ok != true || !mounted || _resetting) return;
+    setState(() => _resetting = true);
+    String message;
+    try {
+      final r = await ref.read(parcoursAdjustRepositoryProvider).resetToParcours(widget.batchId);
+      if (!mounted) return;
+      message = r.refused == 0
+          ? (r.reverted == 1
+              ? context.tr('parcours_reset_done_one')
+              : context.tr('parcours_reset_done', {'n': r.reverted}))
+          : context.tr('parcours_reset_partial', {'n': r.reverted, 'm': r.refused});
+    } catch (_) {
+      if (!mounted) return;
+      message = adjustRefusalMessage(context, 'generic', AdjustScreen.settings);
+    }
     if (!mounted) return;
-    showSnack(
-      context,
-      r.refused == 0
-          ? context.tr('parcours_reset_done', {'n': r.reverted})
-          : context.tr('parcours_reset_partial', {'n': r.reverted, 'm': r.refused}),
-    );
+    setState(() => _resetting = false);
+    showSnack(context, message);
   }
 
   @override
@@ -135,7 +144,7 @@ class _BodyState extends ConsumerState<_Body> {
             child: _LinkRow(
               icon: Icons.restart_alt,
               title: context.tr('parcours_reset'),
-              onTap: _reset,
+              onTap: _resetting ? null : _reset,
             ),
           ),
       ],
@@ -143,7 +152,7 @@ class _BodyState extends ConsumerState<_Body> {
   }
 
   Widget _journal(BuildContext context) {
-    final title = context.tr('parcours_journal_title', {'n': v.journal.length});
+    final title = context.tr('parcours_journal_title', {'n': v.journal.where((e) => e.accepted).length});
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _LinkRow(
         icon: Icons.history,
@@ -246,6 +255,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
   bool _dirty = false;
   bool _busy = false;
   bool _inited = false;
+  late ParcoursAdjustRepository _repo;
 
   SettingItem get item => widget.item;
   bool get _money => item.kind == SettingKind.money;
@@ -257,6 +267,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _repo = ref.read(parcoursAdjustRepositoryProvider);
     if (!_inited && item.value != null) {
       _c.text = _fmt(item.value!);
       _inited = true;
@@ -274,6 +285,13 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
   @override
   void dispose() {
     _focus.removeListener(_onFocus);
+    // Saisie non validée quittée par la navigation : elle part quand même au moteur, rien ne se perd en silence.
+    if (_dirty) {
+      final v = parseQuantity(_c.text, money: _money, minorUnit: item.minorUnit);
+      if (v != null && v != item.value) {
+        unawaited(_repo.setParam(widget.batchId, item.code, v).catchError((_) => const AdjustOutcome.refused('generic')));
+      }
+    }
     _focus.dispose();
     _c.dispose();
     super.dispose();
@@ -378,7 +396,14 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
       out = const AdjustOutcome.refused('generic');
     }
     if (!mounted) return;
-    setState(() => _error = out.accepted ? null : adjustRefusalMessage(context, out.reason, AdjustScreen.settings));
+    setState(() => _error = out.accepted
+        ? null
+        : (out.reason == 'hors_bornes' && item.minDate != null && item.maxDate != null
+            ? context.tr('parcours_set_date_out', {
+                'min': parcoursDayShort(item.minDate!, context.lang),
+                'max': parcoursDayShort(item.maxDate!, context.lang),
+              })
+            : adjustRefusalMessage(context, out.reason, AdjustScreen.settings)));
   }
 
   @override
@@ -433,7 +458,7 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
               : '';
         } else {
           control = Row(children: [
-            StepButton(plus: false, label: context.tr('parcours_set_minus'), onPressed: _busy ? null : () => _step(-1)),
+            StepButton(plus: false, label: context.tr('parcours_set_minus', {'label': item.label}), onPressed: _busy ? null : () => _step(-1)),
             const SizedBox(width: 8),
             Expanded(
               child: Semantics(
@@ -445,14 +470,14 @@ class _ParamRowState extends ConsumerState<_ParamRow> {
                   unit: _unit(),
                   label: item.label,
                   error: _error != null,
-                  decimal: !_money && item.step is double,
+                  decimal: _money ? item.minorUnit > 0 : item.step is! int,
                   onChanged: (_) => _dirty = true,
                   onSubmitted: _submitText,
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            StepButton(plus: true, label: context.tr('parcours_set_plus'), onPressed: _busy ? null : () => _step(1)),
+            StepButton(plus: true, label: context.tr('parcours_set_plus', {'label': item.label}), onPressed: _busy ? null : () => _step(1)),
           ]);
           note = _range(context);
         }
@@ -499,7 +524,7 @@ class _WindowRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final value = context.tr('parcours_win_value', {'before': item.beforeDays, 'after': item.afterDays});
-    final fixed = !item.adjustable;
+    final fixed = !item.adjustable || item.critical;
     final note = fixed
         ? context.tr(item.critical ? 'parcours_win_fixed_critical' : 'parcours_win_fixed')
         : null;
@@ -584,7 +609,7 @@ class _WindowSheetState extends ConsumerState<_WindowSheet> {
       Text(label, style: RfType.body(size: 14, weight: FontWeight.w500, color: RfColors.text)),
       const SizedBox(height: 6),
       Row(children: [
-        StepButton(plus: false, label: context.tr('parcours_set_minus'), onPressed: value > 0 ? () => onChanged(value - 1) : null),
+        StepButton(plus: false, label: context.tr('parcours_set_minus', {'label': label}), onPressed: value > 0 ? () => onChanged(value - 1) : null),
         const SizedBox(width: 8),
         Expanded(
           child: Container(
@@ -599,7 +624,7 @@ class _WindowSheetState extends ConsumerState<_WindowSheet> {
           ),
         ),
         const SizedBox(width: 8),
-        StepButton(plus: true, label: context.tr('parcours_set_plus'), onPressed: value < max ? () => onChanged(value + 1) : null),
+        StepButton(plus: true, label: context.tr('parcours_set_plus', {'label': label}), onPressed: value < max ? () => onChanged(value + 1) : null),
       ]),
       const SizedBox(height: 4),
       hintText(context.tr('parcours_win_max', {'max': max})),

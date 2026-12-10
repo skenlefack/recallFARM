@@ -79,19 +79,25 @@ class _Tab extends StatelessWidget {
           borderRadius: BorderRadius.circular(RfRadii.pill),
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: RfSpace.minTouch - 4),
+            constraints: const BoxConstraints(minHeight: RfSpace.minTouch),
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: RfType.body(
-                    size: 14,
-                    weight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? RfColors.ink : RfColors.text,
+                child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+                  // l'onglet courant se repère aussi sans la couleur : coche + gras
+                  if (selected) const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.check, size: 16, color: RfColors.ink)),
+                  Flexible(
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: RfType.body(
+                        size: 14,
+                        weight: selected ? FontWeight.w600 : FontWeight.w500,
+                        color: selected ? RfColors.ink : RfColors.text,
+                      ),
+                    ),
                   ),
-                ),
+                ]),
               ),
             ),
           ),

@@ -304,7 +304,7 @@ void main() {
 
     testWidgets('liens réglages et situation de départ quand ME-PARC-02 est monté', (t) async {
       await pumpParcours(t, '/parcours/start/$kBatch?ref=x', repo: FakeParcoursRepository(), adjustRoutes: true);
-      expect(find.text('Mes réglages'), findsOneWidget);
+      expect(find.text('Mes réglages'), findsNothing); // pas de réglages avant l'inscription du lot (revue ME-PARC-02)
       expect(find.text('Vos lots d\'avant'), findsOneWidget);
     });
   });

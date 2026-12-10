@@ -239,7 +239,7 @@ class _PersonalState extends ConsumerState<PersonalTaskScreen> {
       SectionLabel(label),
       const SizedBox(height: 6),
       Row(children: [
-        StepButton(plus: false, label: context.tr('parcours_set_minus'), onPressed: onMinus),
+        StepButton(plus: false, label: context.tr('parcours_set_minus', {'label': label}), onPressed: onMinus),
         const SizedBox(width: 8),
         Expanded(
           child: Container(
@@ -255,7 +255,7 @@ class _PersonalState extends ConsumerState<PersonalTaskScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        StepButton(plus: true, label: context.tr('parcours_set_plus'), onPressed: onPlus),
+        StepButton(plus: true, label: context.tr('parcours_set_plus', {'label': label}), onPressed: onPlus),
       ]),
       if (hint != null) ...[const SizedBox(height: 4), hintText(hint)],
     ]);
