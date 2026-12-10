@@ -740,14 +740,15 @@ describe('A1 et A2 : marqueur repeating perime', () => {
     expect(b.bodies).toEqual([{ id: ID, ...BODY }]);
   });
 
-  it('A1 : marqueur encore frais (59,5 s) : occupe ; quelques instants apres, l\'etat bascule tout seul en issue inconnue, sans blocage', async () => {
-    staleSeed(59_500);
+  it('A1 : marqueur encore frais (57 s) : occupe ; quelques instants apres, l\'etat bascule tout seul en issue inconnue, sans blocage', async () => {
+    // marge de 3 s avant la peremption (et non 0,5 s) : une machine chargee ne depasse plus la limite avant la premiere assertion
+    staleSeed(57_000);
     setTransport(backend({}).transport);
     renderApp(<Subscriptions />);
     await subLoaded();
     await userEvent.click(await screen.findByRole('button', { name: 'Voir le paiement' }));
     expect(screen.getByRole('button', { name: 'Envoi de la demande…' })).toBeDisabled();
-    expect(await screen.findByText(/La demande n’a pas reçu de réponse/, undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/La demande n’a pas reçu de réponse/, undefined, { timeout: 8000 })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Garder ma formule' })).toBeNull();
   });

@@ -459,26 +459,30 @@ describe('suggestions : presse-papiers et reprise de l enregistrement', () => {
     click.mockRestore();
   });
 
-  it('flush : retente une fois si l utilisateur a tape pendant l enregistrement', async () => {
+  it('flush : retente une fois si l utilisateur a tape pendant l enregistrement (deterministe : requete retenue par une porte)', async () => {
     let patches = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
     const t: Transport = async (m, u, i) => {
       if (m === 'PATCH') {
         patches++;
-        if (patches === 1) await new Promise((r) => setTimeout(r, 400)); // l'utilisateur tape pendant cette requete
+        if (patches === 1) await gate; // la premiere requete reste en vol jusqu'a ce que le test la libere
       }
       return mockTransport(m, u, i);
     };
-    ver('pv-chair-110').content.params!.find((p) => p.code === 'densite_finale')!.default = 12;
-    ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.max = 44;
-    ver('pv-chair-110').content.params!.find((p) => p.code === 'age_vente_j')!.default = 44;
+    const p = ver('pv-chair-110').content.params!;
+    p.find((x) => x.code === 'densite_finale')!.default = 12;
+    p.find((x) => x.code === 'age_vente_j')!.max = 44;
+    p.find((x) => x.code === 'age_vente_j')!.default = 44;
     ver('pv-chair-110').content_hash = 'a'.repeat(64);
     open('u-jeanmarc', '/v/pv-chair-110/taches', t);
     await screen.findByRole('table', { name: 'Modèles de tâches' });
     await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    // lance la soumission (flush) puis tape encore pendant la premiere requete
     await userEvent.click(screen.getByRole('button', { name: 'Soumettre à la relecture' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' }));
-    await waitFor(() => expect(ver('pv-chair-110').status).toBe('en_revision'), { timeout: 8000 });
+    await waitFor(() => expect(patches).toBe(1)); // enregistrement en vol
+    await userEvent.click(screen.getByRole('button', { name: 'Descendre Laver et désinfecter le bâtiment' })); // frappe pendant l'enregistrement
+    release();
+    await waitFor(() => expect(ver('pv-chair-110').status).toBe('en_revision'), { timeout: 10_000 });
     expect(patches).toBeGreaterThanOrEqual(2);
   });
 });
