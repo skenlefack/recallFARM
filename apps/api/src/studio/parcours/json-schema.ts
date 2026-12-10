@@ -42,18 +42,34 @@ const canon = (v: unknown): string =>
 const own = (o: Obj, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const child = (path: string, k: string | number): string => (typeof k === 'number' ? `${path}[${k}]` : path ? `${path}.${k}` : k);
 
-/** Keywords of [schema] (at any depth) that the validator does not know; empty = supported. */
+/** Keywords where a sub-schema (object or boolean) is expected. */
+const SUBSCHEMA_KEYS = ['items', 'additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else'];
+/** Nested `$ref` hops followed without reading deeper into the value: beyond, the schema loops (a -> b -> a). */
+export const MAX_REF_HOPS = 32;
+/** Nested applicators at one value position (an honest schema stays far below). */
+const MAX_SAME_VALUE_HOPS = 256;
+
+/**
+ * Keywords of [schema] (at any depth) that the validator does not know, and sub-schemas that are neither an object nor a
+ * boolean (`items` as a tuple array, a string...); empty = supported.
+ */
 export function unsupportedKeywords(schema: unknown, at = ''): string[] {
   const out: string[] = [];
   const walk = (s: unknown, p: string): void => {
-    if (!isObj(s)) return;
+    if (typeof s === 'boolean') return;
+    if (!isObj(s)) {
+      out.push(`${p} (sous-schema ni objet ni booleen)`);
+      return;
+    }
     for (const [k, v] of Object.entries(s)) {
       if (!SCHEMA_ANNOTATIONS.has(k) && !SCHEMA_ASSERTIONS.has(k)) out.push(`${p}/${k}`);
       if (k === 'properties' || k === '$defs') {
         if (isObj(v)) for (const [name, sub] of Object.entries(v)) walk(sub, `${p}/${k}/${name}`);
+        else out.push(`${p}/${k} (objet attendu)`);
       } else if (k === 'allOf' || k === 'anyOf' || k === 'oneOf') {
         if (Array.isArray(v)) v.forEach((sub, i) => walk(sub, `${p}/${k}/${i}`));
-      } else if (['items', 'additionalProperties', 'propertyNames', 'not', 'if', 'then', 'else'].includes(k)) walk(v, `${p}/${k}`);
+        else out.push(`${p}/${k} (liste attendue)`);
+      } else if (SUBSCHEMA_KEYS.includes(k)) walk(v, `${p}/${k}`);
     }
   };
   walk(schema, at);
@@ -63,9 +79,30 @@ export function unsupportedKeywords(schema: unknown, at = ''): string[] {
 export class SchemaValidator {
   private readonly patterns = new Map<string, RegExp>();
 
+  /**
+   * Throws on a schema it cannot apply faithfully: unknown keyword, malformed sub-schema, invalid `pattern` (all patterns are
+   * compiled here, once), unresolved `$ref`, or a `$ref` cycle that reads nothing (detected by MAX_REF_HOPS).
+   */
   constructor(private readonly root: Obj) {
     const unknown = unsupportedKeywords(root);
     if (unknown.length) throw new Error(`mots-cles JSON Schema non geres : ${unknown.join(', ')}`);
+    const walk = (s: unknown): void => {
+      if (!isObj(s)) return;
+      if (typeof s.pattern === 'string') this.patterns.set(s.pattern, new RegExp(s.pattern, 'u'));
+      if (typeof s.$ref === 'string') {
+        let node: Schema = s;
+        for (let hops = 0; isObj(node) && typeof node.$ref === 'string'; hops++) {
+          if (hops >= MAX_REF_HOPS) throw new Error(`cycle de $ref : ${s.$ref}`);
+          node = this.resolveRef(node.$ref as string);
+        }
+      }
+      for (const [k, v] of Object.entries(s)) {
+        if (k === 'properties' || k === '$defs') Object.values(v as Obj).forEach(walk);
+        else if (Array.isArray(v) && (k === 'allOf' || k === 'anyOf' || k === 'oneOf')) v.forEach(walk);
+        else if (SUBSCHEMA_KEYS.includes(k)) walk(v);
+      }
+    };
+    walk(root);
   }
 
   /** Issues of [value] against the root schema (or [schema]); empty = valid. Never throws on a value. */
@@ -76,11 +113,8 @@ export class SchemaValidator {
   }
 
   private regex(p: string): RegExp {
-    let r = this.patterns.get(p);
-    if (!r) {
-      r = new RegExp(p, 'u');
-      this.patterns.set(p, r);
-    }
+    const r = this.patterns.get(p);
+    if (!r) throw new Error(`motif non compile : ${p}`); // every pattern of the schema is compiled by the constructor
     return r;
   }
 
@@ -95,20 +129,22 @@ export class SchemaValidator {
     return node as Schema;
   }
 
-  private ok(schema: Schema, value: unknown, path: string): boolean {
+  private ok(schema: Schema, value: unknown, path: string, hops = 0): boolean {
     const e: SchemaIssue[] = [];
-    this.visit(schema, value, path, e);
+    this.visit(schema, value, path, e, hops + 1);
     return e.length === 0;
   }
 
-  private visit(schema: Schema, value: unknown, path: string, out: SchemaIssue[]): void {
+  private visit(schema: Schema, value: unknown, path: string, out: SchemaIssue[], hops = 0): void {
+    // Applicators at the same value (ref, allOf...) without reading deeper: a schema that loops through them is refused.
+    if (hops > MAX_SAME_VALUE_HOPS) throw new Error(`schema cyclique a ${path || '/'}`);
     if (schema === true) return;
     const err = (message: string): void => {
       out.push({ path, message });
     };
     if (schema === false) return err('valeur interdite');
     const s = schema;
-    if (typeof s.$ref === 'string') this.visit(this.resolveRef(s.$ref), value, path, out);
+    if (typeof s.$ref === 'string') this.visit(this.resolveRef(s.$ref), value, path, out, hops + 1);
     if (s.type !== undefined) {
       const types = (Array.isArray(s.type) ? s.type : [s.type]) as string[];
       if (!types.some((t) => isType(value, t))) return err(`type ${typeOf(value)} au lieu de ${types.join(' ou ')}`);
@@ -144,16 +180,16 @@ export class SchemaValidator {
         else if (s.additionalProperties !== undefined && s.additionalProperties !== true) this.visit(s.additionalProperties as Schema, value[k], child(path, k), out);
       }
     }
-    for (const sub of (s.allOf as Schema[] | undefined) ?? []) this.visit(sub, value, path, out);
-    if (Array.isArray(s.anyOf) && !s.anyOf.some((sub) => this.ok(sub as Schema, value, path))) err('aucune des formes possibles ne convient');
+    for (const sub of (s.allOf as Schema[] | undefined) ?? []) this.visit(sub, value, path, out, hops + 1);
+    if (Array.isArray(s.anyOf) && !s.anyOf.some((sub) => this.ok(sub as Schema, value, path, hops))) err('aucune des formes possibles ne convient');
     if (Array.isArray(s.oneOf)) {
-      const n = s.oneOf.filter((sub) => this.ok(sub as Schema, value, path)).length;
+      const n = s.oneOf.filter((sub) => this.ok(sub as Schema, value, path, hops)).length;
       if (n !== 1) err(n === 0 ? 'aucune des formes possibles ne convient' : 'plusieurs formes conviennent (une seule attendue)');
     }
-    if (s.not !== undefined && this.ok(s.not as Schema, value, path)) err('combinaison de champs interdite');
+    if (s.not !== undefined && this.ok(s.not as Schema, value, path, hops)) err('combinaison de champs interdite');
     if (s.if !== undefined) {
-      const branch = this.ok(s.if as Schema, value, path) ? s.then : s.else;
-      if (branch !== undefined) this.visit(branch as Schema, value, path, out);
+      const branch = this.ok(s.if as Schema, value, path, hops) ? s.then : s.else;
+      if (branch !== undefined) this.visit(branch as Schema, value, path, out, hops + 1);
     }
   }
 }
