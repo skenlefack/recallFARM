@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../config/app_config.dart';
@@ -48,7 +47,8 @@ class NotificationService {
   Future<void> init() async {
     if (_ready) return;
     try {
-      tzdata.initializeTimeZones();
+      // No tz database: reminders are scheduled at absolute UTC instants (tz.UTC needs no initialisation), which saves
+      // parsing the whole embedded database at every cold start.
       const settings = InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
         iOS: DarwinInitializationSettings(
