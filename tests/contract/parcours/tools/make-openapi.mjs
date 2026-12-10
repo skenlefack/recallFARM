@@ -17,6 +17,7 @@ const instant = { type: 'string', format: 'date-time', pattern: '^\\d{4}-\\d{2}-
 const snake = { type: 'string', pattern: '^[a-z0-9_]{1,50}$' };
 const semver = { type: 'string', pattern: '^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$' };
 const hash = { type: 'string', pattern: '^[a-f0-9]{64}$' };
+const PERSON_NAME = { oneOf: [{ type: 'string', maxLength: 120 }, { type: 'null' }], description: 'Nom affiche seulement, jamais de contact ; null sans accord de diffusion pour un appelant de Structure (x-person-names, Q-WEB-PARC-10).' };
 const p = (name, schema, required = true, where = 'path', description) => ({ name, in: where, required, schema, ...(description ? { description } : {}) });
 const q = (name, schema, description) => p(name, schema, false, 'query', description);
 const cursor = [q('limit', { type: 'integer', minimum: 1, maximum: 200, default: 50 }), q('cursor', { type: 'string', maxLength: 200 })];
@@ -46,7 +47,7 @@ const schemas = {
     suspended: { type: 'boolean' }, base_incompatible: { type: 'boolean' }, updated_at: instant } },
   ParcoursVersionView: { type: 'object', required: ['id', 'parcours_id', 'version', 'status', 'content', 'content_hash', 'author_id', 'editors', 'markers', 'created_at'], additionalProperties: false, properties: {
     id: uuid, parcours_id: uuid, version: semver, status: { enum: STATUSES }, suspended: { type: 'boolean' },
-    content: ref('ParcoursDocument'), content_hash: hash, author_id: { oneOf: [uuid, { type: 'null' }] }, editors: { type: 'array', items: uuid, description: 'Toute personne ayant ecrit cette version (import compris, SEC-PARC-10).' },
+    content: ref('ParcoursDocument'), content_hash: hash, author_id: { oneOf: [uuid, { type: 'null' }] }, author_name: PERSON_NAME, editors: { type: 'array', items: uuid, description: 'Toute personne ayant ecrit cette version (import compris, SEC-PARC-10).' },
     markers: { type: 'integer', minimum: 0, description: 'COMPTE des marques a_valider restantes (affichage de la liste : `marked`).' },
     marked: { type: 'array', items: ref('MarkerRef'), description: 'Marques a_valider restantes, dans l ordre du document.' },
     attestation: { oneOf: [ref('Attestation'), { type: 'null' }] }, stamp: { type: 'string', description: 'global:<code>@<v>[+org:<code>@<v>]' },
@@ -73,7 +74,7 @@ const schemas = {
     upgrade: { enum: ['nouveaux_lots', 'proposee', 'imposee_sanitaire'], description: 'publier : effet sur les lots en cours (ADR-023 point 11).' } } },
   TransitionRecord: { type: 'object', required: ['id', 'version_id', 'action', 'from', 'to', 'actor_id', 'actor_roles', 'at', 'content_hash_before', 'content_hash_after'], additionalProperties: false, properties: {
     id: uuid, version_id: uuid, action: { enum: [...ACTIONS, 'creer', 'editer', 'importer'] }, from: { oneOf: [{ enum: STATUSES }, { type: 'null' }] }, to: { enum: STATUSES },
-    actor_id: uuid, actor_roles: { type: 'array', items: { type: 'string' }, description: 'Roles et attestation detenus a cet instant.' }, organisation_id: { oneOf: [uuid, { type: 'null' }] },
+    actor_id: uuid, actor_name: PERSON_NAME, actor_roles: { type: 'array', items: { type: 'string' }, description: 'Roles et attestation detenus a cet instant.' }, organisation_id: { oneOf: [uuid, { type: 'null' }] },
     at: instant, reason: { type: ['string', 'null'] }, content_hash_before: { oneOf: [hash, { type: 'null' }] }, content_hash_after: hash,
     diff: { type: ['array', 'null'], description: 'RFC 6902, 64 Kio au plus ; au-dela null (contenu retrouve par la version) (SEC-PARC-16).' } } },
   DiffView: { type: 'object', required: ['from', 'to', 'operations', 'summary'], additionalProperties: false, properties: {
@@ -335,6 +336,7 @@ const doc = {
     param_step: 'Pas du + / - d un parametre ajustable = champ `step` du parametre dans le document du parcours (schema parcours, entier >= 1, defaut 1) : integer -> unites ; money -> unite mineure de la devise (500 XAF = 500) ; decimal -> milliemes (0,1 = 100). Informatif : seules les bornes min/max font foi (ENGINES.md §9.4).',
     validator_without_consent: 'Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)',
   },
+  'x-person-names': { applies_to: ['ParcoursVersionView.author_name', 'TransitionRecord.actor_name'], content: 'Nom affiche seulement (users.display_name, 120 caracteres au plus) ; jamais telephone, e-mail ni autre contact (Q-WEB-PARC-10).', rule: 'Meme minimisation que validator_display (F6, revue MP04) : un appelant de Structure (admin_structure, expert_structure) ne recoit le nom d une personne HORS de sa Structure (equipe de plateforme, expert de plateforme) que si cette personne a donne son accord de diffusion (expert_attestations.display_consent ACTIVE) ; sinon null. Personne de la meme Structure : nom rendu. Appelant de plateforme (param_author, param_publisher, expert_elevage) : nom rendu. Compte supprime ou anonymise : null.', display_when_null: 'Le client affiche le role ou la qualite (actor_roles, « Equipe RecallFarm », « Valide par un veterinaire »), jamais l identifiant.' },
   'x-labels': { rule: 'Les reponses de lecture (catalogue, apport, ajustements de Structure) portent des libelles RESOLUS dans la langue de Accept-Language (repli fr) : parcours = i18n[title_key] du document resolu ; indicateur = i18n[kpi.code] du parcours, sinon i18n du pack qui definit l objet kpi ; parametre = i18n[param.label_key] du parcours ; sinon le code. Le client n a jamais a resoudre une cle.', contributors: 'Chaque valeur agregee porte le nombre de fermes distinctes qui la fournissent (contributors, on_time_contributors) ; sous 5, la valeur et son libelle sont nuls meme si la cellule (farms) atteint 5 : une mediane des seules fermes qui ont ajuste, ou un indicateur connu de 2 fermes, reveleraient la valeur d une ferme (cas F6 du modele de menace).',
     masked: 'Une cellule ou un agregat masque (moins de 5 fermes, suppression complementaire) ne porte AUCUN libelle ni valeur : seules ses dimensions fixes (periode, speculation, code du parcours ou du parametre) et masked: true (R-WEB02-04, SEC-PARC-31).' },
   'x-media': { proof_photo: { max_bytes: 307200, compression: 'sur le telephone, avant mise en file', upload: 'au retour du reseau, en arriere-plan, jamais bloquant pour la saisie', retention_days: 730, purge: 'apres 2 ans, la reference proof_ref reste, le media est supprime' } },

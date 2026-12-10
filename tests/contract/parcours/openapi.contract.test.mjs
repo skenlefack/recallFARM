@@ -318,3 +318,19 @@ test('Q-MP04-03 : publication org par son auteur admise (expert non editeur), gl
   assert.equal(M.org_propre.publier.admin_structure, 'autorise');
   assert.match(F['x-role-matrix'].publication_org, /Q-MP04-03/);
 });
+
+test('Q-WEB-PARC-10 : author_name et actor_name nullables, nom seul, minimisation F6', () => {
+  const C = F.components.schemas;
+  for (const [s, k] of [['ParcoursVersionView', 'author_name'], ['TransitionRecord', 'actor_name']]) {
+    assert.ok(C[s].properties[k], `${s}.${k}`);
+    assert.ok(!C[s].required.includes(k), `${s}.${k} facultatif`);
+    assert.ok(C[s].properties[k].oneOf.some((x) => x.type === 'null'), `${s}.${k} nullable`);
+    assert.equal(C[s].properties[k].oneOf.find((x) => x.type === 'string').maxLength, 120);
+    for (const bad of ['phone', 'email', 'author_phone', 'actor_email', 'contact']) assert.ok(!C[s].properties[bad], `${s} sans ${bad}`);
+  }
+  const R = F['x-person-names'];
+  assert.deepEqual(R.applies_to, ['ParcoursVersionView.author_name', 'TransitionRecord.actor_name']);
+  assert.match(R.rule, /display_consent/);
+  assert.match(R.rule, /admin_structure/);
+  assert.match(R.content, /jamais telephone, e-mail/);
+});
