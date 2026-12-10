@@ -4819,7 +4819,7 @@
   "/v1/organisations/{orgId}/parcours-impact": {
    "get": {
     "operationId": "Impact_org",
-    "summary": "Apport agrege pour la Structure (k >= 5 fermes consentantes)",
+    "summary": "Apport agrege pour la Structure (k >= 5 proprietaires consentants)",
     "security": [
      {
       "bearer": []
@@ -4860,7 +4860,8 @@
     ],
     "x-scope": "membre actif de l organisation ; consentement partage_organisation lu a chaque calcul (SEC-PARC-32)",
     "x-rules": [
-     "periodes et filtres fixes (trimestre, semestre, speculation) ; aucune ligne par ferme ; suppression complementaire"
+     "periodes et filtres fixes (trimestre, semestre, speculation) ; aucune ligne par ferme ; suppression complementaire",
+     "k sur proprietaires distincts ; fermes sans partage_organisation et refus de mesure (me-analytics-opt-out) exclus ; aucune somme absolue, taux au pas de 500 bp et medianes robustes (x-impact.org_no_sums)"
     ],
     "responses": {
      "200": {
@@ -5636,6 +5637,18 @@
        }
       ]
      },
+     "author_name": {
+      "oneOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Nom affiche seulement, jamais de contact ; null sans accord de diffusion pour un appelant de Structure (x-person-names, Q-WEB-PARC-10)."
+     },
      "editors": {
       "type": "array",
       "items": {
@@ -6009,6 +6022,18 @@
      "actor_id": {
       "type": "string",
       "format": "uuid"
+     },
+     "actor_name": {
+      "oneOf": [
+       {
+        "type": "string",
+        "maxLength": 120
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Nom affiche seulement, jamais de contact ; null sans accord de diffusion pour un appelant de Structure (x-person-names, Q-WEB-PARC-10)."
      },
      "actor_roles": {
       "type": "array",
@@ -8254,7 +8279,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "Agregats de Structure : nombre de fermes distinctes qui ont fourni CETTE valeur (F6) ; sous 5, valeurs et libelle nuls. Absent pour la vue d une ferme."
+      "description": "Agregats de Structure : nombre de PROPRIETAIRES distincts qui ont fourni CETTE valeur (F6, x-impact.org_k) ; sous 5, valeurs et libelle nuls. Absent pour la vue d une ferme."
      },
      "kind": {
       "enum": [
@@ -8500,8 +8525,9 @@
      "period",
      "speculation",
      "parcours",
+     "observance_class",
      "masked",
-     "farms"
+     "contributors"
     ],
     "additionalProperties": false,
     "properties": {
@@ -8533,13 +8559,13 @@
        "moyenne",
        "forte"
       ],
-      "description": "Classe de taux dans les delais (lien observance / resultats, P-10)."
+      "description": "Classe de taux dans les delais (P-10). Les 3 classes sont TOUJOURS rendues pour chaque (period, speculation, parcours), masquees au besoin : l absence d une classe revelerait un effectif (DI-PARC-02, x-impact.org_classes)."
      },
      "masked": {
       "type": "boolean",
-      "description": "Moins de 5 fermes consentantes distinctes, ou suppression complementaire (SEC-PARC-31) ; aucune valeur alors."
+      "description": "Moins de 5 proprietaires distincts consentants, ou suppression complementaire (SEC-PARC-31) ; aucune valeur alors."
      },
-     "farms": {
+     "contributors": {
       "oneOf": [
        {
         "type": "integer",
@@ -8548,7 +8574,8 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "description": "Nombre de PROPRIETAIRES distincts (pas de fermes) consentants et sans refus de mesure dans la cellule ; null si masquee. Jamais une somme de lots, de taches ou de sujets."
      },
      "indicators": {
       "oneOf": [
@@ -8561,13 +8588,22 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "description": "Valeurs = medianes robustes (x-impact.org_median), chacune avec ses contributors >= 5."
      },
      "on_time_bp": {
-      "type": [
-       "integer",
-       "null"
-      ]
+      "oneOf": [
+       {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "multipleOf": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Taux dans les delais, arrondi au pas de 500 bp (x-impact.org_rate)."
      },
      "on_time_contributors": {
       "type": [
@@ -8575,7 +8611,7 @@
        "null"
       ],
       "minimum": 0,
-      "description": "Fermes distinctes qui ont des occurrences closes comptees dans on_time_bp (F6) ; sous 5, on_time_bp nul."
+      "description": "Proprietaires distincts dont des occurrences closes entrent dans on_time_bp (F6) ; sous 5, on_time_bp nul."
      }
     },
     "allOf": [
@@ -8597,7 +8633,7 @@
         "parcours_label"
        ],
        "properties": {
-        "farms": {
+        "contributors": {
          "type": "null"
         },
         "indicators": {
@@ -8606,10 +8642,12 @@
         "on_time_bp": {
          "type": "null"
         },
-        "parcours_label": {
+        "on_time_contributors": {
          "type": "null"
         },
-        "observance_class": false
+        "parcours_label": {
+         "type": "null"
+        }
        }
       },
       "else": {
@@ -8618,7 +8656,7 @@
         "on_time_bp"
        ],
        "properties": {
-        "farms": {
+        "contributors": {
          "type": "integer",
          "minimum": 5
         }
@@ -8646,7 +8684,7 @@
       }
      }
     ],
-    "description": "Point 14 : masquee -> aucune valeur (farms, indicators, on_time_bp nuls) ; publiee -> au moins 5 fermes."
+    "description": "Point 14 et revue DI-PARC-02 : masquee -> aucune valeur ; publiee -> au moins 5 proprietaires ; aucune somme absolue (total, by_status, critical_missed, grave, adjusted), seulement des taux arrondis et des medianes robustes."
    },
    "OrgImpactView": {
     "type": "object",
@@ -8701,25 +8739,17 @@
        "type": "object",
        "required": [
         "param",
-        "farms",
         "masked",
+        "share_contributors",
+        "share_adjusted_bp",
         "contributors",
-        "median",
-        "share_adjusted_bp"
+        "median"
        ],
        "additionalProperties": false,
        "properties": {
         "param": {
          "type": "string",
          "pattern": "^[a-z0-9_]{1,50}$"
-        },
-        "contributors": {
-         "type": [
-          "integer",
-          "null"
-         ],
-         "minimum": 0,
-         "description": "Fermes distinctes qui ont AJUSTE ce parametre (base de la mediane, F6) ; sous 5, mediane nulle."
         },
         "param_label": {
          "type": [
@@ -8729,7 +8759,10 @@
          "maxLength": 200,
          "description": "Libelle resolu (x-labels) ; null si masque."
         },
-        "farms": {
+        "masked": {
+         "type": "boolean"
+        },
+        "share_contributors": {
          "oneOf": [
           {
            "type": "integer",
@@ -8738,10 +8771,30 @@
           {
            "type": "null"
           }
-         ]
+         ],
+         "description": "Proprietaires distincts inscrits a ce parcours sur la periode (base du taux) ; null si masque."
         },
-        "masked": {
-         "type": "boolean"
+        "share_adjusted_bp": {
+         "oneOf": [
+          {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 10000,
+           "multipleOf": 500
+          },
+          {
+           "type": "null"
+          }
+         ],
+         "description": "Part des proprietaires qui ont ajuste ce parametre, arrondie au pas de 500 bp (x-impact.org_rate)."
+        },
+        "contributors": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "minimum": 0,
+         "description": "Proprietaires distincts qui ont AJUSTE ce parametre (base de la mediane, F6) ; sous 5, mediane nulle."
         },
         "median": {
          "oneOf": [
@@ -8755,13 +8808,7 @@
            "type": "null"
           }
          ],
-         "description": "Mediane des valeurs ajustees ; Money pour un parametre money (point 15)."
-        },
-        "share_adjusted_bp": {
-         "type": [
-          "integer",
-          "null"
-         ]
+         "description": "Mediane robuste des valeurs ajustees (x-impact.org_median) ; Money pour un parametre money (point 15)."
         }
        },
        "allOf": [
@@ -8778,7 +8825,7 @@
          },
          "then": {
           "properties": {
-           "farms": {
+           "share_contributors": {
             "type": "null"
            },
            "median": {
@@ -8789,12 +8836,15 @@
            },
            "param_label": {
             "type": "null"
+           },
+           "contributors": {
+            "type": "null"
            }
           }
          },
          "else": {
           "properties": {
-           "farms": {
+           "share_contributors": {
             "type": "integer",
             "minimum": 5
            }
@@ -9396,7 +9446,12 @@
  },
  "x-impact": {
   "farm_now": "FarmImpactView.now (Q-PARC-BE01-02) = moyenne, sur les inscriptions closes des 12 derniers mois de la speculation, des `kpi_finals` de chaque indicateur (null exclus ; aucune : now null, evolution inconnu). before = champ du formulaire farm_baseline relie par `kpi` (ou `baseline`). target = targetOn au dernier jour du parcours. margin_per_subject.now = marge realisee par sujet (x-baseline.margin).",
-  "org": "DI-PARC-02 calcule les instantanes de Structure a partir des MEMES kpi_finals et marges realisees, par ferme consentante, puis agrege (contributors, k >= 5)."
+  "org": "DI-PARC-02 calcule les instantanes de Structure a partir des MEMES kpi_finals et marges realisees, par ferme consentante, puis agrege (contributors, k >= 5). (revue de securite DI-PARC-02, re-identification par soustraction entre nuits)",
+  "org_k": "k est compte sur des PROPRIETAIRES distincts (users, pas fermes ni lots) : une personne qui a 3 fermes compte 1. Sont exclus de TOUT agregat : les fermes sans partage_organisation en vigueur au calcul et les fermes dont le proprietaire a refuse la mesure (me-analytics-opt-out, SEC-PARC-33).",
+  "org_no_sums": "Aucune vue de Structure ne rend de somme ou de compte absolu d objets (total, by_status, critical_missed, grave, adjusted, nombre de lots, de taches, de sujets) ; ExecutionReport n est servi qu a la ferme et a ses agents ou veterinaire. Seuls sont rendus des taux en points de base arrondis au pas de 500 et des medianes robustes, chacun avec son nombre de contributeurs (proprietaires distincts) >= 5, et le nombre de proprietaires de la cellule >= 5.",
+  "org_rate": "Taux = 10000 * numerateur / denominateur, arrondi au multiple de 500 le plus proche (a egale distance : vers le haut) ; publie seulement si numerateur et denominateur proviennent d au moins 5 proprietaires distincts.",
+  "org_median": "Mediane robuste = moyenne des 3 valeurs centrales : valeurs (une par proprietaire : moyenne de ses fermes, n >= 5) triees par ordre croissant, indices 0-bases i0 = floor((n - 3) / 2), i0 + 1, i0 + 2 ; moyenne arrondie a l entier le plus proche (a egale distance : loin de zero) pour un montant mineur, a 1 decimale pour un nombre. Exemples : [1,2,3,4,100] -> 3 ; [1,2,3,4,5,6] -> 3 ; montants [100,200,250,300,10000] mineurs -> 250.",
+  "org_classes": "OrgImpactCell : les 3 classes d observance (faible, moyenne, forte) sont toujours rendues pour chaque (period, speculation, parcours), masquees si elles ont moins de 5 proprietaires ; une suppression complementaire masque une 2e classe quand une seule est masquee et qu une cellule englobante (parcours null) publie ses contributeurs, ce qui permettrait de la deduire."
  },
  "x-signature": {
   "envelope": "SignedParcoursEnvelope",
@@ -9536,9 +9591,18 @@
   "param_step": "Pas du + / - d un parametre ajustable = champ `step` du parametre dans le document du parcours (schema parcours, entier >= 1, defaut 1) : integer -> unites ; money -> unite mineure de la devise (500 XAF = 500) ; decimal -> milliemes (0,1 = 100). Informatif : seules les bornes min/max font foi (ENGINES.md §9.4).",
   "validator_without_consent": "Valide par un veterinaire | Valide par un zootechnicien (qualite seule quand validator_display est null)"
  },
+ "x-person-names": {
+  "applies_to": [
+   "ParcoursVersionView.author_name",
+   "TransitionRecord.actor_name"
+  ],
+  "content": "Nom affiche seulement (users.display_name, 120 caracteres au plus) ; jamais telephone, e-mail ni autre contact (Q-WEB-PARC-10).",
+  "rule": "Meme minimisation que validator_display (F6, revue MP04) : un appelant de Structure (admin_structure, expert_structure) ne recoit le nom d une personne HORS de sa Structure (equipe de plateforme, expert de plateforme) que si cette personne a donne son accord de diffusion (expert_attestations.display_consent ACTIVE) ; sinon null. Personne de la meme Structure : nom rendu. Appelant de plateforme (param_author, param_publisher, expert_elevage) : nom rendu. Compte supprime ou anonymise : null.",
+  "display_when_null": "Le client affiche le role ou la qualite (actor_roles, « Equipe RecallFarm », « Valide par un veterinaire »), jamais l identifiant."
+ },
  "x-labels": {
   "rule": "Les reponses de lecture (catalogue, apport, ajustements de Structure) portent des libelles RESOLUS dans la langue de Accept-Language (repli fr) : parcours = i18n[title_key] du document resolu ; indicateur = i18n[kpi.code] du parcours, sinon i18n du pack qui definit l objet kpi ; parametre = i18n[param.label_key] du parcours ; sinon le code. Le client n a jamais a resoudre une cle.",
-  "contributors": "Chaque valeur agregee porte le nombre de fermes distinctes qui la fournissent (contributors, on_time_contributors) ; sous 5, la valeur et son libelle sont nuls meme si la cellule (farms) atteint 5 : une mediane des seules fermes qui ont ajuste, ou un indicateur connu de 2 fermes, reveleraient la valeur d une ferme (cas F6 du modele de menace).",
+  "contributors": "Chaque valeur agregee porte le nombre de PROPRIETAIRES distincts (x-impact.org_k : une personne a plusieurs fermes compte 1 ; refus de mesure et fermes sans partage exclus) qui la fournissent (contributors, on_time_contributors, share_contributors) ; sous 5, la valeur et son libelle sont nuls meme si la cellule (contributors) atteint 5 : une mediane des seules fermes qui ont ajuste, ou un indicateur connu de 2 fermes, reveleraient la valeur d une ferme (cas F6 du modele de menace).",
   "masked": "Une cellule ou un agregat masque (moins de 5 fermes, suppression complementaire) ne porte AUCUN libelle ni valeur : seules ses dimensions fixes (periode, speculation, code du parcours ou du parametre) et masked: true (R-WEB02-04, SEC-PARC-31)."
  },
  "x-media": {

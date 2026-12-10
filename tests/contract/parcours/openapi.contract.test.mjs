@@ -112,7 +112,7 @@ test('coherence avec le moteur et la politique : statuts de tache, motifs, types
   assert.deepEqual(C.AdjustmentDto.properties.type.enum, ['param', 'start_date', 'task_window', 'task_add', 'task_remove', 'reminder_off', 'reminder_on', 'milestone', 'revert']);
   assert.deepEqual(Object.keys(C.ExecutionReport.properties.by_status.properties), C.TaskOccurrence.properties.status.enum);
   assert.equal(C.OrgImpactView.properties.k_min.const, 5);
-  assert.equal(C.OrgImpactCell.properties.farms.oneOf[0].minimum, 5, 'aucune cellule publiee sous 5 fermes');
+  assert.equal(C.OrgImpactCell.properties.contributors.oneOf[0].minimum, 5, 'aucune cellule publiee sous 5 proprietaires');
 });
 
 test('synchro : ordre de dependance, champs derives ignores, index sur farm_id + sync_version', () => {
@@ -150,19 +150,19 @@ test('charges utiles : valides et invalides contre les schemas du fragment', () 
   assert.deepEqual(V.errors({ id: uuid, speculation: 'volaille', attributes: { mortalite_pct: 8, marge_par_sujet: { amount_minor: 250, currency: 'XAF' } }, period_months: 12, client_rev: 0 }, S('BaselineDto')), []);
   assert.ok(V.errors({ id: uuid, speculation: 'volaille', attributes: { notes: 'texte libre' }, period_months: 12, client_rev: 0 }, S('BaselineDto')).length > 0, 'aucun texte libre (SEC-PARC-30)');
   assert.ok(V.errors({ amount_minor: 2.5, currency: 'XAF' }, S('Money')).length > 0, 'montant flottant');
-  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, ...c }] });
-  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
-  assert.ok(V.errors(cell({ masked: false, farms: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
+  const cell = (c) => ({ organisation_id: uuid, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: null, observance_class: 'moyenne', ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: false, contributors: 4, indicators: [], on_time_bp: null }), S('OrgImpactView')).length > 0, 'cellule de 4 fermes refusee');
   // Point 14 (revue v2) : une cellule masquee ne porte aucune valeur ; une cellule publiee porte au moins 5 fermes.
-  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
-  assert.ok(V.errors(cell({ masked: false, farms: null, indicators: [], on_time_bp: 8123 }), S('OrgImpactView')).length > 0, 'publiee sans nombre de fermes refusee');
-  assert.deepEqual(V.errors(cell({ masked: false, farms: 7, indicators: [{ kpi: 'marge', kind: 'montant', direction: 'min', before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' }, evolution: 'amelioration' }], on_time_bp: 8123 }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: true, contributors: null, indicators: [], on_time_bp: 8000 }), S('OrgImpactView')).length > 0, 'masquee avec valeurs refusee');
+  assert.ok(V.errors(cell({ masked: false, contributors: null, indicators: [], on_time_bp: 8000 }), S('OrgImpactView')).length > 0, 'publiee sans nombre de fermes refusee');
+  assert.deepEqual(V.errors(cell({ masked: false, contributors: 7, indicators: [{ kpi: 'marge', kind: 'montant', direction: 'min', before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' }, evolution: 'amelioration' }], on_time_bp: 8000 }), S('OrgImpactView')), []);
   // Point 15 : un montant n'est jamais un nombre nu.
   assert.ok(V.errors({ kpi: 'marge', kind: 'montant', direction: 'min', before: 200, now: 260, evolution: 'amelioration' }, S('ImpactIndicator')).length > 0, 'montant en nombre nu refuse');
   const agg = (a) => ({ organisation_id: uuid, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
-  assert.deepEqual(V.errors(agg({ farms: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
-  assert.ok(V.errors(agg({ farms: null, masked: true, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
-  assert.ok(V.errors(agg({ farms: 3, masked: false, median: 1, share_adjusted_bp: 1 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
+  assert.deepEqual(V.errors(agg({ share_contributors: 6, masked: false, contributors: 6, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ share_contributors: null, masked: true, contributors: null, median: { amount_minor: 350, currency: 'XAF' }, share_adjusted_bp: null }), S('OrgAdjustmentsView')).length > 0, 'mediane masquee refusee');
+  assert.ok(V.errors(agg({ share_contributors: 3, masked: false, contributors: 3, median: null, share_adjusted_bp: 500 }), S('OrgAdjustmentsView')).length > 0, 'agregat de 3 fermes refuse');
 });
 
 test('D-17 P-13 : difficulte, marge indicative aux prix moyens du pays, libelles ferme, validateur sans accord, photo, situation de depart volaille', () => {
@@ -227,13 +227,14 @@ test('R-WEB02-03 : recherche de compte reservee a platform_admin, reponse minima
 
 test('R-WEB02-04 : libelles resolus dans les reponses, aucun libelle sur une cellule masquee', () => {
   assert.match(F['x-labels'].masked, /AUCUN libelle/);
-  const cell = (c) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'poulet_chair_45j', ...c }] });
-  assert.deepEqual(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
-  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: 'Poulet de chair' }), S('OrgImpactView')).length > 0, 'libelle sur cellule masquee refuse');
-  assert.ok(V.errors(cell({ masked: true, farms: null, indicators: null, on_time_bp: null, parcours_label: null, observance_class: 'forte' }), S('OrgImpactView')).length > 0, 'classe d observance sur cellule masquee refusee');
-  assert.deepEqual(V.errors(cell({ masked: false, farms: 6, indicators: [{ kpi: 'mortalite', label: 'Mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration' }], on_time_bp: 7000, parcours_label: 'Poulet de chair en 45 jours' }), S('OrgImpactView')), []);
+  const cell = (c) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'poulet_chair_45j', observance_class: 'forte', ...c }] });
+  assert.deepEqual(V.errors(cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: 'Poulet de chair' }), S('OrgImpactView')).length > 0, 'libelle sur cellule masquee refuse');
+  const noClass = cell({ masked: true, contributors: null, indicators: null, on_time_bp: null, parcours_label: null }); delete noClass.cells[0].observance_class;
+  assert.ok(V.errors(noClass, S('OrgImpactView')).length > 0, 'classe d observance toujours presente, meme masquee (DI-PARC-02)');
+  assert.deepEqual(V.errors(cell({ masked: false, contributors: 6, indicators: [{ kpi: 'mortalite', label: 'Mortalite', kind: 'nombre', direction: 'max', before: 8, now: 5, evolution: 'amelioration' }], on_time_bp: 7000, parcours_label: 'Poulet de chair en 45 jours' }), S('OrgImpactView')), []);
   const agg = (a) => ({ organisation_id: '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab', k_min: 5, aggregate: [{ param: 'prix_aliment_kg', ...a }], by_farm: [] });
-  assert.ok(V.errors(agg({ farms: null, masked: true, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
+  assert.ok(V.errors(agg({ share_contributors: null, masked: true, contributors: null, median: null, share_adjusted_bp: null, param_label: 'Prix de l aliment' }), S('OrgAdjustmentsView')).length > 0, 'libelle de parametre masque refuse');
 });
 
 test('surcharge org : document stocke = surcharge seule, resolution calculee a la lecture', () => {
@@ -258,12 +259,12 @@ test('C10 : messages et quotas de la Structure exposes et plafonnes (P-12), adap
 
 test('F6 : contributeurs de chaque valeur agregee, valeur masquee sous 5 meme si la cellule atteint 5 fermes', () => {
   const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
-  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', farms: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 300, ...a }], by_farm: [] });
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', share_contributors: 31, masked: false, param_label: 'Prix de l aliment', share_adjusted_bp: 500, ...a }], by_farm: [] });
   assert.ok(V.errors(agg({ contributors: 1, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')).length > 0, 'mediane d une seule ferme refusee');
   assert.deepEqual(V.errors(agg({ contributors: 1, median: null }), S('OrgAdjustmentsView')), []);
   assert.deepEqual(V.errors(agg({ contributors: 6, median: { amount_minor: 350, currency: 'XAF' } }), S('OrgAdjustmentsView')), []);
   assert.ok(V.errors(agg({ median: null }), S('OrgAdjustmentsView')).length > 0, 'contributors obligatoire');
-  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', masked: false, farms: 12, on_time_bp: 7000, ...c }] });
+  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', observance_class: 'faible', masked: false, contributors: 12, on_time_bp: 7000, ...c }] });
   const ind = (i) => ({ kpi: 'marge', kind: 'montant', direction: 'min', evolution: 'amelioration', ...i });
   assert.ok(V.errors(cell({ indicators: [ind({ contributors: 2, before: { amount_minor: 200, currency: 'XAF' }, now: { amount_minor: 260, currency: 'XAF' } })] }), S('OrgImpactView')).length > 0, 'marge connue de 2 fermes refusee');
   assert.deepEqual(V.errors(cell({ indicators: [ind({ contributors: 2, before: null, now: null, label: null, evolution: 'inconnu' })] }), S('OrgImpactView')), []);
@@ -317,4 +318,70 @@ test('Q-MP04-03 : publication org par son auteur admise (expert non editeur), gl
   assert.equal(M.global.publier.param_publisher, 'autorise_si_non_editeur');
   assert.equal(M.org_propre.publier.admin_structure, 'autorise');
   assert.match(F['x-role-matrix'].publication_org, /Q-MP04-03/);
+});
+
+test('Q-WEB-PARC-10 : author_name et actor_name nullables, nom seul, minimisation F6', () => {
+  const C = F.components.schemas;
+  for (const [s, k] of [['ParcoursVersionView', 'author_name'], ['TransitionRecord', 'actor_name']]) {
+    assert.ok(C[s].properties[k], `${s}.${k}`);
+    assert.ok(!C[s].required.includes(k), `${s}.${k} facultatif`);
+    assert.ok(C[s].properties[k].oneOf.some((x) => x.type === 'null'), `${s}.${k} nullable`);
+    assert.equal(C[s].properties[k].oneOf.find((x) => x.type === 'string').maxLength, 120);
+    for (const bad of ['phone', 'email', 'author_phone', 'actor_email', 'contact']) assert.ok(!C[s].properties[bad], `${s} sans ${bad}`);
+  }
+  const R = F['x-person-names'];
+  assert.deepEqual(R.applies_to, ['ParcoursVersionView.author_name', 'TransitionRecord.actor_name']);
+  assert.match(R.rule, /display_consent/);
+  assert.match(R.rule, /admin_structure/);
+  assert.match(R.content, /jamais telephone, e-mail/);
+});
+
+test('revue DI-PARC-02 : aucune somme absolue dans les vues de Structure ; taux au pas de 500 bp ; mediane robuste ; k sur proprietaires ; refus de mesure exclu', () => {
+  const C = F.components.schemas;
+  const FORBIDDEN = ['total', 'by_status', 'critical_missed', 'grave', 'adjusted', 'farms', 'reminders_off_total'];
+  const walk = (node, path, seen = new Set()) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (node.$ref) {
+      assert.notEqual(node.$ref, '#/components/schemas/ExecutionReport', `${path} : ExecutionReport interdit dans une vue de Structure`);
+      return walk(C[node.$ref.split('/').pop()], node.$ref, seen);
+    }
+    for (const k of Object.keys(node.properties || {})) assert.ok(!FORBIDDEN.includes(k), `${path}.${k} : somme absolue interdite`);
+    for (const v of Object.values(node)) if (v && typeof v === 'object') walk(v, path, seen);
+  };
+  walk(C.OrgImpactView, 'OrgImpactView');
+  walk(C.OrgAdjustmentsView.properties.aggregate, 'OrgAdjustmentsView.aggregate');
+  const org = '3f1c1e2a-1b2c-4d3e-8f90-1234567890ab';
+  const cell = (c) => ({ organisation_id: org, k_min: 5, generated_at: '2026-12-10T00:00:00Z', cells: [{ period: '2026-Q4', speculation: 'volaille', parcours: 'p', parcours_label: 'P', observance_class: 'forte', masked: false, contributors: 9, indicators: [], ...c }] });
+  assert.deepEqual(V.errors(cell({ on_time_bp: 8500, on_time_contributors: 9 }), S('OrgImpactView')), []);
+  assert.ok(V.errors(cell({ on_time_bp: 8123, on_time_contributors: 9 }), S('OrgImpactView')).length > 0, 'taux non arrondi a 500 bp refuse');
+  assert.ok(V.errors(cell({ on_time_bp: 8500, total: 40 }), S('OrgImpactView')).length > 0, 'somme absolue refusee');
+  const agg = (a) => ({ organisation_id: org, k_min: 5, aggregate: [{ param: 'prix_aliment_kg', masked: false, share_contributors: 12, contributors: 6, median: 350, ...a }], by_farm: [] });
+  assert.ok(V.errors(agg({ share_adjusted_bp: 5100 }), S('OrgAdjustmentsView')).length > 0, 'part non arrondie refusee');
+  assert.deepEqual(V.errors(agg({ share_adjusted_bp: 5000 }), S('OrgAdjustmentsView')), []);
+  assert.ok(V.errors(agg({ share_adjusted_bp: 5000, share_contributors: 4 }), S('OrgAdjustmentsView')).length > 0, 'base du taux sous 5 proprietaires refusee');
+  assert.deepEqual(C.OrgImpactCell.properties.observance_class.enum, ['faible', 'moyenne', 'forte']);
+  assert.ok(C.OrgImpactCell.required.includes('observance_class'), '3 classes toujours presentes');
+  const X = F['x-impact'];
+  assert.match(X.org_k, /PROPRIETAIRES distincts/);
+  assert.match(X.org_k, /me-analytics-opt-out/);
+  assert.match(X.org_no_sums, /ExecutionReport/);
+  assert.match(X.org_classes, /toujours rendues/);
+  assert.match(F['x-labels'].contributors, /PROPRIETAIRES distincts/);
+  // Mediane robuste (x-impact.org_median) : moyenne des 3 valeurs centrales, exemples du contrat.
+  const robust = (vals, money) => {
+    const v = [...vals].sort((x, y) => x - y);
+    const i0 = Math.floor((v.length - 3) / 2);
+    const m = (v[i0] + v[i0 + 1] + v[i0 + 2]) / 3;
+    return money ? Math.sign(m) * Math.round(Math.abs(m)) : Math.round(m * 10) / 10;
+  };
+  assert.equal(robust([1, 2, 3, 4, 100]), 3);
+  assert.equal(robust([1, 2, 3, 4, 5, 6]), 3);
+  assert.equal(robust([100, 200, 250, 300, 10000], true), 250);
+  assert.match(X.org_median, /\[1,2,3,4,100\] -> 3 ; \[1,2,3,4,5,6\] -> 3 ; montants \[100,200,250,300,10000\] mineurs -> 250/);
+  const rate = (num, den) => Math.floor((10000 * num / den + 250) / 500) * 500;
+  assert.equal(rate(7, 9), 8000);
+  assert.equal(rate(3, 8), 4000);
+  assert.match(X.org_rate, /multiple de 500/);
+  assert.match(F.paths['/v1/organisations/{orgId}/parcours-impact'].get['x-rules'].join(' '), /me-analytics-opt-out/);
 });
