@@ -49,7 +49,7 @@ const schemas = {
     suspended: { type: 'boolean' }, base_incompatible: { type: 'boolean' }, updated_at: instant } },
   ParcoursVersionView: { type: 'object', required: ['id', 'parcours_id', 'version', 'status', 'content', 'content_hash', 'author_id', 'editors', 'markers', 'created_at'], additionalProperties: false, properties: {
     id: uuid, parcours_id: uuid, version: semver, status: { enum: STATUSES }, suspended: { type: 'boolean' },
-    content: ref('ParcoursDocument'), content_hash: hash, author_id: { oneOf: [uuid, { type: 'null' }] }, editors: { type: 'array', items: uuid, description: 'Toute personne ayant ecrit cette version (import compris, SEC-PARC-10).' },
+    content: ref('ParcoursDocument'), content_hash: hash, author_id: { oneOf: [uuid, { type: 'null' }] }, author_name: PERSON_NAME, editors: { type: 'array', items: uuid, description: 'Toute personne ayant ecrit cette version (import compris, SEC-PARC-10).' },
     markers: { type: 'integer', minimum: 0, description: 'COMPTE des marques a_valider restantes (affichage de la liste : `marked`).' },
     marked: { type: 'array', items: ref('MarkerRef'), description: 'Marques a_valider restantes, dans l ordre du document.' },
     attestation: { oneOf: [ref('Attestation'), { type: 'null' }] }, stamp: { type: 'string', description: 'global:<code>@<v>[+org:<code>@<v>]' },
@@ -76,7 +76,7 @@ const schemas = {
     upgrade: { enum: ['nouveaux_lots', 'proposee', 'imposee_sanitaire'], description: 'publier : effet sur les lots en cours (ADR-023 point 11).' } } },
   TransitionRecord: { type: 'object', required: ['id', 'version_id', 'action', 'from', 'to', 'actor_id', 'actor_roles', 'at', 'content_hash_before', 'content_hash_after'], additionalProperties: false, properties: {
     id: uuid, version_id: uuid, action: { enum: [...ACTIONS, 'creer', 'editer', 'importer'] }, from: { oneOf: [{ enum: STATUSES }, { type: 'null' }] }, to: { enum: STATUSES },
-    actor_id: uuid, actor_roles: { type: 'array', items: { type: 'string' }, description: 'Roles et attestation detenus a cet instant.' }, organisation_id: { oneOf: [uuid, { type: 'null' }] },
+    actor_id: uuid, actor_name: PERSON_NAME, actor_roles: { type: 'array', items: { type: 'string' }, description: 'Roles et attestation detenus a cet instant.' }, organisation_id: { oneOf: [uuid, { type: 'null' }] },
     at: instant, reason: { type: ['string', 'null'] }, content_hash_before: { oneOf: [hash, { type: 'null' }] }, content_hash_after: hash,
     diff: { type: ['array', 'null'], description: 'RFC 6902, 64 Kio au plus ; au-dela null (contenu retrouve par la version) (SEC-PARC-16).' } } },
   DiffView: { type: 'object', required: ['from', 'to', 'operations', 'summary'], additionalProperties: false, properties: {
