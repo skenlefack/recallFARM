@@ -203,7 +203,7 @@ describe('parcours.json (shared vectors, TS)', () => {
       expect(P.startFromTarget(docOf(c.doc, c.patch), c.target)).toEqual(c.expected);
     });
     it.each(named('health'))('health: %s', (n, c) => {
-      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps);
+      const r: Json = P.healthProtocol(docOf(c.doc, c.patch), c.diseases, c.closed_steps, c.values);
       subset(r, { ok: c.expected.ok, ignored: c.expected.ignored }, n);
       subset(r.protocol, c.expected.protocol, `${n} protocole`);
     });

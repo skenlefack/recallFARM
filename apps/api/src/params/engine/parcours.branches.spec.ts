@@ -1449,3 +1449,13 @@ describe('parcours engine: D-17 P-14 (start date movable until the first realisa
     expect(P.previewStartDate(mini(), { ...XAF, start_day: 50 }, [], { date: '2026-03-02', at: '2026-03-01T07:00:00Z' })).toEqual({ ok: false, error: 'invalid_start_day' });
   });
 });
+
+describe('parcours engine: day_param_offset (tasks and health steps)', () => {
+  it('a health step following a parameter, without adjusted values: default of the parameter + offset', () => {
+    const doc = mini({ health_steps: [{ code: 's1', disease: 'd1', day_param: 'p_day', day_param_offset: -1 }] });
+    expect(P.parcoursErrors(doc)).toEqual([]);
+    expect(P.healthProtocol(doc, null)).toMatchObject({ ok: true, protocol: { steps: [{ code: 's1', offset_days: 6 }] } });
+    expect(P.healthProtocol(doc, null, null, { p_day: 9 })).toMatchObject({ protocol: { steps: [{ offset_days: 8 }] } });
+    expect(P.healthProtocol(doc, null, null, { p_day: 99 })).toMatchObject({ protocol: { steps: [{ offset_days: 6 }] } });
+  });
+});

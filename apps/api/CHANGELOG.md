@@ -27,6 +27,10 @@
   aux occurrences dont la fenetre effective n'etait pas close ; les occurrences closes gardent echeance et fenetre
   (`start_frozen`). Nouveau `previewStartDate` (occurrences qui se fermeraient) ; `healthProtocol(doc, diseases,
   closed_steps)` ecarte les etapes closes (`close`).
+### Modifie (`day_param_offset`, main 7c0a03f0)
+- Jour d'une tache ou d'une etape sanitaire = valeur d'un parametre ajustable + `day_param_offset` (une etape porte soit
+  `offset_days`, soit `day_param` + ecart) ; codes `step_day_param_invalid` et `task_day_param_invalid` etendu ; la
+  surcharge ne modifie pas l'ecart d'un element protege ; `healthProtocol(doc, diseases, closed_steps, values)`.
 
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
