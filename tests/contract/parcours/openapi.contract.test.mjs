@@ -18,13 +18,13 @@ const OPS = Object.entries(F.paths).flatMap(([path, item]) => Object.entries(ite
 const label = (o) => `${o.method.toUpperCase()} ${o.path}`;
 const D17 = ['brouillon', 'en_revision', 'valide', 'publie', 'archive'];
 
-test('structure : OpenAPI 3.1, version 0.2.0, 34 operations, operationId uniques', () => {
+test('structure : OpenAPI 3.1, version 0.2.0, 35 operations, operationId uniques', () => {
   assert.match(F.openapi, /^3\.1\./);
   assert.equal(F.info.version, '0.2.0');
   const ids = OPS.map((o) => o.op.operationId);
   assert.ok(ids.every(Boolean));
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(OPS.length, 34);
+  assert.equal(OPS.length, 35);
 });
 
 test('structure : tout $ref se resout (fichier du schema parcours compris), mots-cles connus', () => {
@@ -199,4 +199,13 @@ test('R-WEB02-01 : attestation lisible (noms) sans justificatif', () => {
   for (const k of ['user_name', 'verified_by_name', 'organisation_name']) assert.ok(v[k], k);
   assert.equal(v.credential_ref, undefined);
   assert.equal(F.components.schemas.ExpertAttestationView.additionalProperties, false);
+});
+
+test('R-WEB02-02 : effets d un retrait d attestation, en previsualisation et dans la reponse', () => {
+  const prev = F.paths['/v1/admin/expert-attestations/{attestationId}/revoke-preview'].get;
+  assert.deepEqual(prev['x-roles'], ['platform_admin']);
+  assert.equal(prev.responses['200'].content['application/json'].schema.$ref, '#/components/schemas/RevokeEffects');
+  const rev = F.paths['/v1/admin/expert-attestations/{attestationId}/revoke'].post.responses['200'].content['application/json'].schema;
+  assert.deepEqual(rev.required, ['attestation', 'effects']);
+  assert.deepEqual(V.errors({ fraud: false, versions_suspended: 0, enrollments_affected: 0, farms_affected: 0, versions: [] }, S('RevokeEffects')), []);
 });

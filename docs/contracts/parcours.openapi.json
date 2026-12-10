@@ -1965,7 +1965,138 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/ExpertAttestationView"
+         "type": "object",
+         "required": [
+          "attestation",
+          "effects"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "attestation": {
+           "$ref": "#/components/schemas/ExpertAttestationView"
+          },
+          "effects": {
+           "$ref": "#/components/schemas/RevokeEffects"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Jeton absent ou invalide",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "UNAUTHENTICATED"
+      ]
+     },
+     "403": {
+      "description": "Role insuffisant dans une portee visible",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "FORBIDDEN",
+       "PARC-ROLE"
+      ]
+     },
+     "404": {
+      "description": "Ressource inexistante OU d'une autre Structure, reponse identique (SEC-PARC-02, Q-PARC-SEC-12)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "NOT_FOUND"
+      ]
+     },
+     "422": {
+      "description": "Entree invalide (whitelist, forbidNonWhitelisted)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "VALIDATION_ERROR"
+      ]
+     },
+     "429": {
+      "description": "Trop de requetes",
+      "headers": {
+       "Retry-After": {
+        "schema": {
+         "type": "integer"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "x-error-codes": [
+       "RATE_LIMITED"
+      ]
+     }
+    }
+   }
+  },
+  "/v1/admin/expert-attestations/{attestationId}/revoke-preview": {
+   "get": {
+    "operationId": "ExpertAttestations_revokePreview",
+    "summary": "Effets d un retrait AVANT de le confirmer (R-WEB02-02) ; aucune ecriture",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "attestationId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "name": "fraud",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "x-roles": [
+     "platform_admin"
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevokeEffects"
         }
        }
       }
@@ -5573,6 +5704,63 @@
      "display_consent": {
       "type": "boolean",
       "description": "Accord de l expert pour distribuer son nom et sa qualite aux fermes."
+     }
+    }
+   },
+   "RevokeEffects": {
+    "type": "object",
+    "required": [
+     "fraud",
+     "versions_suspended",
+     "enrollments_affected",
+     "farms_affected",
+     "versions"
+    ],
+    "additionalProperties": false,
+    "description": "Effets d un retrait (R-WEB02-02). Sans fraude : aucune version suspendue (les validations passees restent valables, SEC-PARC-07), compteurs a 0. Avec fraude : toutes les versions publiees ou archivees validees par cet expert sont suspendues et refusees au retour arriere (D-17 P-12) ; lots en cours qui les suivent.",
+    "properties": {
+     "fraud": {
+      "type": "boolean"
+     },
+     "versions_suspended": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "enrollments_affected": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "farms_affected": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "versions": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Les 50 premieres versions concernees (stamp et titre), aucune donnee de ferme.",
+      "items": {
+       "type": "object",
+       "required": [
+        "version_id",
+        "stamp"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "version_id": {
+         "type": "string",
+         "format": "uuid"
+        },
+        "stamp": {
+         "type": "string"
+        },
+        "title": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       }
+      }
      }
     }
    },
