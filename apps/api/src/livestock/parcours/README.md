@@ -1,0 +1,28 @@
+# Parcours d'elevage — cote ferme (BE-PARC-01)
+
+Contrat : `docs/contracts/parcours.openapi.json` 0.2.x (operations FarmParcours, Enrollments, Adjustments, Tasks, Report,
+Baselines, Impact_farm). Moteur : `src/params/engine/parcours.ts` (ENGINES.md §9), appele, jamais duplique.
+Aucune espece, aucun pays dans ce code : tout vient des documents publies et des packs.
+
+| Fichier | Role |
+|---|---|
+| `parcours-rules.ts` | Regles pures : catalogue (SEC-PARC-06), verrous juges a la reception (SEC-PARC-41), enveloppe signee (SEC-PARC-18), marge indicative (`price_basis`), libelles resolus (`x-labels`), entrees (union, egalite, requalification interdite), rapport et tendance, situation de depart (SEC-PARC-30) |
+| `parcours.dto.ts` | DTO stricts (dates reelles, instants UTC, tache personnelle en texte brut <= 280) ; `dtoErrors` pour la synchro |
+| `parcours-farm.service.ts` | Acces (404 hors portee, 403 `PARC-ROLE`), documents, inscriptions, journal d'ajustements juge a la reception (`received_at` stocke et rejoue), realisations `x-task-log`, rapports, apport ; ecritures de la synchro |
+| `parcours-farm.controller.ts` | Routes `/v1/farms/{farmId}/parcours-*`, `/v1/farms/{farmId}/baselines`, `/v1/parcours-enrollments/{id}/*` |
+| `src/testing/parcours-fixtures.ts` | Documents FICTIFS des tests (speculation `zeta`), hors du build (`src/testing` exclu) |
+
+Regles a retenir
+- Portee : ferme invisible (autrui, agent hors `farmer_scope`) -> 404 comme une ferme inexistante ; ferme visible sans le
+  droit (veterinaire sur une ecriture ou une liste) -> 403 `PARC-ROLE`. Le veterinaire lit une inscription, ses taches et son rapport.
+- Ajustements : rejoues dans l'ordre (`at`, `id`) avec la version SUIVIE par le lot et les verrous de la Structure EN VIGUEUR ;
+  une entree refusee est gardee (`outcome: refuse`) et la route repond 422 `PARC-AJUSTEMENT` (`reason`, `current_value`).
+- Realisations : POST idempotent sur l'id d'entree (409 `PARC-ENTREE-CONFLIT` si contenu different) ; `window_snapshot` toujours
+  recalcule par le serveur ; `received_at` trace dans `audit_log` ; une tache realisee, annulee ou sans objet ne prend qu'un `retire`.
+- Synchro (exception Q-PARC-11) : id de ligne = UUID v5 verifie (`PARC-ID-LIGNE`), union des entrees par id, entree refusee par
+  le moteur non stockee (etat du serveur dans `server_fields`), journal en ajout seul (suppression refusee).
+- Questions ouvertes : `docs/plan/questions.md` Q-PARC-BE01-01 a 10.
+
+Tests : `parcours-rules.spec.ts` (unitaires), `test/parcours-farm.e2e-spec.ts` (chaque route : nominal, autorisation refusee,
+validation ; synchro hors ligne puis rejeu ; deux telephones le meme jour). Base de test : PostgreSQL de la pile de test
+(localhost:5452), jamais 5432.

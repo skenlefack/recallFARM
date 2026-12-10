@@ -13,7 +13,7 @@ import { Client } from 'pg';
 import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { RESET_SQL, appUrl } from './db-harness';
-import { zetaAnchored, zetaDogPath, zetaOverlay, zetaPath } from '../src/livestock/parcours/parcours.fixtures';
+import { zetaAnchored, zetaDogPath, zetaOverlay, zetaPath } from '../src/testing/parcours-fixtures';
 
 const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://recallfarm:recallfarm@localhost:5452/recallfarm_test';
 const SOURCE_PACKS = resolve(__dirname, '../../../packages/params/packs');
@@ -268,6 +268,10 @@ describe('FarmParcours_catalogue (SEC-PARC-06, P-2, P-13)', () => {
       attestation: { validator_display: null, quality: 'veterinaire' },
     });
     expect(JSON.stringify(r.body)).not.toContain('ORDRE-SECRET-42');
+    // x-labels: title resolved from the document (title_key), in the language asked, French fallback.
+    expect(lot.title).toBe('Lot zeta 30 j');
+    const en = await http.get(`/v1/farms/${W.F}/parcours-catalogue`).set(W.owner.h).set('Accept-Language', 'en').expect(200);
+    expect(en.body.data.find((e: any) => e.ref.code === 'zeta_lot_30j').summary).toBe('Un lot court.');
     const s = await http.get(`/v1/farms/${W.S}/parcours-catalogue?subject_type=batch`).set(W.stranger.h).expect(200);
     expect(s.body.data.map((e: any) => [e.ref.code, e.level])).toEqual([
       ['zeta_cible', 'global'],
@@ -440,6 +444,12 @@ describe('Adjustments (P-3, P-11.3, SEC-PARC-27, 29, 40, 41)', () => {
     const r = await http.post(`/v1/parcours-enrollments/${E.id}/adjustments`).set(W.stranger.h).send(body).expect(201);
     expect(r.body).toMatchObject({ id: body.id, enrollment_id: E.id, type: 'param', outcome: 'accepte', reason: null, actor_id: W.stranger.id, payload: { code: 'poids_cible', value: 2.5 }, version_hash: HASH('b') });
     expect(r.body.received_at).toEqual(expect.any(String));
+    // received_at is the server's reception instant, stored and replayed with the entry: a value sent by the device is ignored.
+    const forged = adj({ type: 'reminder_on', task: 'pesee', received_at: '2020-01-01T00:00:00Z' });
+    const fr = await http.post(`/v1/parcours-enrollments/${E.id}/adjustments`).set(W.stranger.h).send(forged).expect(201);
+    expect(fr.body.received_at > '2026-01-01').toBe(true);
+    const stored = await sql(`SELECT received_at FROM parcours_adjustments WHERE id = $1`, [forged.id]);
+    expect(new Date(stored[0].received_at).toISOString()).toBe(fr.body.received_at);
     // Idempotent on the id; the same id with another content: 409.
     await http.post(`/v1/parcours-enrollments/${E.id}/adjustments`).set(W.stranger.h).send(body).expect(201);
     await http.post(`/v1/parcours-enrollments/${E.id}/adjustments`).set(W.stranger.h).send({ ...body, value: 2.6 }).expect(409);
@@ -642,7 +652,7 @@ describe('Baselines and farm impact (P-8, SEC-PARC-30)', () => {
     const r = await http.get(`/v1/farms/${W.F}/parcours-impact?speculation=zeta`).set(W.owner.h).expect(200);
     expect(r.body).toMatchObject({ farm_id: W.F, speculation: 'zeta', baseline_id: expect.any(String), cycles_closed: expect.any(Number), margin_per_subject: null });
     expect(r.body.indicators).toEqual([
-      { kpi: 'mortalite_cumulee', kind: 'nombre', direction: 'max', before: 7, now: null, target: 5, evolution: 'inconnu', gap: 'inconnu', provisional: true },
+      { kpi: 'mortalite_cumulee', label: expect.any(String), kind: 'nombre', direction: 'max', before: 7, now: null, target: 5, evolution: 'inconnu', gap: 'inconnu', provisional: true },
     ]);
     expect(r.body.execution.total).toBeGreaterThan(0);
     await http.get(`/v1/farms/${W.F}/parcours-impact?speculation=zeta`).set(W.vet.h).expect(403);

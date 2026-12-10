@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuthUser, CurrentUser } from '../../common/auth';
@@ -18,6 +18,7 @@ import {
   UpgradeDto,
 } from './parcours.dto';
 import { ParcoursFarmService } from './parcours-farm.service';
+import { langOf } from './parcours-rules';
 
 /** Farm operations of docs/contracts/parcours.openapi.json 0.2.x (tags FarmParcours, Enrollments, Adjustments, Tasks, Report, Baselines, Impact). */
 @ApiTags('parcours')
@@ -28,8 +29,8 @@ export class ParcoursFarmController {
 
   @Get('farms/:farmId/parcours-catalogue')
   @ApiOperation({ operationId: 'FarmParcours_catalogue', summary: 'Parcours publies proposes a la ferme (ses speculations, globaux + sa Structure active)' })
-  catalogue(@CurrentUser() u: AuthUser, @Param('farmId', ParseUUIDPipe) farmId: string, @Query() q: CatalogueQuery) {
-    return this.svc.catalogue(u, farmId, q);
+  catalogue(@CurrentUser() u: AuthUser, @Param('farmId', ParseUUIDPipe) farmId: string, @Query() q: CatalogueQuery, @Headers('accept-language') lang?: string) {
+    return this.svc.catalogue(u, farmId, q, langOf(lang));
   }
 
   @Get('farms/:farmId/parcours-manifest')
@@ -134,7 +135,7 @@ export class ParcoursFarmController {
 
   @Get('farms/:farmId/parcours-impact')
   @ApiOperation({ operationId: 'Impact_farm', summary: 'Apport : avant / maintenant et reel / objectif' })
-  impact(@CurrentUser() u: AuthUser, @Param('farmId', ParseUUIDPipe) farmId: string, @Query() q: ImpactQuery) {
-    return this.svc.farmImpact(u, farmId, q.speculation);
+  impact(@CurrentUser() u: AuthUser, @Param('farmId', ParseUUIDPipe) farmId: string, @Query() q: ImpactQuery, @Headers('accept-language') lang?: string) {
+    return this.svc.farmImpact(u, farmId, q.speculation, langOf(lang));
   }
 }

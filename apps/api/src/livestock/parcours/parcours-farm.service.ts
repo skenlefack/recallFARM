@@ -11,6 +11,7 @@ import { dbOf } from '../../common/tx-context';
 import { Farm } from '../../database/entities';
 import { FUTURE_TOLERANCE_DAYS } from '../../health/date-tolerance';
 import {
+  AdjustContext,
   applyFarmAdjustments,
   compare,
   evolution,
@@ -39,6 +40,7 @@ import {
   CatalogueItem,
   CountryPrices,
   currentValue,
+  docLabel,
   DEFAULT_TRACKING_POLICY,
   envelopeOf,
   envelopeText,
@@ -184,13 +186,13 @@ export class ParcoursFarmService {
     return { code, prices: o.prices as Record<string, number> };
   }
 
-  async catalogue(user: AuthUser, farmId: string, filter: { speculation?: string; subject_type?: 'batch' | 'dog' | 'animal' }) {
+  async catalogue(user: AuthUser, farmId: string, filter: { speculation?: string; subject_type?: 'batch' | 'dog' | 'animal' }, lang = 'fr') {
     const farm = await this.farmFor(user, farmId, 'write');
     const items = await this.catalogueItems(farm, filter);
     const resolved = await this.params.resolveFarm(farm);
     const countryCurrency = (await this.params.countryPack(farm.country))?.currency ?? null;
     const data = [];
-    for (const it of items) data.push(catalogueEntry(it, { currency: farm.currency, countryPrices: await this.countryPrices(resolved, it.code), countryCurrency }));
+    for (const it of items) data.push(catalogueEntry(it, { currency: farm.currency, countryPrices: await this.countryPrices(resolved, it.code), countryCurrency, lang }));
     return { data };
   }
 
@@ -298,8 +300,8 @@ export class ParcoursFarmService {
   }
 
   private async acceptedJournal(enrollmentId: string): Promise<Row[]> {
-    const rows: Array<{ id: string; type: string; at: Date; payload: Record<string, unknown> }> = await this.db.query(
-      `SELECT id, type, at, payload FROM parcours_adjustments WHERE enrollment_id = $1 AND outcome = 'accepte' AND deleted_at IS NULL ORDER BY at, id`,
+    const rows: Array<{ id: string; type: string; at: Date; received_at: Date; payload: Record<string, unknown> }> = await this.db.query(
+      `SELECT id, type, at, received_at, payload FROM parcours_adjustments WHERE enrollment_id = $1 AND outcome = 'accepte' AND deleted_at IS NULL ORDER BY at, id`,
       [enrollmentId],
     );
     return orderJournal(rows.map((r) => journalEntry(r) as Row & { at: string | null; id: string }));
@@ -315,8 +317,8 @@ export class ParcoursFarmService {
     const policy = this.policyOf(resolved);
     const species = (d.doc.subject as { species?: string } | undefined)?.species;
     const mandatory = species ? mandatoryDiseases(this.params.protocols(resolved, species, typeof d.doc.production_type === 'string' ? d.doc.production_type : null) as unknown as Row[]) : [];
-    let entries: Row[] = flattenEntries(await this.taskRows(enr.id as string));
-    entries = await this.remapped(enr, farm, d, entries);
+    const remap = await this.remapped(enr, farm, d, flattenEntries(await this.taskRows(enr.id as string)));
+    let entries: Row[] = remap.entries;
     entries = [...entries, ...(opts.extraEntries ?? [])];
     const journal = opts.journal ?? (await this.acceptedJournal(enr.id as string));
     const offset = utcOffsetMinutes(tz, now);
@@ -329,7 +331,8 @@ export class ParcoursFarmService {
         first_realisation_at: firstRealisationAt(entries),
         utc_offset_minutes: offset,
         max_personal_tasks: policy.max_personal_tasks,
-      },
+        max_backdate_days: MAX_BACKDATE_DAYS,
+      } as AdjustContext,
       journal,
     );
     if (!adj.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${adj.error})`);
@@ -342,18 +345,24 @@ export class ParcoursFarmService {
       mandatory_diseases: mandatory,
     });
     if (!gen.ok) throw reject('PARC-INVALIDE', `Taches non calculables (${gen.error})`);
+    // Entries left without an occurrence by a version switch: kept apart, named in `orphans`, never lost (§9.6 bis).
+    for (const k of remap.orphans) if (!gen.orphans.includes(k)) gen.orphans.push(k);
     return { enr, farm, doc: d.doc, top: d.top, global: d.global, overlay: d.overlay, journal, entries, adj, gen, today, tz, policy, mandatory, currency: farm.currency };
   }
 
   /** §9.6 bis: entries entered before the last version switch are attached by code and day of the path. */
-  private async remapped(enr: Row, farm: Farm, d: { doc: ParcoursDoc }, entries: Row[]): Promise<Row[]> {
-    if (!enr.switched_at || !enr.switched_from_version_id || !(await this.hasSwitchColumns())) return entries;
+  private async remapped(enr: Row, farm: Farm, d: { doc: ParcoursDoc }, entries: Row[]): Promise<{ entries: Row[]; orphans: string[] }> {
+    if (!enr.switched_at || !enr.switched_from_version_id || !(await this.hasSwitchColumns())) return { entries, orphans: [] };
     try {
       const old = await this.enrollmentDoc(enr, farm, { version_id: enr.switched_from_version_id as string, org_version_id: (enr.switched_from_org_version_id as string | null) ?? null });
       const r = remapEntries(old.doc, d.doc, { start_date: enr.start_date, start_day: enr.start_day }, null, null, entries, iso(enr.switched_at as Date)!);
-      return r.ok ? (r.entries as Row[]) : entries;
+      if (!r.ok) return { entries, orphans: [] };
+      // Contract update (main 3df98c6c): orphans are returned apart in `orphan_entries`; the rows keep them (append only).
+      const apart = (r as { orphan_entries?: unknown }).orphan_entries;
+      const kept = (r.entries as Row[]).filter((e) => !Array.isArray(apart) || !apart.includes(e));
+      return { entries: kept, orphans: r.orphans };
     } catch (e) {
-      if (e instanceof AppError) return entries; // previous version unreadable: entries stay as they are (orphans, never lost)
+      if (e instanceof AppError) return { entries, orphans: [] }; // previous version unreadable: entries stay as they are (never lost)
       throw e;
     }
   }
@@ -487,7 +496,7 @@ export class ParcoursFarmService {
     const next = siblings.find((v) => v.id === versionId)!;
     const keepOverlay = st.overlay && resolvedDoc(next.content, st.overlay.content)?.base_incompatible === false ? st.overlay.id : null;
     const target = await this.enrollmentDoc(enr, farm, { version_id: next.id, org_version_id: keepOverlay });
-    const replay = applyFarmAdjustments(target.doc, { currency: farm.currency, start_date: enr.start_date as string, start_day: enr.start_day as number, first_realisation_at: firstRealisationAt(st.entries), utc_offset_minutes: utcOffsetMinutes(st.tz, new Date()), max_personal_tasks: st.policy.max_personal_tasks }, st.journal);
+    const replay = applyFarmAdjustments(target.doc, { currency: farm.currency, start_date: enr.start_date as string, start_day: enr.start_day as number, first_realisation_at: firstRealisationAt(st.entries), utc_offset_minutes: utcOffsetMinutes(st.tz, new Date()), max_personal_tasks: st.policy.max_personal_tasks, max_backdate_days: MAX_BACKDATE_DAYS } as AdjustContext, st.journal);
     const rejected = replay.ok ? replay.rejected : [{ id: '*', reason: replay.error }];
     const sw = await this.hasSwitchColumns();
     await this.db.query(
@@ -544,7 +553,10 @@ export class ParcoursFarmService {
     }
     const d = await this.enrollmentDoc(enr, farm);
     const before = await this.state(enr, farm, { docOverride: d });
-    const entry = { ...payload, id: dto.id, type: dto.type, at: iso(dto.at) } as Row & { at: string | null; id: string };
+    // Judged AT RECEPTION: the reception instant is stored and replayed with the entry (effect instant = max(at, received_at),
+    // refused `antidate` beyond max_backdate_days, ENGINES.md §9.4 as updated on main 3df98c6c).
+    const receivedAt = new Date();
+    const entry = { ...payload, id: dto.id, type: dto.type, at: iso(dto.at), received_at: receivedAt.toISOString() } as Row & { at: string | null; id: string };
     const journal = orderJournal([...(before.journal as Array<Row & { at: string | null; id: string }>), entry]);
     const after = applyFarmAdjustments(
       d.doc,
@@ -555,16 +567,18 @@ export class ParcoursFarmService {
         first_realisation_at: firstRealisationAt(before.entries),
         utc_offset_minutes: utcOffsetMinutes(before.tz, new Date(dto.at)),
         max_personal_tasks: before.policy.max_personal_tasks,
-      },
+        received_at: receivedAt.toISOString(),
+        max_backdate_days: MAX_BACKDATE_DAYS,
+      } as AdjustContext,
       journal,
     );
     if (!after.ok) throw reject('PARC-INVALIDE', `Parcours non calculable (${after.error})`);
     const refused = after.rejected.find((r) => r.id === dto.id);
     const rows: Row[] = await this.db.query(
       `INSERT INTO parcours_adjustments (id, farm_id, enrollment_id, type, payload, at, actor_id, device_id, outcome, reason, version_hash,
-         created_by, updated_by, client_rev, last_device_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $7, $12, $8) RETURNING *`,
-      [dto.id, farm.id, enrollmentId, dto.type, JSON.stringify(payload), dto.at, user.id, opts.deviceId ?? dto.device_id ?? null, refused ? 'refuse' : 'accepte', refused?.reason ?? null, d.top.content_hash, opts.clientRev ?? 0],
+         created_by, updated_by, client_rev, last_device_id, received_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $7, $12, $8, $13) RETURNING *`,
+      [dto.id, farm.id, enrollmentId, dto.type, JSON.stringify(payload), dto.at, user.id, opts.deviceId ?? dto.device_id ?? null, refused ? 'refuse' : 'accepte', refused?.reason ?? null, d.top.content_hash, opts.clientRev ?? 0, receivedAt],
     );
     if (farm.owner_id !== user.id) await this.audit.recordWrite(user, farm, 'parcours_adjustments', dto.id, false);
     return { row: rows[0], replay: false, refusal: refused ? { reason: refused.reason, current_value: currentValue(before.adj, dto as unknown as Row, d.doc) } : null };
@@ -762,7 +776,7 @@ export class ParcoursFarmService {
    * Farm impact (FarmImpactView, P-8): before = the baseline field linked to each indicator of the path, target = the path, now =
    * not measured yet (Q-PARC-BE01-02: no `kpi` value source for a farm), execution = the farm's report for the speculation.
    */
-  async farmImpact(user: AuthUser, farmId: string, speculation: string) {
+  async farmImpact(user: AuthUser, farmId: string, speculation: string, lang = 'fr') {
     const farm = await this.farmFor(user, farmId, 'write');
     const base: Row[] = await this.db.query(
       `SELECT * FROM farm_baselines WHERE farm_id = $1 AND speculation = $2 AND deleted_at IS NULL ORDER BY updated_at DESC, id LIMIT 1`,
@@ -783,6 +797,8 @@ export class ParcoursFarmService {
       const now = null;
       return {
         kpi: k.kpi,
+        // x-labels: i18n[kpi.code] of the path, else the label of the stack, else the code.
+        label: docLabel(doc!, k.code, lang) ?? this.params.label(resolved, k.kpi, lang),
         kind: money ? 'montant' : 'nombre',
         direction: k.direction,
         before,

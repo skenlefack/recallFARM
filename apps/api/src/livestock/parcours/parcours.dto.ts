@@ -161,6 +161,8 @@ export class AdjustmentDto {
   @ApiPropertyOptional({ minimum: 0, maximum: 365 }) @IsOptional() @IsInt() @Min(0) @Max(365) after_days?: number;
   @ApiPropertyOptional({ format: 'uuid' }) @IsOptional() @IsUUID() target?: string;
   @ApiPropertyOptional({ maxLength: 100 }) @IsOptional() @IsString() @MaxLength(100) device_id?: string;
+  /** readOnly in the contract: accepted from a device that echoes a pulled row, always replaced by the server's reception instant. */
+  @ApiPropertyOptional({ format: 'date-time', readOnly: true }) @IsOptional() @IsInstant() received_at?: string;
 }
 
 export class WindowSnapshotDto {

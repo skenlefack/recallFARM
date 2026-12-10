@@ -1,12 +1,14 @@
 import { generateTasks, ParcoursDoc, taskLogId } from '../../params/engine/parcours';
 import { CloseDto, dtoErrors, TasksQuery } from './parcours.dto';
-import { zetaAnchored, zetaDogPath, zetaOverlay, zetaPath } from './parcours.fixtures';
+import { zetaAnchored, zetaDogPath, zetaOverlay, zetaPath } from '../../testing/parcours-fixtures';
 import {
   adjustmentPayload,
   baselineErrors,
   budgetPreview,
   catalogueEntry,
   currentValue,
+  docLabel,
+  langOf,
   envelopeOf,
   envelopeText,
   flattenEntries,
@@ -209,7 +211,7 @@ describe('catalogue entry and indicative margin (D-17 P-13)', () => {
     const e = catalogueEntry(item, { currency: 'XAF', countryPrices: null, countryCurrency: 'XAF' });
     expect(e).toMatchObject({
       ref: { code: 'zeta_lot_30j', version_id: g.id, org_version_id: null },
-      title: 'Lot zeta',
+      title: 'Lot zeta 30 j',
       summary: 'Un lot court.',
       difficulte: 'facile',
       subject_type: 'batch',
@@ -223,7 +225,7 @@ describe('catalogue entry and indicative margin (D-17 P-13)', () => {
     const [anch] = selectCatalogue([row({ content: zetaAnchored() })], { speculations: ['zeta'], activeOrg: null });
     expect(catalogueEntry(anch, { currency: 'XAF', countryPrices: null, countryCurrency: null })).toMatchObject({ anchor: 'cible' });
     const [bare] = selectCatalogue([row({ content: zetaPath({ i18n: undefined, difficulte: undefined, production_type: 'chair', summary_key: undefined }) })], { speculations: ['zeta'], activeOrg: null });
-    expect(catalogueEntry(bare, { currency: 'XAF', countryPrices: null, countryCurrency: null })).toMatchObject({ summary: null, difficulte: null, production_type: 'chair' });
+    expect(catalogueEntry(bare, { currency: 'XAF', countryPrices: null, countryCurrency: null })).toMatchObject({ title: 'Lot zeta', summary: null, difficulte: null, production_type: 'chair' });
   });
 });
 
@@ -291,6 +293,13 @@ describe('adjustments (ENGINES.md §9.4, SEC-PARC-29)', () => {
 
   it('journal entry and replay order (instant, then id)', () => {
     expect(journalEntry({ id: 'a', type: 'param', at: new Date('2026-12-01T00:00:00Z'), payload: { code: 'c' } })).toEqual({ code: 'c', id: 'a', type: 'param', at: '2026-12-01T00:00:00.000Z' });
+    // The reception instant is replayed with the entry (effect instant = max(at, received_at), main 3df98c6c).
+    expect(journalEntry({ id: 'a', type: 'param', at: '2026-12-01T00:00:00Z', received_at: new Date('2026-12-03T08:00:00Z'), payload: {} })).toEqual({
+      id: 'a',
+      type: 'param',
+      at: '2026-12-01T00:00:00.000Z',
+      received_at: '2026-12-03T08:00:00.000Z',
+    });
     const j = orderJournal([
       { id: 'b', at: '2026-12-02T00:00:00.000Z' },
       { id: 'a', at: '2026-12-02T00:00:00.000Z' },
@@ -387,5 +396,23 @@ describe('DTO dates (no 500 on an impossible date)', () => {
     expect(dtoErrors(CloseDto, { closed_on: 20261201, reason: 'meteo' })).toHaveProperty('closed_on');
     expect(dtoErrors(TasksQuery, 'x')).toEqual({ '': 'objet attendu' });
     expect(dtoErrors(TasksQuery, { from: '2026-12-01', extra: 1 }, ['extra'])).toEqual({});
+  });
+});
+
+describe('resolved labels (contract x-labels)', () => {
+  const doc = zetaPath({ i18n: { fr: { t: 'Titre', mort: 'Mortalite' }, en: { t: 'Title' } } }) as unknown as ParcoursDoc;
+  it('language asked, French fallback, null without key or i18n', () => {
+    expect(docLabel(doc, 't', 'en')).toBe('Title');
+    expect(docLabel(doc, 'mort', 'en')).toBe('Mortalite');
+    expect(docLabel(doc, 'absente', 'en')).toBeNull();
+    expect(docLabel(doc, undefined)).toBeNull();
+    expect(docLabel(zetaPath({ i18n: undefined }) as unknown as ParcoursDoc, 't')).toBeNull();
+    expect(docLabel(zetaPath({ i18n: { fr: 'x' } }) as unknown as ParcoursDoc, 't')).toBeNull();
+  });
+  it('Accept-Language: first tag, French by default', () => {
+    expect(langOf('en-GB,en;q=0.9')).toBe('en');
+    expect(langOf('FR')).toBe('fr');
+    expect(langOf(undefined)).toBe('fr');
+    expect(langOf('*')).toBe('fr');
   });
 });

@@ -257,19 +257,35 @@ export function budgetPreview(
   return { margin_per_subject: { amount_minor: b.margin_per_subject_minor, currency }, price_basis: useCountry ? 'prix_moyens_pays' : 'prix_par_defaut' };
 }
 
+/** Text of key [key] in the document's i18n for [lang], French as the fallback (contract x-labels); null when absent. */
+export function docLabel(doc: ParcoursDoc, key: unknown, lang = 'fr'): string | null {
+  if (typeof key !== 'string' || !isObj(doc.i18n)) return null;
+  const i18n = doc.i18n as Record<string, unknown>;
+  for (const l of [lang, 'fr']) {
+    const t = isObj(i18n[l]) ? (i18n[l] as Record<string, unknown>)[key] : undefined;
+    if (typeof t === 'string') return t;
+  }
+  return null;
+}
+
+/** Language of an Accept-Language header (first tag, 2 or 3 letters), French by default. */
+export function langOf(header: unknown): string {
+  const m = typeof header === 'string' ? /^\s*([a-zA-Z]{2,3})\b/.exec(header) : null;
+  return m ? m[1].toLowerCase() : 'fr';
+}
+
 export function catalogueEntry(
   item: CatalogueItem,
-  opts: { currency: string; countryPrices: CountryPrices | null; countryCurrency: string | null },
+  opts: { currency: string; countryPrices: CountryPrices | null; countryCurrency: string | null; lang?: string },
 ): Record<string, unknown> {
   const d = item.doc;
-  const fr = isObj(d.i18n) && isObj((d.i18n as Record<string, unknown>).fr) ? ((d.i18n as Record<string, unknown>).fr as Record<string, unknown>) : {};
-  const summaryKey = typeof d.summary_key === 'string' ? d.summary_key : null;
-  const summary = summaryKey && typeof fr[summaryKey] === 'string' ? (fr[summaryKey] as string) : null;
+  const lang = opts.lang ?? 'fr';
+  const summary = docLabel(d, d.summary_key, lang);
   const diff = d.difficulte === 'facile' || d.difficulte === 'moyen' || d.difficulte === 'exigeant' ? d.difficulte : null;
   return {
     ref: { code: item.code, version_id: item.version_id, org_version_id: item.org_version_id },
     stamp: item.stamp,
-    title: item.top.title,
+    title: docLabel(d, d.title_key, lang) ?? item.top.title,
     summary,
     difficulte: diff,
     speculation: d.speculation,
@@ -366,8 +382,9 @@ export function adjustmentPayload(dto: Record<string, unknown>): Record<string, 
 }
 
 /** Journal entry for the engine: payload + id, type, at (ISO). */
-export function journalEntry(row: { id: string; type: string; at: Date | string; payload: Record<string, unknown> }): Record<string, unknown> {
-  return { ...row.payload, id: row.id, type: row.type, at: iso(row.at) };
+export function journalEntry(row: { id: string; type: string; at: Date | string; received_at?: Date | string | null; payload: Record<string, unknown> }): Record<string, unknown> {
+  // received_at is replayed with the entry: effect instant = max(at, received_at) (ENGINES.md §9.4, engine review A6).
+  return { ...row.payload, id: row.id, type: row.type, at: iso(row.at), ...(row.received_at ? { received_at: iso(row.received_at) } : {}) };
 }
 
 /** Replay order of the journal (ENGINES.md §9.4): instant, then id (independent of the arrival order). */

@@ -1,5 +1,16 @@
 # CHANGELOG de l'API RecallFarm
 
+## Non publie — P2-parcours, BE-PARC-01 (branche feat/P2-parcours-BE01)
+
+### Ajoute
+- **API ferme des parcours** (contrat parcours.openapi.json 0.2.x, D-17, ADR-023) : catalogue (marge indicative, libelles resolus),
+  manifeste signe (+ utc_offset_minutes, Q-PARC-19), documents signes, inscriptions (idempotentes, ancre cible), cloture, bascule de
+  version proposee, journal d ajustements juge a la reception (received_at stocke et rejoue, verrous de Structure en vigueur, refus
+  gardes), taches et realisations x-task-log (UUID v5, union, window_snapshot serveur), rapports lot et ferme, situation de depart
+  (formulaire farm_baseline), apport ferme. Module livestock/parcours (README).
+- **Synchro** (exception Q-PARC-11) : parcours_enrollments, parcours_adjustments, parcours_task_logs, farm_baselines en push et pull.
+- Tests : livestock/parcours/parcours-rules.spec.ts, test/parcours-farm.e2e-spec.ts.
+
 ## Non publie — P1.4 vague 4, BE-16 (branche feat/P1.4-v4-BE16-release-phone)
 
 ### Ajoute
